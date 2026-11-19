@@ -28,28 +28,37 @@ async function crear(): Promise<Db> {
   return url.startsWith('pglite:') ? crearPglite(url.slice(7)) : crearNeon(url);
 }
 
+/**
+ * Neon (o cualquier Postgres) con el controlador estándar "pg" por TCP.
+ * Se quita "channel_binding=require" de la cadena: Neon la incluye, pero algunos controladores cortan la conexión con ella.
+ */
 async function crearNeon(url: string): Promise<Db> {
-  const mod = await import('@neondatabase/serverless');
-  const ws = (await import('ws')).default;
-  mod.neonConfig.webSocketConstructor = ws as any;
-  const http = mod.neon(url, { fullResults: false });
-  const q: Q = async (text, params = []) => (await http.query(text, params as any[])) as any[];
-  const conCliente = async <T>(fn: (c: any) => Promise<T>) => {
-    const pool = new mod.Pool({ connectionString: url });
-    const c = await pool.connect();
-    try { return await fn(c); } finally { c.release(); await pool.end(); }
-  };
+  const { Pool } = (await import('pg')).default as typeof import('pg');
+  const limpia = url.replace(/([?&])channel_binding=[^&]*&?/i, '$1').replace(/[?&]$/, '');
+  const pool = new Pool({ connectionString: limpia, max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 15000 });
+  pool.on('error', () => { /* conexión inactiva cerrada por el servidor: el pool abre otra */ });
+  const q: Q = async (text, params = []) => (await pool.query(text, params as any[])).rows;
   return {
     q,
-    tx: fn => conCliente(async c => {
-      await c.query('BEGIN');
+    tx: async fn => {
+      const c = await pool.connect();
       try {
-        const r = await fn(async (t, p = []) => (await c.query(t, p)).rows);
-        await c.query('COMMIT');
-        return r;
-      } catch (e) { await c.query('ROLLBACK'); throw e; }
-    }),
-    script: sql => conCliente(async c => { await c.query(sql); })
+        await c.query('BEGIN');
+        try {
+          // Una transacción usa una sola conexión: las consultas se ponen en fila (aunque se pidan a la vez).
+          let fila: Promise<unknown> = Promise.resolve();
+          const qtx: Q = (t, p = []) => {
+            const r = fila.then(() => c.query(t, p as any[])).then(x => x.rows);
+            fila = r.catch(() => { });
+            return r;
+          };
+          const r = await fn(qtx);
+          await c.query('COMMIT');
+          return r;
+        } catch (e) { await c.query('ROLLBACK').catch(() => { }); throw e; }
+      } finally { c.release(); }
+    },
+    script: async sql => { await pool.query(sql); }
   };
 }
 
