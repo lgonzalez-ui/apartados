@@ -1,0 +1,42 @@
+import { getServerSession } from 'next-auth';
+import { redirect } from 'next/navigation';
+import Script from 'next/script';
+import { authOptions } from '@/lib/auth';
+import Puente from './Puente';
+
+export const dynamic = 'force-dynamic';
+
+export default async function Inicio() {
+  const s = await getServerSession(authOptions);
+  if (!s?.user?.email) redirect('/entrar');
+  return (<>
+    <div className="loading" id="loading">Procesando…</div>
+    <header>
+      <h1>Apartados</h1>
+      <select id="hEmp" className="sel-emp" title="Casa"></select>
+      <span className="chip" id="hPer"></span>
+      <span className="sp"></span>
+      <span className="chip" id="hUser"></span>
+      <a className="chip" href="/api/auth/signout" style={{ color: '#fff', textDecoration: 'none' }}>Salir</a>
+    </header>
+    <nav id="nav">
+      <button data-v="inicio" className="on">Inicio</button>
+      <button data-v="carga">Cargar apartados</button>
+      <button data-v="vig">Vigentes y liberación</button>
+      <button data-v="conta" id="navConta" style={{ display: 'none' }}>Contabilidad</button>
+      <button data-v="carg">Cargadores SFL</button>
+    </nav>
+    <main>
+      <div id="msg"></div>
+      <section id="v-inicio"><div className="card empty">Cargando…</div></section>
+      <section id="v-carga" hidden></section>
+      <section id="v-vig" hidden></section>
+      <section id="v-conta" hidden></section>
+      <section id="v-carg" hidden></section>
+    </main>
+    <div className="bar" id="bar" style={{ display: 'none' }}></div>
+    <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
+    <Puente />
+    <Script src="/portal.js" strategy="afterInteractive" />
+  </>);
+}
