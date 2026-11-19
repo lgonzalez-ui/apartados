@@ -8,8 +8,9 @@ export const runtime = 'nodejs';
 export async function POST() {
   try {
     const email = await usuarioActual();
-    if (!S.esAdministrador(email)) throw new Error('Solo un administrador puede instalar la base.');
-    await (await db()).script(esquema());
+    const d = await db();
+    if (!(await S.esAdministrador(d.q, email))) throw new Error('Solo un administrador puede instalar la base.');
+    await d.script(esquema());
     return Response.json({ ok: true });
   } catch (e: any) {
     return Response.json({ ok: false, error: e?.message || String(e) });

@@ -233,3 +233,10 @@ CREATE TABLE IF NOT EXISTS correos_revisados (
   mensaje_id  text PRIMARY KEY,
   fecha       timestamptz NOT NULL DEFAULT now()
 );
+
+-- Administradores agregados desde la app (además de los de la variable ADMINISTRADORES de Vercel)
+CREATE TABLE IF NOT EXISTS administradores (
+  email        text PRIMARY KEY,
+  agregado_por text NOT NULL DEFAULT '',
+  agregado_en  timestamptz NOT NULL DEFAULT now()
+);

@@ -7,6 +7,7 @@
 import { db, type Q } from '@/lib/db';
 import { usuarioActual } from '@/lib/auth';
 import * as S from '@/lib/servicio';
+import * as A from '@/lib/ajustes';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -25,7 +26,17 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   liberarNomina: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.liberarNomina(q, id, a.email, true); } },
   recordatorios: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.recordatorios(q, id, true, process.env.NEXTAUTH_URL || ''); } },
   guardarConfig: { tx: true, fn: (q, id, a, [v]) => S.guardarConfig(q, id, a, v) },
-  asientos: { fn: (q, id, a) => S.listaAsientos(q, id, a) }
+  asientos: { fn: (q, id, a) => S.listaAsientos(q, id, a) },
+  // Distribuciones y centros de costo (Contabilidad de la casa o administradores)
+  distribuciones: { fn: (q, id, a) => A.leerDistribuciones(q, id, a) },
+  guardarDistribucion: { tx: true, fn: (q, id, a, [codigo, filas, anterior]) => A.guardarDistribucion(q, id, a, codigo, filas, anterior) },
+  eliminarDistribucion: { tx: true, fn: (q, id, a, [codigo]) => A.eliminarDistribucion(q, id, a, codigo) },
+  guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
+  // Configuración de la casa (solo administradores)
+  parametros: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerParametros(q, id); } },
+  guardarParametros: { tx: true, fn: async (q, id, a, [v]) => { await A.exigirAdmin(q, a.email); return A.guardarParametros(q, id, a.email, v); } },
+  responsables: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerResponsables(q, id); } },
+  guardarResponsables: { tx: true, fn: async (q, id, a, [filas]) => { await A.exigirAdmin(q, a.email); return A.guardarResponsables(q, id, a.email, filas); } }
 };
 
 export async function rpc(empresa: string, op: string, args: any[] = []): Promise<Resp> {
@@ -53,7 +64,24 @@ export async function misEmpresas(): Promise<Resp> {
     const email = await usuarioActual();
     const d = await db();
     const [hay] = await d.q('SELECT COUNT(*)::int AS n FROM empresas');
-    return { ok: true, r: { usuario: email, admin: S.esAdministrador(email), vacia: !hay.n, empresas: await S.misEmpresas(d.q, email) } };
+    return { ok: true, r: { usuario: email, admin: await S.esAdministrador(d.q, email), vacia: !hay.n, empresas: await S.misEmpresas(d.q, email) } };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || String(err) };
+  }
+}
+
+/** Operaciones de administración que no son de una casa (lista de administradores). */
+export async function adminRpc(op: string, args: any[] = []): Promise<Resp> {
+  try {
+    const email = await usuarioActual();
+    const d = await db();
+    await A.exigirAdmin(d.q, email);
+    let r: any;
+    if (op === 'listar') r = await A.listaAdmins(d.q);
+    else if (op === 'agregar') r = await d.tx(q => A.agregarAdmin(q, email, args[0]));
+    else if (op === 'quitar') r = await d.tx(q => A.quitarAdmin(q, email, args[0]));
+    else throw new Error('Operación no permitida: ' + op);
+    return { ok: true, r: JSON.parse(JSON.stringify(r)) };
   } catch (err: any) {
     return { ok: false, error: err?.message || String(err) };
   }

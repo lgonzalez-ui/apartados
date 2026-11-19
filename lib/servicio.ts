@@ -73,12 +73,13 @@ export async function contexto(q: Q, empresaId: number, exigirTasas = false): Pr
 
 /* ================================================================ permisos */
 export interface Acceso { email: string; conta: boolean; areas: string[] }
-export function esAdministrador(email: string) { return listaCorreos(process.env.ADMINISTRADORES).indexOf(email.toLowerCase()) >= 0; }
+import { esAdministrador } from './admins';
+export { esAdministrador };
 
 export async function acceso(q: Q, empresaId: number, email: string): Promise<Acceso> {
   email = email.toLowerCase();
   const [c] = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'CORREOS_CONTABILIDAD'", [empresaId]);
-  const conta = esAdministrador(email) || listaCorreos(c?.valor).indexOf(email) >= 0;
+  const conta = (await esAdministrador(q, email)) || listaCorreos(c?.valor).indexOf(email) >= 0;
   const resp = await q('SELECT area, correos, usuarios FROM responsables WHERE empresa_id = $1', [empresaId]);
   const mias = resp.filter(r => listaCorreos(r.usuarios).concat(listaCorreos(r.correos)).indexOf(email) >= 0).map(r => r.area);
   return { email, conta, areas: conta ? AREAS.map(a => a.area) : AREAS.map(a => a.area).filter(a => mias.indexOf(a) >= 0) };

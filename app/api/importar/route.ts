@@ -20,7 +20,7 @@ export async function POST(req: Request) {
     const empresa = String(cfg?.[1] || '').trim().toUpperCase();
     if (!empresa) throw new Error('El archivo no tiene la hoja CONFIG con la EMPRESA.');
     const [e] = await d.q('SELECT id FROM empresas WHERE codigo = $1', [empresa]);
-    if (!S.esAdministrador(email)) {
+    if (!(await S.esAdministrador(d.q, email))) {
       if (!e) throw new Error('Solo un administrador puede registrar una casa nueva.');
       const a = await S.acceso(d.q, e.id, email);
       S.exigirConta(a);

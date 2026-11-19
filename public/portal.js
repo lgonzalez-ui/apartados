@@ -46,11 +46,12 @@ let vista = 'inicio';
 $('#nav').addEventListener('click', e => { const b = e.target.closest('button'); if (b) ir(b.dataset.v); });
 function ir(v) {
   if (vista === 'carga' && v !== 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar en la carga. ¿Salir sin guardar?')) return;
+  if (vista === 'dist' && v !== 'dist' && distSucio() && !confirm('Tiene cambios sin guardar en la distribución. ¿Salir sin guardar?')) return;
   vista = v; msg('');
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, carg: verCarg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -78,6 +79,8 @@ async function arrancar() {
 }
 function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
+  $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
+  $('#navCfg').style.display = S.admin ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
   $('#hUser').textContent = S.usuario + (empsConta().length ? ' · Contabilidad' : '');
@@ -429,7 +432,198 @@ async function verCarg() {
     </tbody></table></div>`;
 }
 
-window.addEventListener('beforeunload', e => { if (vista === 'carga' && hayCambios()) { e.preventDefault(); e.returnValue = ''; } });
+/* ================= DISTRIBUCIONES POR CENTRO DE COSTO ================= */
+const D = { emp: '', datos: null, sub: 'pct', sel: '', ed: null, ccEd: null };
+const fmtP = v => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const distSucio = () => !!(D.ed && D.ed.sucio) || !!(D.ccEd && D.ccEd.sucio);
+async function verDist() {
+  const ec = S.emps.filter(e => e.conta).map(e => e.empresa).filter(e => todas() || e === S.emp);
+  if (!ec.length) { $('#v-dist').innerHTML = '<div class="card empty">Solo Contabilidad o los administradores pueden ver las distribuciones.</div>'; return; }
+  if (ec.indexOf(D.emp) < 0) D.emp = ec[0];
+  D.datos = await call(D.emp, 'distribuciones'); D.ed = null; D.ccEd = null;
+  if (!D.datos.distribuciones.find(x => x.codigo === D.sel)) D.sel = D.datos.distribuciones.length ? D.datos.distribuciones[0].codigo : '';
+  if (D.sel) abrirDist(D.sel); else pintarDist();
+}
+function abrirDist(cod) {
+  const d = D.datos.distribuciones.find(x => x.codigo === cod);
+  D.sel = cod; D.ed = d ? { codigo: d.codigo, anterior: d.codigo, filas: d.filas.map(f => ({ ...f })), usos: d.usos, nuevo: false, sucio: false } : null;
+  pintarDist();
+}
+function pintarDist() {
+  const ec = S.emps.filter(e => e.conta).map(e => e.empresa).filter(e => todas() || e === S.emp);
+  const d = D.datos, ccNom = {}; d.ccs.forEach(c => ccNom[c.cc] = c.descripcion);
+  let h = (ec.length > 1 ? `<div class="row tabs-area emps">${ec.map(e => `<button class="${e === D.emp ? 'on' : ''}" data-de="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
+    `<h2>${tag(D.emp)} Distribuciones por centro de costo</h2>
+    <div class="row tabs-area"><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button></div>`;
+  if (D.sub === 'pct') {
+    h += `<p class="muted">Cada distribución reparte un apartado entre centros de costo. Los cambios se aplican a los apartados que se generen desde ahora; los ya registrados no cambian.</p>
+      ${d.sinDefinir.length ? `<div class="msg err">El catálogo usa distribuciones que no existen: ${d.sinDefinir.map(esc).join(', ')}. Créelas con «+ Nueva distribución».</div>` : ''}
+      <div class="dist-wrap"><div class="dist-lista">${d.distribuciones.map(x => {
+        const t = x.filas.reduce((s, f) => s + f.pct, 0), ok = Math.abs(t - 100) < 0.005;
+        return `<button class="dist-item ${x.codigo === D.sel ? 'on' : ''}" data-cod="${esc(x.codigo)}"><b>${esc(x.codigo)}</b><span class="muted">${x.filas.length} centro(s) · ${x.usos.length ? 'la usan ' + x.usos.length : 'sin uso'}</span><span class="pill ${ok ? 'p-green' : 'p-red'}">${fmtP(t)}%</span></button>`;
+      }).join('') || '<div class="muted" style="padding:10px">Aún no hay distribuciones.</div>'}
+      <button class="btn" id="bNuevaDist" style="width:100%;margin-top:8px">+ Nueva distribución</button></div>
+      <div class="card" id="distEd">${D.ed ? editorDist(ccNom) : '<div class="empty">Elija una distribución de la lista o cree una nueva.</div>'}</div></div>`;
+  } else h += editorCC();
+  $('#v-dist').innerHTML = h;
+  $('#v-dist').querySelectorAll('[data-de]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.emp = b.dataset.de; D.sel = ''; verDist().catch(fallo); });
+  $('#v-dist').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.sub = b.dataset.sub; D.ccEd = null; if (D.sel) abrirDist(D.sel); else pintarDist(); });
+  $('#v-dist').querySelectorAll('[data-cod]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirDist(b.dataset.cod); });
+  if ($('#bNuevaDist')) $('#bNuevaDist').onclick = () => {
+    if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
+    D.sel = ''; D.ed = { codigo: '', anterior: '', filas: [{ cc: '', pct: '' }], usos: [], nuevo: true, sucio: true }; pintarDist();
+    const i = $('#dCod'); if (i) i.focus();
+  };
+  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC();
+}
+function editorDist(ccNom) {
+  const e = D.ed, tot = e.filas.reduce((s, f) => s + (Number(f.pct) || 0), 0), ok = Math.abs(tot - 100) < 0.005;
+  const usadas = new Set(e.filas.map(f => f.cc));
+  return `<div class="row" style="justify-content:space-between"><div><label class="muted">Código de la distribución</label><br><input id="dCod" value="${esc(e.codigo)}" placeholder="EJ: PARSALUD" style="min-width:220px;font-weight:600;text-transform:uppercase"></div>
+      <div class="muted" style="max-width:340px">${e.usos.length ? 'La usan en el catálogo: <b>' + e.usos.map(esc).join(', ') + '</b>' : 'Ningún apartado del catálogo la usa todavía.'}</div></div>
+    <datalist id="dlCCs">${D.datos.ccs.map(c => `<option value="${esc(c.cc)}">${esc(c.descripcion)}</option>`).join('')}</datalist>
+    <div class="tw" style="margin-top:10px"><table><thead><tr><th>Centro de costo</th><th>Nombre</th><th class="num">%</th><th style="width:34%">Peso</th><th></th></tr></thead><tbody>
+    ${e.filas.map((f, i) => `<tr><td><input list="dlCCs" class="dCC" data-i="${i}" value="${esc(f.cc)}" placeholder="01.01.089.01" style="min-width:130px"></td>
+      <td class="muted">${esc(ccNom[f.cc] || (f.cc ? '⚠ no existe' : ''))}</td>
+      <td><input class="dPct monto" data-i="${i}" inputmode="decimal" value="${f.pct === '' ? '' : esc(fmtP(f.pct))}" style="min-width:90px"></td>
+      <td><div class="bar-pct"><i style="width:${Math.min(100, Math.max(0, Number(f.pct) || 0))}%"></i></div></td>
+      <td><button class="btn sm dQuitar" data-i="${i}" title="Quitar">✕</button></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" id="dAgregar">+ Agregar centro de costo</button>
+      <button class="btn sm" id="dAjustar" title="Multiplica todos por el mismo factor para que sumen 100%">Ajustar al 100%</button>
+      <button class="btn sm" id="dIguales">Partes iguales</button></div>
+    <div class="dist-total ${ok ? 'ok' : 'mal'}"><div><b>Total: ${fmtP(tot)}%</b> ${ok ? '✔ listo para guardar' : '· ' + (tot < 100 ? 'faltan ' + fmtP(100 - tot) : 'sobran ' + fmtP(tot - 100)) + ' puntos'}</div>
+      <div class="bar-pct grande"><i style="width:${Math.min(100, tot)}%"></i></div></div>
+    <div class="row" style="margin-top:12px;justify-content:space-between">
+      <div>${!e.nuevo && !e.usos.length ? '<button class="btn sm" id="dEliminar" style="color:var(--red)">Eliminar distribución</button>' : ''}</div>
+      <div class="row" style="margin:0">${e.sucio ? '<button class="btn" id="dDescartar">Descartar</button>' : ''}<button class="btn pri" id="dGuardar" ${ok && e.sucio ? '' : 'disabled'}>Guardar</button></div></div>`;
+}
+function ligarEditorDist() {
+  const e = D.ed, re = () => { e.sucio = true; const y = window.scrollY; pintarDist(); window.scrollTo(0, y); };
+  $('#dCod').onchange = ev => { e.codigo = ev.target.value.trim().toUpperCase().replace(/\s+/g, '_'); e.sucio = true; re(); };
+  document.querySelectorAll('.dCC').forEach(i => i.onchange = () => { e.filas[+i.dataset.i].cc = i.value.trim(); re(); });
+  document.querySelectorAll('.dPct').forEach(i => i.onchange = () => { const n = parseNum(i.value); if (isNaN(n)) { msg('Porcentaje inválido: ' + i.value, 'err'); return; } e.filas[+i.dataset.i].pct = n === '' ? '' : n; re(); });
+  document.querySelectorAll('.dQuitar').forEach(b => b.onclick = () => { e.filas.splice(+b.dataset.i, 1); if (!e.filas.length) e.filas.push({ cc: '', pct: '' }); re(); });
+  $('#dAgregar').onclick = () => { e.filas.push({ cc: '', pct: '' }); re(); };
+  $('#dAjustar').onclick = () => {
+    const t = e.filas.reduce((s, f) => s + (Number(f.pct) || 0), 0); if (!t) return;
+    e.filas.forEach(f => f.pct = Math.round((Number(f.pct) || 0) * 100 / t * 10000) / 10000);
+    const t2 = e.filas.reduce((s, f) => s + f.pct, 0), m = e.filas.reduce((a, f, i) => f.pct > e.filas[a].pct ? i : a, 0);
+    e.filas[m].pct = Math.round((e.filas[m].pct + 100 - t2) * 10000) / 10000; re();
+  };
+  $('#dIguales').onclick = () => {
+    const n = e.filas.filter(f => f.cc).length; if (!n) return;
+    const b = Math.floor(10000 / n) / 100; let k = 0;
+    e.filas.filter(f => f.cc).forEach(f => { f.pct = b; k++; }); e.filas.filter(f => f.cc)[0].pct = Math.round((100 - b * (n - 1)) * 100) / 100; re();
+  };
+  if ($('#dDescartar')) $('#dDescartar').onclick = () => { if (e.nuevo) { D.ed = null; pintarDist(); } else abrirDist(e.anterior); };
+  if ($('#dEliminar')) $('#dEliminar').onclick = async () => {
+    if (!confirm('¿Eliminar la distribución ' + e.anterior + '?')) return;
+    try { D.datos = await call(D.emp, 'eliminarDistribucion', e.anterior); D.sel = ''; D.ed = null; msg('Distribución eliminada.'); pintarDist(); } catch (x) { fallo(x); }
+  };
+  $('#dGuardar').onclick = async () => {
+    if (!e.codigo) { msg('Escriba el código de la distribución.', 'err'); return; }
+    if (!e.nuevo && e.codigo !== e.anterior && !confirm('Va a renombrar ' + e.anterior + ' a ' + e.codigo + '. Los apartados del catálogo que la usan se actualizan solos. ¿Continuar?')) return;
+    try {
+      D.datos = await call(D.emp, 'guardarDistribucion', e.codigo, e.filas.filter(f => f.cc || f.pct), e.nuevo ? '' : e.anterior);
+      msg('✔ Distribución ' + e.codigo + ' guardada.'); abrirDist(e.codigo);
+    } catch (x) { fallo(x); }
+  };
+}
+function editorCC() {
+  if (!D.ccEd) D.ccEd = { filas: D.datos.ccs.map(c => ({ ...c })), sucio: false };
+  const f = D.ccEd.filas, part = f.filter(c => c.participa && Number(c.colaboradores) > 0);
+  const tot = part.reduce((s, c) => s + Number(c.colaboradores), 0), sinLog = part.filter(c => !c.logistica).reduce((s, c) => s + Number(c.colaboradores), 0);
+  return `<p class="muted">Las distribuciones <b>HC_TOTAL</b> (todos) y <b>HC_SIN_LOG</b> (sin logística) reparten según el número de colaboradores. Las reglas con «% Logística» usan el centro marcado como logística.</p>
+    <div class="tw"><table><thead><tr><th>Centro de costo</th><th>Nombre</th><th class="num">N° colaboradores</th><th>Logística</th><th>Participa</th><th class="num">% HC_TOTAL</th><th class="num">% HC_SIN_LOG</th></tr></thead><tbody>
+    ${f.map((c, i) => { const p = c.participa && Number(c.colaboradores) > 0;
+      return `<tr><td>${c.nuevo ? `<input class="cCC" data-i="${i}" value="${esc(c.cc)}" placeholder="01.01.000.01">` : `<b>${esc(c.cc)}</b>`}</td>
+      <td><input class="cNom" data-i="${i}" value="${esc(c.descripcion)}" style="min-width:160px"></td>
+      <td><input class="cCol monto" data-i="${i}" inputmode="numeric" value="${esc(c.colaboradores)}" style="min-width:70px"></td>
+      <td style="text-align:center"><input type="radio" name="cLog" class="cLog" data-i="${i}" ${c.logistica ? 'checked' : ''}></td>
+      <td style="text-align:center"><input type="checkbox" class="cPar" data-i="${i}" ${c.participa ? 'checked' : ''}></td>
+      <td class="num">${p && tot ? fmtP(Number(c.colaboradores) * 100 / tot) + '%' : '—'}</td><td class="num">${p && !c.logistica && sinLog ? fmtP(Number(c.colaboradores) * 100 / sinLog) + '%' : '—'}</td></tr>`; }).join('')}
+    </tbody><tfoot><tr><th colspan="2">${f.length} centros de costo</th><th class="num">${tot}</th><th colspan="2"></th><th class="num">100%</th><th class="num">100%</th></tr></tfoot></table></div>
+    <div class="row" style="margin-top:12px;justify-content:space-between"><button class="btn sm" id="cAgregar">+ Agregar centro de costo</button>
+      <div class="row" style="margin:0">${D.ccEd.sucio ? '<button class="btn" id="cDescartar">Descartar</button>' : ''}<button class="btn pri" id="cGuardar" ${D.ccEd.sucio ? '' : 'disabled'}>Guardar</button></div></div>`;
+}
+function ligarCC() {
+  const f = D.ccEd.filas, re = () => { D.ccEd.sucio = true; const y = window.scrollY; pintarDist(); window.scrollTo(0, y); };
+  document.querySelectorAll('.cCC').forEach(i => i.onchange = () => { f[+i.dataset.i].cc = i.value.trim(); re(); });
+  document.querySelectorAll('.cNom').forEach(i => i.onchange = () => { f[+i.dataset.i].descripcion = i.value; re(); });
+  document.querySelectorAll('.cCol').forEach(i => i.onchange = () => { const n = parseNum(i.value); if (isNaN(n) || n < 0) { msg('Número inválido: ' + i.value, 'err'); return; } f[+i.dataset.i].colaboradores = n === '' ? 0 : Math.round(n); re(); });
+  document.querySelectorAll('.cLog').forEach(i => i.onchange = () => { f.forEach((c, k) => c.logistica = k === +i.dataset.i); re(); });
+  document.querySelectorAll('.cPar').forEach(i => i.onchange = () => { f[+i.dataset.i].participa = i.checked; re(); });
+  $('#cAgregar').onclick = () => { f.push({ cc: '', descripcion: '', colaboradores: 0, logistica: false, participa: true, nuevo: true }); re(); };
+  if ($('#cDescartar')) $('#cDescartar').onclick = () => { D.ccEd = null; pintarDist(); };
+  $('#cGuardar').onclick = async () => {
+    try { D.datos = await call(D.emp, 'guardarCentrosCosto', f.filter(c => c.cc)); D.ccEd = null; msg('✔ Centros de costo guardados.'); pintarDist(); } catch (x) { fallo(x); }
+  };
+}
+
+/* ================= CONFIGURACIÓN (solo administradores) ================= */
+const C = { emp: '' };
+const adminCall = (op, ...args) => unwrap(window.__adminRpc(op, args));
+async function verCfg() {
+  if (!S.admin) { $('#v-cfg').innerHTML = '<div class="card empty">Esta sección es solo para administradores.</div>'; return; }
+  const emps = S.emps.map(e => e.empresa);
+  if (emps.indexOf(C.emp) < 0) C.emp = todas() ? emps[0] : S.emp;
+  const [admins, params, resp] = await Promise.all([adminCall('listar'), call(C.emp, 'parametros'), call(C.emp, 'responsables')]);
+  let h = `<h2>⚙ Configuración</h2><p class="muted">Solo la ven los administradores de la aplicación.</p>
+    <div class="card sec"><h3>Administradores de la aplicación</h3><p class="muted">Ven todas las casas como Contabilidad, importan libros y entran a esta configuración.</p>
+      <div class="tw"><table><thead><tr><th>Correo</th><th>Agregado por</th><th>Fecha</th><th></th></tr></thead><tbody>
+      ${admins.map(a => `<tr><td><b>${esc(a.email)}</b>${a.email === S.usuario ? ' <span class="pill p-blue">usted</span>' : ''}</td><td class="muted">${esc(a.por)}</td><td class="muted">${esc(a.fecha)}</td>
+        <td>${a.fijo ? '<span class="pill p-amber" title="Se cambia en Vercel › Settings › Environment Variables › ADMINISTRADORES">fijo</span>' : (a.email === S.usuario ? '' : `<button class="btn sm aQuitar" data-e="${esc(a.email)}">Quitar</button>`)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:10px"><input id="aNuevo" type="email" placeholder="correo@mayoreo.biz" style="min-width:260px"><button class="btn pri" id="aAgregar">Agregar administrador</button></div></div>
+    ${S.emps.length > 1 ? `<div class="row tabs-area emps"><span class="muted">Casa:</span>${emps.map(e => `<button class="${e === C.emp ? 'on' : ''}" data-ce="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : ''}
+    <div class="card sec"><h3>${tag(C.emp)} Parámetros de la casa</h3>`;
+  const grupos = [...new Set(params.map(p => p.grupo))];
+  grupos.forEach(g => {
+    h += `<h4 class="grupo">${esc(g)}</h4><div class="kv cfgkv">`;
+    params.filter(p => p.grupo === g).forEach(p => {
+      const id = 'p_' + p.clave;
+      let inp;
+      if (p.tipo === 'sino') inp = `<select id="${id}" data-k="${p.clave}"><option ${p.valor === 'SI' ? 'selected' : ''}>SI</option><option ${p.valor !== 'SI' ? 'selected' : ''}>NO</option></select>`;
+      else if (p.tipo === 'mes') inp = `<input type="month" id="${id}" data-k="${p.clave}" value="${esc(p.valor)}">`;
+      else if (p.tipo === 'correos') inp = `<textarea id="${id}" data-k="${p.clave}" rows="2" placeholder="correo1@mayoreo.biz, correo2@febeca.com">${esc(p.valor)}</textarea>`;
+      else inp = `<input id="${id}" data-k="${p.clave}" value="${esc(p.valor)}" ${p.tipo === 'numero' ? 'inputmode="decimal"' : ''}>`;
+      h += `<label for="${id}"><b>${esc(p.etiqueta)}</b><br><span class="muted">${esc(p.ayuda)}</span></label><div>${inp}</div>`;
+    });
+    h += '</div>';
+  });
+  h += `<div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn pri" id="pGuardar">Guardar parámetros</button></div></div>
+    <div class="card sec"><h3>${tag(C.emp)} Responsables por área</h3>
+      <p class="muted"><b>Usuarios del área</b>: quiénes entran a cargar y liberar esa área. <b>Correos recordatorio</b>: a quién le llega el aviso. <b>Días</b>: FIN (último día), FIN-2 (dos días antes) o un número, separados por coma.</p>
+      <div class="tw"><table><thead><tr><th>Área</th><th>Responsable</th><th>Usuarios del área</th><th>Correos recordatorio</th><th>Días</th><th>Recordar</th></tr></thead><tbody>
+      ${resp.map((r, i) => `<tr data-i="${i}"><td><b>${esc(r.area)}</b></td><td><input class="rResp" value="${esc(r.responsable)}"></td>
+        <td><textarea class="rUsu" rows="2" style="min-width:220px">${esc(r.usuarios)}</textarea></td><td><textarea class="rCor" rows="2" style="min-width:200px">${esc(r.correos)}</textarea></td>
+        <td><input class="rDias" value="${esc(r.dias)}" style="min-width:70px" placeholder="FIN"></td><td style="text-align:center"><input type="checkbox" class="rEnv" ${r.enviar ? 'checked' : ''}></td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn pri" id="rGuardar">Guardar responsables</button></div></div>`;
+  $('#v-cfg').innerHTML = h;
+  $('#v-cfg').querySelectorAll('[data-ce]').forEach(b => b.onclick = () => { C.emp = b.dataset.ce; verCfg().catch(fallo); });
+  $('#aAgregar').onclick = async () => {
+    const e = $('#aNuevo').value.trim(); if (!e) return;
+    if (!confirm('¿Dar acceso de administrador a ' + e + '? Podrá ver y cambiar todo, incluida esta configuración.')) return;
+    try { await adminCall('agregar', e); msg('✔ ' + e + ' ahora es administrador.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
+  };
+  $('#v-cfg').querySelectorAll('.aQuitar').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Quitar a ' + b.dataset.e + ' como administrador?')) return;
+    try { await adminCall('quitar', b.dataset.e); msg('Se quitó a ' + b.dataset.e + '.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
+  });
+  $('#pGuardar').onclick = async () => {
+    const v = {}; $('#v-cfg').querySelectorAll('[data-k]').forEach(i => { v[i.dataset.k] = i.value; });
+    try { const r = await call(C.emp, 'guardarParametros', v); msg(r.cambios.length ? '✔ Guardado: ' + r.cambios.join(', ') : 'No había cambios.'); S.ini = {}; } catch (x) { fallo(x); }
+  };
+  $('#rGuardar').onclick = async () => {
+    const filas = [...$('#v-cfg').querySelectorAll('tbody tr[data-i]')].map(tr => ({ area: resp[+tr.dataset.i].area, responsable: tr.querySelector('.rResp').value, usuarios: tr.querySelector('.rUsu').value,
+      correos: tr.querySelector('.rCor').value, dias: tr.querySelector('.rDias').value, enviar: tr.querySelector('.rEnv').checked }));
+    try { await call(C.emp, 'guardarResponsables', filas); msg('✔ Responsables de ' + C.emp + ' guardados. Los cambios de acceso se ven al volver a entrar.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
+  };
+}
+
+window.addEventListener('beforeunload', e => { if ((vista === 'carga' && hayCambios()) || (vista === 'dist' && distSucio())) { e.preventDefault(); e.returnValue = ''; } });
 function esperar() { if (window.__rpc) arrancar().catch(fallo); else window.__alListo = () => arrancar().catch(fallo); }
 esperar();
 })();

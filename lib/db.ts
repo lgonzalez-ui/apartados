@@ -37,6 +37,8 @@ async function crearNeon(url: string): Promise<Db> {
   const limpia = url.replace(/([?&])channel_binding=[^&]*&?/i, '$1').replace(/[?&]$/, '');
   const pool = new Pool({ connectionString: limpia, max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 15000 });
   pool.on('error', () => { /* conexión inactiva cerrada por el servidor: el pool abre otra */ });
+  // Al arrancar, crea las tablas que falten (las versiones nuevas de la app pueden agregar tablas). Si falla, sigue igual.
+  try { await pool.query(esquema()); } catch { /* otra instancia la está creando al mismo tiempo */ }
   const q: Q = async (text, params = []) => (await pool.query(text, params as any[])).rows;
   return {
     q,
@@ -67,8 +69,7 @@ async function crearPglite(dir: string): Promise<Db> {
   const { PGlite } = await import(/* webpackIgnore: true */ nombre);
   const pg = dir === 'memoria' ? new PGlite() : new PGlite(path.resolve(dir));
   await pg.waitReady;
-  const existe = await pg.query("SELECT to_regclass('public.empresas') AS t");
-  if (!(existe.rows[0] as any).t) await pg.exec(esquema());
+  await pg.exec(esquema());   // crea lo que falte
   return {
     q: async (t, p = []) => (await pg.query(t, p as any[])).rows as any[],
     tx: fn => pg.transaction(async (tx: any) => fn(async (t: string, p: unknown[] = []) => (await tx.query(t, p)).rows)),

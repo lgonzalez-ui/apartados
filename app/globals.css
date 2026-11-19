@@ -79,3 +79,17 @@
 
   .sec.card td { overflow-wrap: anywhere; }
   main { overflow-x: hidden; }
+
+  .dist-wrap { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .dist-lista { display: flex; flex-direction: column; gap: 6px; }
+  .dist-item { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; cursor: pointer; font: inherit; color: var(--ink); }
+  .dist-item .muted { grid-column: 1; font-size: 12px; } .dist-item .pill { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  .dist-item.on { border-color: var(--navy); box-shadow: inset 3px 0 0 var(--amber); }
+  .bar-pct { height: 8px; background: #e8edf3; border-radius: 4px; overflow: hidden; } .bar-pct i { display: block; height: 100%; background: var(--navy); }
+  .bar-pct.grande { height: 12px; margin-top: 6px; }
+  .dist-total { margin-top: 12px; padding: 10px 12px; border-radius: 8px; } .dist-total.ok { background: var(--green-bg); color: var(--green); } .dist-total.ok .bar-pct i { background: var(--green); }
+  .dist-total.mal { background: var(--red-bg); color: var(--red); } .dist-total.mal .bar-pct i { background: var(--red); }
+  h4.grupo { margin: 16px 0 8px; color: var(--navy); font-size: 13px; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+  .cfgkv { grid-template-columns: minmax(180px, 320px) minmax(0, 1fr); } .cfgkv textarea, .cfgkv input, .cfgkv select { width: 100%; }
+  textarea { font: inherit; border: 1px solid #cfd5dd; border-radius: 6px; padding: 5px 7px; resize: vertical; width: 100%; }
+  @media (max-width: 760px) { .dist-wrap { grid-template-columns: 1fr; } .cfgkv { grid-template-columns: 1fr; } }
