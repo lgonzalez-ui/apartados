@@ -1,0 +1,235 @@
+-- =====================================================================
+--  APARTADOS CONTABLES · esquema de la base de datos (PostgreSQL / Neon)
+--  Pegue este archivo completo en Neon › SQL Editor › Run. Se puede
+--  volver a ejecutar: solo crea lo que falte.
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS empresas (
+  id          serial PRIMARY KEY,
+  codigo      text NOT NULL UNIQUE,            -- FEBECA, BEVAL, SILLACA, PRISMA, OLO VE
+  prefijo     text NOT NULL,                   -- FEB, BEV, SIL, PRI, OLO (para los ID Registro)
+  activo      boolean NOT NULL DEFAULT true,
+  creado_en   timestamptz NOT NULL DEFAULT now()
+);
+
+-- Parámetros por casa (mismas claves de la hoja CONFIG: PERIODO, TASA_CORPORATIVA, SFL_ASIENTO, ...)
+CREATE TABLE IF NOT EXISTS config (
+  empresa_id  int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  clave       text NOT NULL,
+  valor       text NOT NULL DEFAULT '',
+  PRIMARY KEY (empresa_id, clave)
+);
+
+-- Catálogo de apartados. "datos" guarda la fila completa con los mismos títulos de la hoja CATALOGO.
+CREATE TABLE IF NOT EXISTS catalogo (
+  empresa_id  int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  codigo      text NOT NULL,
+  area        text NOT NULL,
+  activo      boolean NOT NULL DEFAULT true,
+  datos       jsonb NOT NULL,
+  PRIMARY KEY (empresa_id, codigo)
+);
+
+CREATE TABLE IF NOT EXISTS centros_costo (
+  empresa_id    int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  cc            text NOT NULL,
+  descripcion   text NOT NULL DEFAULT '',
+  colaboradores numeric NOT NULL DEFAULT 0,
+  es_logistica  boolean NOT NULL DEFAULT false,
+  participa     boolean NOT NULL DEFAULT true,
+  orden         int  NOT NULL DEFAULT 0,
+  PRIMARY KEY (empresa_id, cc)
+);
+
+CREATE TABLE IF NOT EXISTS distribuciones (
+  empresa_id  int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  codigo      text NOT NULL,
+  cc          text NOT NULL,
+  pct         numeric NOT NULL,
+  orden       int  NOT NULL DEFAULT 0,
+  PRIMARY KEY (empresa_id, codigo, cc)
+);
+
+CREATE TABLE IF NOT EXISTS plan_cuentas (
+  empresa_id  int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  cuenta      text NOT NULL,
+  descripcion text NOT NULL,
+  PRIMARY KEY (empresa_id, cuenta)
+);
+
+CREATE TABLE IF NOT EXISTS terceros (
+  empresa_id   int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  nit          text NOT NULL,
+  razon_social text NOT NULL DEFAULT '',
+  PRIMARY KEY (empresa_id, nit)
+);
+
+-- Áreas, quién carga y a quién se le recuerda
+CREATE TABLE IF NOT EXISTS responsables (
+  empresa_id   int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  area         text NOT NULL,
+  responsable  text NOT NULL DEFAULT '',
+  correos      text NOT NULL DEFAULT '',         -- correos del recordatorio
+  usuarios     text NOT NULL DEFAULT '',         -- correos que pueden entrar y cargar
+  dias         text NOT NULL DEFAULT '',         -- FIN, FIN-2, 25 ...
+  enviar       boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (empresa_id, area)
+);
+
+-- Lo que cada área carga en el mes (equivale a las pestañas CARGA_*)
+CREATE TABLE IF NOT EXISTS cargas (
+  id             serial PRIMARY KEY,
+  empresa_id     int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  area           text NOT NULL,
+  codigo         text NOT NULL,
+  cc             text NOT NULL DEFAULT '',
+  nit            text NOT NULL DEFAULT '',
+  monto          numeric,
+  ref_manual     text NOT NULL DEFAULT '',
+  cuenta_manual  text NOT NULL DEFAULT '',
+  observaciones  text NOT NULL DEFAULT '',
+  estado         text NOT NULL DEFAULT 'PENDIENTE',   -- PENDIENTE | ANULADO
+  orden          int  NOT NULL DEFAULT 0,
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS cargas_emp_area ON cargas (empresa_id, area);
+
+-- Asientos generados (uno por número SFL). Sus líneas son las del cargador.
+CREATE TABLE IF NOT EXISTS asientos (
+  id          serial PRIMARY KEY,
+  empresa_id  int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  numero      text NOT NULL,
+  tipo        text NOT NULL,                    -- APARTADO | LIBERACION
+  periodo     text NOT NULL,                    -- NOV.26
+  fecha       date NOT NULL,
+  grupo       text NOT NULL DEFAULT 'TODO',     -- TODO | GASTO | INGRESO
+  lote        text NOT NULL,
+  creado_por  text NOT NULL,
+  creado_en   timestamptz NOT NULL DEFAULT now(),
+  paquete     text NOT NULL DEFAULT 'CG',
+  tipo_asiento text NOT NULL DEFAULT 'CG',
+  contabilidad text NOT NULL DEFAULT 'A'
+);
+CREATE INDEX IF NOT EXISTS asientos_emp ON asientos (empresa_id, creado_en DESC);
+
+CREATE TABLE IF NOT EXISTS asiento_lineas (
+  id          serial PRIMARY KEY,
+  asiento_id  int  NOT NULL REFERENCES asientos(id) ON DELETE CASCADE,
+  consecutivo int  NOT NULL,
+  nit         text NOT NULL,
+  cc          text NOT NULL,
+  cuenta      text NOT NULL,
+  fuente      text NOT NULL,
+  referencia  text NOT NULL,
+  d_ves       numeric NOT NULL DEFAULT 0,
+  d_usd       numeric NOT NULL DEFAULT 0,
+  c_ves       numeric NOT NULL DEFAULT 0,
+  c_usd       numeric NOT NULL DEFAULT 0,
+  clase       text NOT NULL DEFAULT '',
+  codigo      text NOT NULL DEFAULT '',
+  descripcion text NOT NULL DEFAULT '',
+  razon_social text NOT NULL DEFAULT '',
+  id_registro text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS asiento_lineas_asiento ON asiento_lineas (asiento_id, consecutivo);
+
+-- Cada apartado registrado. Liberar no borra nada: cambia el estado a LIBERADO.
+CREATE TABLE IF NOT EXISTS apartados (
+  id              serial PRIMARY KEY,
+  empresa_id      int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  id_registro     text NOT NULL,
+  area            text NOT NULL,
+  periodo         text NOT NULL,
+  codigo          text NOT NULL,
+  referencia      text NOT NULL DEFAULT '',
+  moneda          text NOT NULL,
+  clase           text NOT NULL DEFAULT 'GASTO',
+  tasa            numeric,
+  total_ves       numeric NOT NULL DEFAULT 0,
+  total_usd       numeric NOT NULL DEFAULT 0,
+  responsable     text NOT NULL DEFAULT '',
+  estatus_factura text NOT NULL DEFAULT 'PENDIENTE',
+  observaciones   text NOT NULL DEFAULT '',
+  liberar         boolean NOT NULL DEFAULT false,
+  marcado_por     text NOT NULL DEFAULT '',
+  fecha_marca     timestamptz,
+  estado          text NOT NULL DEFAULT 'VIGENTE',   -- VIGENTE | LIBERADO
+  asiento_id      int REFERENCES asientos(id),       -- asiento del apartado (vacío si vino importado)
+  lib_asiento_id  int REFERENCES asientos(id),       -- asiento de la liberación
+  lib_periodo     text NOT NULL DEFAULT '',
+  lib_fecha       timestamptz,
+  lib_por         text NOT NULL DEFAULT '',
+  lote            text NOT NULL DEFAULT '',
+  creado_en       timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, id_registro)
+);
+CREATE INDEX IF NOT EXISTS apartados_vig ON apartados (empresa_id, estado);
+
+-- Líneas originales de cada apartado (con su Bs y su $): la liberación las invierte tal cual.
+CREATE TABLE IF NOT EXISTS lineas (
+  id          serial PRIMARY KEY,
+  apartado_id int  NOT NULL REFERENCES apartados(id) ON DELETE CASCADE,
+  n           int  NOT NULL,
+  nit         text NOT NULL DEFAULT '',
+  cc          text NOT NULL DEFAULT '',
+  cuenta      text NOT NULL,
+  descripcion text NOT NULL DEFAULT '',
+  fuente      text NOT NULL DEFAULT '',
+  referencia  text NOT NULL DEFAULT '',
+  d_ves       numeric NOT NULL DEFAULT 0,
+  d_usd       numeric NOT NULL DEFAULT 0,
+  c_ves       numeric NOT NULL DEFAULT 0,
+  c_usd       numeric NOT NULL DEFAULT 0,
+  tasa        numeric
+);
+CREATE INDEX IF NOT EXISTS lineas_apartado ON lineas (apartado_id, n);
+
+-- Historial de lo cargado por las áreas (incluye ANULADOS): evita volver a colocar lo ya gestionado del mes.
+CREATE TABLE IF NOT EXISTS historial_cargas (
+  id            serial PRIMARY KEY,
+  empresa_id    int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo       text NOT NULL,
+  area          text NOT NULL,
+  codigo        text NOT NULL,
+  cc            text NOT NULL DEFAULT '',
+  nit           text NOT NULL DEFAULT '',
+  monto         numeric,
+  ref_manual    text NOT NULL DEFAULT '',
+  cuenta_manual text NOT NULL DEFAULT '',
+  observaciones text NOT NULL DEFAULT '',
+  id_registro   text NOT NULL,                  -- o ANULADO
+  usuario       text NOT NULL DEFAULT '',
+  fecha         timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS historial_emp_per ON historial_cargas (empresa_id, periodo);
+
+CREATE TABLE IF NOT EXISTS bitacora (
+  id          serial PRIMARY KEY,
+  empresa_id  int REFERENCES empresas(id) ON DELETE CASCADE,
+  fecha       timestamptz NOT NULL DEFAULT now(),
+  usuario     text NOT NULL,
+  accion      text NOT NULL,
+  detalle     text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS bitacora_emp ON bitacora (empresa_id, fecha DESC);
+
+-- Correos por enviar: los envía el robot de Apps Script desde Gmail (con el cargador adjunto).
+CREATE TABLE IF NOT EXISTS correos_salida (
+  id          serial PRIMARY KEY,
+  empresa_id  int REFERENCES empresas(id) ON DELETE CASCADE,
+  para        text NOT NULL,
+  asunto      text NOT NULL,
+  html        text NOT NULL,
+  asiento_ids int[] NOT NULL DEFAULT '{}',
+  creado_en   timestamptz NOT NULL DEFAULT now(),
+  enviado_en  timestamptz,
+  error       text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS correos_pend ON correos_salida (enviado_en) WHERE enviado_en IS NULL;
+
+-- Correos ya revisados por el robot (para no procesarlos dos veces)
+CREATE TABLE IF NOT EXISTS correos_revisados (
+  mensaje_id  text PRIMARY KEY,
+  fecha       timestamptz NOT NULL DEFAULT now()
+);
