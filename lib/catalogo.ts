@@ -78,11 +78,13 @@ function normalizar(d: Fila): Fila {
     'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
     'Activo': esSi(d['Activo']) ? 'SI' : 'NO'
   };
-  if (!o['Código'] || !/^[A-Z0-9][A-Z0-9 ._\-\/&()]*$/.test(o['Código'])) throw new Error('El código es obligatorio y solo puede tener letras, números, espacios y . _ - / & ( ).');
+  if (!o['Código']) throw new Error('Escriba el código del apartado.');
+  if (o['Código'].length > 60 || /["'<>\\|]/.test(o['Código'])) throw new Error('El código no puede tener comillas ni los signos < > \\ | (máximo 60 caracteres).');
   if (!AREAS.some(x => x.area === o['Área'])) throw new Error('Elija el área.');
   if (o['Tipo'] !== 'GASTO' && o['Tipo'] !== 'INGRESO') throw new Error('El tipo debe ser Gasto o Ingreso.');
   if (o['Moneda'] !== 'VES' && o['Moneda'] !== 'USD') throw new Error('Elija la moneda (Bs o $).');
-  if (o['Tasa'] !== 'CORPORATIVA' && o['Tasa'] !== 'BCV') throw new Error('Elija la tasa (corporativa o BCV).');
+  // Tasa vacía = automática (igual que el motor): Bs → corporativa, $ → BCV.
+  if (o['Tasa'] !== '' && o['Tasa'] !== 'CORPORATIVA' && o['Tasa'] !== 'BCV') throw new Error('La tasa debe ser automática, corporativa o BCV.');
   if (!REGLAS[regla]) throw new Error('Elija cómo se reparte el apartado.');
   if (regla === 3 && !(o['% Logística'] > 0 && o['% Logística'] < 1)) throw new Error('El % para Logística debe estar entre 0 y 100.');
   if (o['Monto fijo'] !== '' && (isNaN(o['Monto fijo']) || o['Monto fijo'] < 0)) throw new Error('El monto fijo no puede ser negativo.');

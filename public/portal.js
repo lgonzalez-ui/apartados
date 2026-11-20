@@ -673,7 +673,7 @@ function editorItem() {
       <div class="kv"><label>Área</label>${opt('Área', c.areas)}</div>
       <div class="kv"><label>Tipo</label>${opt('Tipo', ['GASTO', 'INGRESO'], ['Gasto', 'Ingreso'])}</div>
       <div class="kv"><label>Moneda</label>${opt('Moneda', ['USD', 'VES'], ['$ (dólares)', 'Bs (bolívares)'])}</div>
-      <div class="kv"><label>Tasa</label>${opt('Tasa', ['CORPORATIVA', 'BCV'], ['Corporativa', 'BCV'])}</div>
+      <div class="kv"><label>Tasa</label>${opt('Tasa', ['', 'CORPORATIVA', 'BCV'], [`Automática (${String(d['Moneda']).toUpperCase() === 'VES' ? 'corporativa' : 'BCV'})`, 'Corporativa', 'BCV'])}</div>
       <div class="kv"><label>Monto fijo</label>${inp('Monto fijo', 'vacío si varía cada mes', 'type="number" step="0.01" min="0" style="max-width:160px"')}</div>
       <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
@@ -704,7 +704,7 @@ function ligarCat() {
   v.querySelectorAll('[data-it]').forEach(b => b.onclick = () => { if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirItem(b.dataset.it); repintar(); });
   $('#bNuevoIt').onclick = () => {
     if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
-    D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': 'BCV', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
+    D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': '', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
     D.catPrev = null; repintar(); simular(); const i = v.querySelector('[data-k="Código"]'); if (i) i.focus();
   };
   if (!D.catEd) return;
@@ -716,7 +716,7 @@ function ligarCat() {
     x.oninput = x.onchange = () => {
       e.datos[k] = x.type === 'checkbox' ? (x.checked ? 'SI' : 'NO') : x.value; marcar();
       const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? '⚠ cuenta no encontrada' : '');
-      if (k === 'Tipo') { repintar(); }
+      if (k === 'Tipo' || k === 'Moneda') { repintar(); }
       clearTimeout(window._ts); window._ts = setTimeout(simular, 350);
     };
   });
