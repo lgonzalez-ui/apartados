@@ -1,0 +1,135 @@
+/**
+ * Catálogo de apartados editable desde la pantalla: cada apartado con su regla de reparto explicada
+ * en palabras, el reparto real por centro de costo y validación antes de guardar.
+ * Los cambios aplican a los apartados que se generen desde ese momento; los ya registrados no cambian.
+ */
+import type { Q } from './db';
+import { num, esSi } from './util';
+import { AREAS, bitacora, contexto, type Acceso } from './servicio';
+import { construirApartado, pesosRegla, reglaDe, type Ctx, type Fila } from './motor';
+
+function exigirConta(a: Acceso) { if (!a.conta) throw new Error('Solo Contabilidad o los administradores pueden cambiar el catálogo.'); }
+
+export const REGLAS: Record<number, string> = {
+  1: '1-UN SOLO CENTRO DE COSTO',
+  2: '2-DISTRIBUCIÓN FIJA',
+  3: '3-% LOGÍSTICA + RESTO REPARTIDO',
+  4: '4-MONTO POR CENTRO DE COSTO (LO INDICA EL ÁREA)'
+};
+const HC: Record<string, string> = { HC_SIN_LOG: 'colaboradores (sin Logística)', HC_TOTAL: 'colaboradores (todos los centros)' };
+const pctTxt = (p: number) => (Math.round(p * 10000) / 100).toLocaleString('es-VE', { maximumFractionDigits: 2 }) + ' %';
+const logPct = (v: unknown) => { let p = num(v); if (p > 1) p = p / 100; return p; };
+
+/** Explicación en palabras + reparto efectivo por centro de costo. */
+export function explicar(ctx: Ctx, it: Fila, nombres: Record<string, string>) {
+  const regla = reglaDe(it);
+  const cod = String(it['Código distribución'] || '').trim();
+  let texto = '';
+  if (regla === 1) texto = `Todo (100 %) al centro de costo ${String(it['CC único'] || '(sin definir)')}`;
+  else if (regla === 2) texto = `Porcentajes fijos de la distribución ${cod || '(sin definir)'}${HC[cod] ? ' = según ' + HC[cod] : ''}`;
+  else if (regla === 3) { const p = logPct(it['% Logística']); texto = `${pctTxt(p)} a Logística y el ${pctTxt(1 - p)} restante según ${HC[cod || 'HC_SIN_LOG'] || 'la distribución ' + cod}`; }
+  else if (regla === 4) texto = 'El área escribe el monto de cada centro de costo al cargar';
+  else texto = 'Regla no definida';
+  let reparto: { cc: string; nombre: string; pct: number }[] = [], error = '';
+  if (regla >= 1 && regla <= 3) {
+    try { reparto = pesosRegla(ctx, it, regla).map(p => ({ cc: p.cc, nombre: nombres[p.cc] || '', pct: p.pct })); }
+    catch (e: any) { error = e.message; }
+  }
+  return { regla, texto, reparto, error };
+}
+
+async function base(q: Q, empresaId: number) {
+  const ctx = await contexto(q, empresaId);
+  const ccs = await q('SELECT cc, descripcion, colaboradores, es_logistica, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId]);
+  const nombres: Record<string, string> = {};
+  ccs.forEach(c => { nombres[c.cc] = c.descripcion; });
+  return { ctx, ccs, nombres };
+}
+
+export async function leerCatalogo(q: Q, empresaId: number, a: Acceso) {
+  exigirConta(a);
+  const { ctx, ccs, nombres } = await base(q, empresaId);
+  const usados = new Set((await q('SELECT DISTINCT codigo FROM apartados WHERE empresa_id = $1 UNION SELECT DISTINCT codigo FROM cargas WHERE empresa_id = $1', [empresaId])).map(r => r.codigo));
+  const items = Object.keys(ctx.cat).sort().map(k => {
+    const it = ctx.cat[k];
+    return { codigo: k, datos: it, usado: usados.has(k), ...explicar(ctx, it, nombres) };
+  }).sort((x, y) => String(x.datos['Área']).localeCompare(String(y.datos['Área'])) || x.codigo.localeCompare(y.codigo));
+  return {
+    items, areas: AREAS.map(x => x.area),
+    distribuciones: [...Object.keys(HC), ...Object.keys(ctx.dist).sort()].map(c => ({ codigo: c, nombre: HC[c] ? 'Según ' + HC[c] : 'Distribución ' + c })),
+    ccs: ccs.map(c => ({ cc: c.cc, nombre: c.descripcion, logistica: !!c.es_logistica })),
+    cuentas: Object.keys(ctx.cuentas).sort().map(c => ({ cuenta: c, nombre: ctx.cuentas[c] })),
+    ejemploTasa: { corp: ctx.tasaCorp, bcv: ctx.tasaBcv }
+  };
+}
+
+/** Limpia y valida lo que viene de la pantalla. */
+function normalizar(d: Fila): Fila {
+  const t = (k: string) => String(d[k] ?? '').trim();
+  const regla = parseInt(t('Regla distribución').charAt(0), 10);
+  const o: Fila = {
+    'Código': t('Código').toUpperCase(), 'Área': t('Área').toUpperCase(), 'Tipo': t('Tipo').toUpperCase() || 'GASTO',
+    'Moneda': t('Moneda').toUpperCase(), 'Tasa': t('Tasa').toUpperCase(), 'NIT': t('NIT').toUpperCase(),
+    'Cuenta gasto/ingreso': t('Cuenta gasto/ingreso'), 'Cuenta contrapartida': t('Cuenta contrapartida'),
+    'Regla distribución': REGLAS[regla] || '', 'Código distribución': regla === 2 || regla === 3 ? t('Código distribución').toUpperCase() : '',
+    'CC único': regla === 1 ? t('CC único') : '', '% Logística': regla === 3 ? logPct(d['% Logística']) : '',
+    'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
+    'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : 'MANUAL',
+    'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
+    'Activo': esSi(d['Activo']) ? 'SI' : 'NO'
+  };
+  if (!o['Código'] || !/^[A-Z0-9][A-Z0-9 ._\-\/&()]*$/.test(o['Código'])) throw new Error('El código es obligatorio y solo puede tener letras, números, espacios y . _ - / & ( ).');
+  if (!AREAS.some(x => x.area === o['Área'])) throw new Error('Elija el área.');
+  if (o['Tipo'] !== 'GASTO' && o['Tipo'] !== 'INGRESO') throw new Error('El tipo debe ser Gasto o Ingreso.');
+  if (o['Moneda'] !== 'VES' && o['Moneda'] !== 'USD') throw new Error('Elija la moneda (Bs o $).');
+  if (o['Tasa'] !== 'CORPORATIVA' && o['Tasa'] !== 'BCV') throw new Error('Elija la tasa (corporativa o BCV).');
+  if (!REGLAS[regla]) throw new Error('Elija cómo se reparte el apartado.');
+  if (regla === 3 && !(o['% Logística'] > 0 && o['% Logística'] < 1)) throw new Error('El % para Logística debe estar entre 0 y 100.');
+  if (o['Monto fijo'] !== '' && (isNaN(o['Monto fijo']) || o['Monto fijo'] < 0)) throw new Error('El monto fijo no puede ser negativo.');
+  return o;
+}
+
+/** Prueba el apartado con el motor real (sin guardar). Devuelve la explicación y el reparto. */
+function probar(ctx: Ctx, it: Fila, nombres: Record<string, string>) {
+  const regla = reglaDe(it);
+  for (const k of ['Cuenta gasto/ingreso', 'Cuenta contrapartida']) {
+    if (!it[k]) throw new Error('Falta la ' + k.toLowerCase() + '.');
+    if (!ctx.cuentas[it[k]]) throw new Error('La cuenta ' + it[k] + ' no existe en el plan de cuentas.');
+  }
+  if (regla === 1 && !ctx.ccValido[it['CC único']]) throw new Error('Elija un centro de costo válido.');
+  if ((regla === 2 || regla === 3) && it['Código distribución'] && !HC[it['Código distribución']] && !ctx.dist[it['Código distribución']])
+    throw new Error('La distribución ' + it['Código distribución'] + ' no existe. Créela en «Porcentajes por distribución».');
+  if (regla === 2 && !it['Código distribución']) throw new Error('Elija la distribución.');
+  const ex = explicar(ctx, it, nombres);
+  if (ex.error) throw new Error(ex.error.replace(/^regla \d: /, ''));
+  if (regla !== 4) {   // arma el asiento de prueba (valida cuentas, centros y montos) con tasas de ejemplo si el mes no las tiene
+    const c2: Ctx = { ...ctx, tasaCorp: ctx.tasaCorp || 1, tasaBcv: ctx.tasaBcv || 1 };
+    construirApartado(c2, it, { monto: num(it['Monto fijo']) || 1000 }, null);
+  }
+  return ex;
+}
+
+export async function simularItem(q: Q, empresaId: number, a: Acceso, datos: Fila) {
+  exigirConta(a);
+  const { ctx, nombres } = await base(q, empresaId);
+  try { return { ok: true, ...probar(ctx, normalizar(datos), nombres) }; }
+  catch (e: any) { return { ...explicar(ctx, { ...datos, 'Regla distribución': String(datos['Regla distribución'] || '') }, nombres), ok: false, error: e.message as string }; }
+}
+
+export async function guardarItem(q: Q, empresaId: number, a: Acceso, datos: Fila, codigoAnterior: string) {
+  exigirConta(a);
+  const { ctx, nombres } = await base(q, empresaId);
+  const it = normalizar(datos);
+  const ant = String(codigoAnterior || '').trim();
+  if (ant && ant !== it['Código']) throw new Error('El código no se puede cambiar. Si hace falta otro nombre, cree un apartado nuevo y desactive este.');
+  if (!ant && ctx.cat[it['Código']]) throw new Error('Ya existe un apartado con el código ' + it['Código'] + '.');
+  probar(ctx, it, nombres);
+  const previo = ant ? ctx.cat[ant] || {} : {};
+  const nuevo = { ...previo, ...it };    // conserva columnas del libro que no se editan aquí
+  await q(`INSERT INTO catalogo (empresa_id, codigo, area, activo, datos) VALUES ($1,$2,$3,$4,$5)
+    ON CONFLICT (empresa_id, codigo) DO UPDATE SET area = EXCLUDED.area, activo = EXCLUDED.activo, datos = EXCLUDED.datos`,
+    [empresaId, it['Código'], it['Área'], it['Activo'] === 'SI', JSON.stringify(nuevo)]);
+  const cambios = Object.keys(it).filter(k => String(previo[k] ?? '') !== String(it[k] ?? '')).map(k => `${k}: ${String(previo[k] ?? '') || '∅'} → ${String(it[k] ?? '') || '∅'}`);
+  await bitacora(q, empresaId, a.email, ant ? 'CATALOGO' : 'CATALOGO NUEVO', it['Código'] + (cambios.length ? ' · ' + cambios.join(' · ') : ' · sin cambios'));
+  return leerCatalogo(q, empresaId, a);
+}

@@ -18,6 +18,8 @@ async function unwrap(p) {
 }
 /** Ejecuta una operación del servidor sobre una casa. */
 const call = (emp, op, ...args) => unwrap(window.__rpc(emp, op, args));
+/** Sin el aviso de "cargando" (para la vista previa mientras se escribe). */
+const callSilencioso = async (emp, op, ...args) => { const x = await window.__rpc(emp, op, args); if (!x || !x.ok) throw new Error((x && x.error) || 'Error'); return x.r; };
 /** La misma operación en varias casas a la vez. */
 const callAll = (op, emps, ...args) => Promise.all(emps.map(emp => call(emp, op, ...args).then(r => ({ emp, r }), e => ({ emp, err: e.message }))));
 /** Una tras otra (para generar asientos). */
@@ -73,9 +75,28 @@ async function arrancar() {
   S.emp = S.emps.length > 1 ? '' : S.emps[0].empresa; sel.value = S.emp;
   sel.onchange = () => {
     if (vista === 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar. ¿Cambiar de casa sin guardar?')) { sel.value = S.emp; return; }
-    S.emp = sel.value; S.filtro.emp = ''; S.cambios = {}; S.nuevos = []; ir(vista);
+    S.emp = sel.value; S.filtro.emp = ''; S.cambios = {}; S.nuevos = []; recordarCasa(S.emp); ir(vista);
   };
+  // Con varias casas, primero se elige con cuál trabajar (se recuerda mientras la pestaña siga abierta).
+  const previa = leerCasa();
+  if (S.emps.length > 1 && (previa === null || (previa !== '' && !S.emps.some(e => e.empresa === previa)))) { elegirCasa(); return; }
+  if (S.emps.length > 1) { S.emp = previa; sel.value = previa; }
   ir('inicio');
+}
+document.addEventListener('click', e => { if (e.target.closest('a[href="/api/auth/signout"]')) try { sessionStorage.removeItem('apartados.casa'); } catch { } });
+function leerCasa() { try { return sessionStorage.getItem('apartados.casa'); } catch { return null; } }
+function recordarCasa(c) { try { sessionStorage.setItem('apartados.casa', c); } catch { } }
+function elegirCasa() {
+  $('#nav').style.display = 'none'; $('#hEmp').style.display = 'none'; $('#hPer').style.display = 'none'; $('#bar').style.display = 'none';
+  document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-inicio');
+  const rol = e => e.conta ? 'Contabilidad' : e.areas.length === 1 ? 'Área ' + e.areas[0] : e.areas.length + ' áreas';
+  $('#v-inicio').innerHTML = `<div class="elegir"><h2>¿Con qué casa va a trabajar?</h2><p class="muted">Puede cambiarla luego en el selector de arriba.</p>
+    <div class="casas-grid">${S.emps.map(e => `<button class="casa-card" data-casa="${esc(e.empresa)}"><b>${esc(e.empresa)}</b><span class="muted">${esc(rol(e))}</span></button>`).join('')}</div>
+    <p style="margin-top:22px"><button class="btn" data-casa="">Ver todas las casas juntas (consolidado)</button></p></div>`;
+  $('#v-inicio').querySelectorAll('[data-casa]').forEach(b => b.onclick = () => {
+    S.emp = b.dataset.casa; $('#hEmp').value = S.emp; recordarCasa(S.emp);
+    $('#nav').style.display = ''; $('#hEmp').style.display = ''; $('#hPer').style.display = ''; ir('inicio');
+  });
 }
 function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
@@ -449,7 +470,7 @@ async function verBandeja() {
       <td>${pill(c)}${c.estado === 'ERROR' ? ` <button class="btn sm" data-rein="${esc(c.emp)}|${c.id}">Reintentar</button>` : ''}</td><td style="white-space:nowrap">${fechaCorreo(c.enviado)}</td></tr>`).join('') : `<tr><td colspan="6" class="empty">No hay correos.</td></tr>`}
     </tbody></table></div></div>`;
   $('#bBand').onclick = () => verBandeja().catch(fallo);
-  caja.querySelectorAll('[data-rein]').forEach(b => b.onclick = async () => { const [e, id] = b.dataset.rein.split('|'); await call(e, 'reintentarCorreo', [+id]); verBandeja().catch(fallo); });
+  caja.querySelectorAll('[data-rein]').forEach(b => b.onclick = async () => { const [e, id] = b.dataset.rein.split('|'); await call(e, 'reintentarCorreo', +id); verBandeja().catch(fallo); });
 }
 async function previaApartado() {
   const rs = await callAll('previaApartado', contaEmps());
@@ -495,14 +516,15 @@ async function verCarg() {
 }
 
 /* ================= DISTRIBUCIONES POR CENTRO DE COSTO ================= */
-const D = { emp: '', datos: null, sub: 'pct', sel: '', ed: null, ccEd: null };
+const D = { emp: '', datos: null, sub: 'cat', sel: '', ed: null, ccEd: null, cat: null, catSel: '', catEd: null, catQ: '', catArea: '', catPrev: null };
 const fmtP = v => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-const distSucio = () => !!(D.ed && D.ed.sucio) || !!(D.ccEd && D.ccEd.sucio);
+const distSucio = () => !!(D.ed && D.ed.sucio) || !!(D.ccEd && D.ccEd.sucio) || !!(D.catEd && D.catEd.sucio);
 async function verDist() {
   const ec = S.emps.filter(e => e.conta).map(e => e.empresa).filter(e => todas() || e === S.emp);
   if (!ec.length) { $('#v-dist').innerHTML = '<div class="card empty">Solo Contabilidad o los administradores pueden ver las distribuciones.</div>'; return; }
   if (ec.indexOf(D.emp) < 0) D.emp = ec[0];
-  D.datos = await call(D.emp, 'distribuciones'); D.ed = null; D.ccEd = null;
+  D.datos = await call(D.emp, 'distribuciones'); D.ed = null; D.ccEd = null; D.catEd = null;
+  if (D.sub === 'cat') { D.cat = await call(D.emp, 'catalogo'); if (D.catSel) abrirItem(D.catSel); }
   if (!D.datos.distribuciones.find(x => x.codigo === D.sel)) D.sel = D.datos.distribuciones.length ? D.datos.distribuciones[0].codigo : '';
   if (D.sel) abrirDist(D.sel); else pintarDist();
 }
@@ -516,7 +538,7 @@ function pintarDist() {
   const d = D.datos, ccNom = {}; d.ccs.forEach(c => ccNom[c.cc] = c.descripcion);
   let h = (ec.length > 1 ? `<div class="row tabs-area emps">${ec.map(e => `<button class="${e === D.emp ? 'on' : ''}" data-de="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
     `<h2>${tag(D.emp)} Distribuciones por centro de costo</h2>
-    <div class="row tabs-area"><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button></div>`;
+    <div class="row tabs-area"><button class="${D.sub === 'cat' ? 'on' : ''}" data-sub="cat">Apartados y su reparto</button><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button></div>`;
   if (D.sub === 'pct') {
     h += `<p class="muted">Cada distribución reparte un apartado entre centros de costo. Los cambios se aplican a los apartados que se generen desde ahora; los ya registrados no cambian.</p>
       ${d.sinDefinir.length ? `<div class="msg err">El catálogo usa distribuciones que no existen: ${d.sinDefinir.map(esc).join(', ')}. Créelas con «+ Nueva distribución».</div>` : ''}
@@ -526,17 +548,19 @@ function pintarDist() {
       }).join('') || '<div class="muted" style="padding:10px">Aún no hay distribuciones.</div>'}
       <button class="btn" id="bNuevaDist" style="width:100%;margin-top:8px">+ Nueva distribución</button></div>
       <div class="card" id="distEd">${D.ed ? editorDist(ccNom) : '<div class="empty">Elija una distribución de la lista o cree una nueva.</div>'}</div></div>`;
-  } else h += editorCC();
+  } else if (D.sub === 'cat') h += vistaCat();
+  else h += editorCC();
   $('#v-dist').innerHTML = h;
   $('#v-dist').querySelectorAll('[data-de]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.emp = b.dataset.de; D.sel = ''; verDist().catch(fallo); });
-  $('#v-dist').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.sub = b.dataset.sub; D.ccEd = null; if (D.sel) abrirDist(D.sel); else pintarDist(); });
+  $('#v-dist').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.sub = b.dataset.sub; D.ccEd = null; D.catEd = null;
+    if (D.sub === 'cat') { verDist().catch(fallo); return; } if (D.sel) abrirDist(D.sel); else pintarDist(); });
   $('#v-dist').querySelectorAll('[data-cod]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirDist(b.dataset.cod); });
   if ($('#bNuevaDist')) $('#bNuevaDist').onclick = () => {
     if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
     D.sel = ''; D.ed = { codigo: '', anterior: '', filas: [{ cc: '', pct: '' }], usos: [], nuevo: true, sucio: true }; pintarDist();
     const i = $('#dCod'); if (i) i.focus();
   };
-  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC();
+  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC(); else if (D.sub === 'cat') ligarCat();
 }
 function editorDist(ccNom) {
   const e = D.ed, tot = e.filas.reduce((s, f) => s + (Number(f.pct) || 0), 0), ok = Math.abs(tot - 100) < 0.005;
@@ -591,6 +615,125 @@ function ligarEditorDist() {
       msg('✔ Distribución ' + e.codigo + ' guardada.'); abrirDist(e.codigo);
     } catch (x) { fallo(x); }
   };
+}
+
+/* ---------- Catálogo: cada apartado con su regla de reparto, explicada y editable ---------- */
+const REGLAS_UI = [
+  { n: 1, t: 'Todo a un centro de costo', d: 'El 100 % va a un solo centro.' },
+  { n: 2, t: 'Porcentajes de una distribución', d: 'Usa una distribución fija (ej. PARSALUD) o los colaboradores.' },
+  { n: 3, t: 'Un % a Logística y el resto repartido', d: 'Ej. 75 % a Logística y el 25 % por colaboradores.' },
+  { n: 4, t: 'El área indica el monto por centro', d: 'Al cargar, el área escribe cuánto va a cada centro.' }
+];
+const reglaN = d => parseInt(String(d['Regla distribución'] || '').charAt(0), 10) || 0;
+const pctLog = v => { const p = Number(v) || 0; return p > 1 ? p : Math.round(p * 10000) / 100; };
+function abrirItem(cod) {
+  const it = D.cat.items.find(x => x.codigo === cod);
+  D.catSel = cod;
+  D.catEd = it ? { datos: Object.assign({}, it.datos, { 'Código': it.codigo, '% Logística': it.datos['% Logística'] === '' || it.datos['% Logística'] == null ? '' : pctLog(it.datos['% Logística']) }), anterior: it.codigo, nuevo: false, sucio: false, usado: it.usado } : null;
+  D.catPrev = it ? { ok: !it.error, error: it.error, texto: it.texto, reparto: it.reparto, regla: it.regla } : null;
+}
+function vistaCat() {
+  const c = D.cat; if (!c) return '<div class="empty">Cargando…</div>';
+  const q = D.catQ.toUpperCase();
+  const fs = c.items.filter(x => (!D.catArea || x.datos['Área'] === D.catArea) && (!q || (x.codigo + ' ' + x.texto).toUpperCase().indexOf(q) >= 0));
+  const malos = c.items.filter(x => x.error && String(x.datos['Activo']).toUpperCase() !== 'NO');
+  let h = `<p class="muted">Aquí se ve <b>cómo se reparte cada apartado</b> entre los centros de costo y se puede cambiar sin tocar la base de datos. Los cambios aplican a los apartados que se generen desde ahora; los ya registrados no cambian. Todo cambio queda en la bitácora.</p>
+    ${malos.length ? `<div class="msg err">${malos.length} apartado(s) activos no se podrían generar hoy: ${malos.map(x => esc(x.codigo)).join(', ')}. Ábralos para ver el motivo.</div>` : ''}
+    <div class="dist-wrap cat-wrap"><div class="dist-lista">
+      <input id="catQ" placeholder="Buscar apartado…" value="${esc(D.catQ)}">
+      <select id="catArea"><option value="">Todas las áreas</option>${c.areas.map(a => `<option ${a === D.catArea ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+      <div class="cat-items">${fs.map(x => `<button class="dist-item ${x.codigo === D.catSel ? 'on' : ''}" data-it="${esc(x.codigo)}"><b>${esc(x.codigo)}</b><span class="muted">${esc(x.datos['Área'])} · ${esc(x.texto)}</span>${x.error ? '<span class="pill p-red">revisar</span>' : String(x.datos['Activo']).toUpperCase() === 'NO' ? '<span class="pill">inactivo</span>' : `<span class="pill p-blue">${x.regla || '?'}</span>`}</button>`).join('') || '<div class="muted" style="padding:10px">Sin resultados.</div>'}</div>
+      <button class="btn" id="bNuevoIt" style="width:100%;margin-top:8px">+ Nuevo apartado</button></div>
+      <div class="card" id="catEd">${D.catEd ? editorItem() : '<div class="empty">Elija un apartado de la lista para ver y cambiar su reparto.</div>'}</div></div>`;
+  return h;
+}
+function editorItem() {
+  const e = D.catEd, d = e.datos, c = D.cat, r = reglaN(d);
+  const opt = (k, vals, lab) => `<select data-k="${k}">${vals.map((v, i) => `<option value="${esc(v)}" ${String(d[k] || '').toUpperCase() === String(v).toUpperCase() ? 'selected' : ''}>${esc(lab ? lab[i] : v)}</option>`).join('')}</select>`;
+  const inp = (k, ph, extra = '') => `<input data-k="${k}" value="${esc(d[k] ?? '')}" placeholder="${esc(ph || '')}" ${extra}>`;
+  const cta = k => `<input data-k="${k}" list="dlCtas" value="${esc(d[k] || '')}" placeholder="ej. 7.1.3.04.1.900"><div class="muted cta-nom" data-nom="${k}">${esc((c.cuentas.find(x => x.cuenta === d[k]) || {}).nombre || '')}</div>`;
+  const oblig = ['NO', 'SI', 'MESES IMPARES', 'MESES PARES'], obv = String(d['Obligatorio'] || 'NO').toUpperCase();
+  return `<div class="row" style="align-items:center"><h3 style="margin:0">${e.nuevo ? 'Nuevo apartado' : esc(e.anterior)}</h3><span style="flex:1"></span>
+      <label class="chk"><input type="checkbox" data-k="Activo" ${String(d['Activo'] || 'SI').toUpperCase() !== 'NO' ? 'checked' : ''}> Activo</label></div>
+    ${e.nuevo ? `<div class="kv"><label>Código</label>${inp('Código', 'ej. FOSPUCA')}</div>` : ''}
+    <h4>¿Cómo se reparte entre los centros de costo?</h4>
+    <div class="reglas">${REGLAS_UI.map(x => `<label class="regla ${r === x.n ? 'on' : ''}"><input type="radio" name="regla" value="${x.n}" ${r === x.n ? 'checked' : ''}><b>${x.t}</b><span class="muted">${x.d}</span></label>`).join('')}</div>
+    <div class="kvs">
+      ${r === 1 ? `<div class="kv"><label>Centro de costo</label><select data-k="CC único"><option value="">— elija —</option>${c.ccs.map(x => `<option value="${esc(x.cc)}" ${x.cc === d['CC único'] ? 'selected' : ''}>${esc(x.cc)} · ${esc(x.nombre)}</option>`).join('')}</select></div>` : ''}
+      ${r === 3 ? `<div class="kv"><label>% para Logística</label><div class="chk"><input data-k="% Logística" type="number" min="0" max="100" step="0.01" value="${esc(d['% Logística'] ?? '')}" style="max-width:120px"> <span class="muted">%</span></div></div>` : ''}
+      ${r === 2 || r === 3 ? `<div class="kv"><label>${r === 3 ? 'El resto se reparte según' : 'Distribución'}</label><select data-k="Código distribución">${r === 2 ? '<option value="">— elija —</option>' : ''}${c.distribuciones.map(x => `<option value="${esc(x.codigo)}" ${x.codigo === (d['Código distribución'] || (r === 3 ? 'HC_SIN_LOG' : '')) ? 'selected' : ''}>${esc(x.nombre)}</option>`).join('')}</select></div>` : ''}
+    </div>
+    <div id="catPrev">${previaItem()}</div>
+    <h4>Cuentas</h4>
+    <div class="kvs"><div class="kv"><label>Cuenta de ${String(d['Tipo']).toUpperCase() === 'INGRESO' ? 'ingreso' : 'gasto'}</label><div>${cta('Cuenta gasto/ingreso')}</div></div>
+      <div class="kv"><label>Cuenta del apartado (contrapartida)</label><div>${cta('Cuenta contrapartida')}</div></div></div>
+    <datalist id="dlCtas">${c.cuentas.map(x => `<option value="${esc(x.cuenta)}">${esc(x.nombre)}</option>`).join('')}</datalist>
+    <h4>Datos del apartado</h4>
+    <div class="kvs">
+      <div class="kv"><label>Área</label>${opt('Área', c.areas)}</div>
+      <div class="kv"><label>Tipo</label>${opt('Tipo', ['GASTO', 'INGRESO'], ['Gasto', 'Ingreso'])}</div>
+      <div class="kv"><label>Moneda</label>${opt('Moneda', ['USD', 'VES'], ['$ (dólares)', 'Bs (bolívares)'])}</div>
+      <div class="kv"><label>Tasa</label>${opt('Tasa', ['CORPORATIVA', 'BCV'], ['Corporativa', 'BCV'])}</div>
+      <div class="kv"><label>Monto fijo</label>${inp('Monto fijo', 'vacío si varía cada mes', 'type="number" step="0.01" min="0" style="max-width:160px"')}</div>
+      <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
+      <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
+      <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA'], ['Manual (se marca ☑)', 'Automática a fin de mes'])}</div>
+      <div class="kv"><label>NIT del proveedor</label>${inp('NIT', 'ej. J500836759')}</div>
+      <div class="kv"><label>Responsable</label>${inp('Responsable')}</div>
+      <div class="kv kv-ancho"><label>Referencia del asiento</label><div>${inp('Plantilla referencia', 'ej. FOSPUCA {PER} ${USD}')}<div class="muted">{PER} = mes · {USD} = monto en $ · {VES} = monto en Bs · {NIT} · {PROVEEDOR}</div></div></div>
+      <div class="kv kv-ancho"><label>Observaciones</label>${inp('Observaciones')}</div>
+    </div>
+    <div class="acts" style="margin-top:14px">${e.nuevo ? '' : '<button class="btn" id="bDupIt">Duplicar como nuevo</button>'}<span style="flex:1"></span>
+      <button class="btn" id="bDescIt" ${e.sucio ? '' : 'disabled'}>Descartar cambios</button><button class="btn pri" id="bGuardIt" ${e.sucio ? '' : 'disabled'}>Guardar</button></div>`;
+}
+function previaItem() {
+  const p = D.catPrev, d = D.catEd.datos; if (!p) return '';
+  const monto = Number(d['Monto fijo']) || 1000, mon = String(d['Moneda']).toUpperCase() === 'VES' ? 'Bs' : '$';
+  let h = `<div class="previa ${p.ok === false ? 'mal' : ''}"><div><b>Así se reparte:</b> ${esc(p.texto || '')}</div>`;
+  if (p.ok === false && p.error) h += `<div class="msg err" style="margin:8px 0 0">✖ ${esc(p.error)}</div>`;
+  if (p.reparto && p.reparto.length) h += `<table style="margin-top:8px"><thead><tr><th>Centro de costo</th><th class="num">%</th><th class="num">Ejemplo sobre ${mon} ${fmt(monto)}</th></tr></thead><tbody>
+    ${p.reparto.map(x => `<tr><td>${esc(x.cc)} <span class="muted">${esc(x.nombre)}</span></td><td class="num">${fmtP(x.pct * 100)}</td><td class="num">${fmt(monto * x.pct)}</td></tr>`).join('')}</tbody></table>`;
+  else if (reglaN(d) === 4) h += '<div class="muted" style="margin-top:6px">No hay porcentajes: el área escribe el monto de cada centro de costo en «Cargar apartados».</div>';
+  return h + '</div>';
+}
+function ligarCat() {
+  const v = $('#v-dist');
+  const repintar = () => { const y = window.scrollY; pintarDist(); window.scrollTo(0, y); };
+  $('#catQ').oninput = e => { D.catQ = e.target.value; clearTimeout(window._tc); window._tc = setTimeout(() => { repintar(); const i = $('#catQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+  $('#catArea').onchange = e => { D.catArea = e.target.value; repintar(); };
+  v.querySelectorAll('[data-it]').forEach(b => b.onclick = () => { if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirItem(b.dataset.it); repintar(); });
+  $('#bNuevoIt').onclick = () => {
+    if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
+    D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': 'BCV', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
+    D.catPrev = null; repintar(); simular(); const i = v.querySelector('[data-k="Código"]'); if (i) i.focus();
+  };
+  if (!D.catEd) return;
+  const e = D.catEd;
+  const marcar = () => { e.sucio = true; $('#bGuardIt').disabled = false; $('#bDescIt').disabled = false; };
+  v.querySelectorAll('input[name=regla]').forEach(x => x.onchange = () => { e.datos['Regla distribución'] = x.value; if (x.value === '3' && !e.datos['% Logística']) e.datos['% Logística'] = 75; marcar(); repintar(); simular(); });
+  v.querySelectorAll('#catEd [data-k]').forEach(x => {
+    const k = x.dataset.k;
+    x.oninput = x.onchange = () => {
+      e.datos[k] = x.type === 'checkbox' ? (x.checked ? 'SI' : 'NO') : x.value; marcar();
+      const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? '⚠ cuenta no encontrada' : '');
+      if (k === 'Tipo') { repintar(); }
+      clearTimeout(window._ts); window._ts = setTimeout(simular, 350);
+    };
+  });
+  $('#bDescIt').onclick = () => { if (e.nuevo) { D.catEd = null; D.catPrev = null; } else abrirItem(e.anterior); repintar(); };
+  if ($('#bDupIt')) $('#bDupIt').onclick = () => { D.catSel = ''; D.catEd = { datos: Object.assign({}, e.datos, { 'Código': e.anterior + ' 2' }), anterior: '', nuevo: true, sucio: true }; repintar(); const i = v.querySelector('[data-k="Código"]'); if (i) { i.focus(); i.select(); } };
+  $('#bGuardIt').onclick = async () => {
+    try {
+      const datos = Object.assign({}, e.datos);
+      D.cat = await call(D.emp, 'guardarItem', datos, e.anterior);
+      const cod = String(datos['Código']).trim().toUpperCase(); abrirItem(cod); repintar(); msg('✔ Se guardó ' + cod + '. Aplica a los apartados que se generen desde ahora.');
+    } catch (x) { fallo(x); }
+  };
+}
+async function simular() {
+  if (!D.catEd) return;
+  try { D.catPrev = await callSilencioso(D.emp, 'simularItem', D.catEd.datos); } catch (x) { D.catPrev = { ok: false, error: x.message }; }
+  const box = $('#catPrev'); if (box) box.innerHTML = previaItem();
 }
 function editorCC() {
   if (!D.ccEd) D.ccEd = { filas: D.datos.ccs.map(c => ({ ...c })), sucio: false };

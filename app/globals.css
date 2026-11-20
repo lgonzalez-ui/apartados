@@ -104,3 +104,33 @@
 /* Saldo por cuenta */
 details.saldos { margin: 10px 0; } details.saldos summary { cursor: pointer; padding: 2px 0 8px; }
 tr.clic { cursor: pointer; } tr.clic:hover td { background: var(--blue-bg); }
+
+/* Elegir casa al entrar */
+.elegir { max-width: 860px; margin: 40px auto; text-align: center; }
+.elegir h2 { font-size: 26px; margin-bottom: 4px; }
+.casas-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 14px; margin-top: 24px; }
+.casa-card { display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 28px 16px; background: #fff; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; font: inherit; transition: border-color .15s, box-shadow .15s; }
+.casa-card b { font-size: 22px; color: var(--navy); letter-spacing: .5px; }
+.casa-card:hover, .casa-card:focus-visible { border-color: var(--navy); box-shadow: 0 4px 14px rgba(31,58,95,.15); outline: none; }
+
+/* Catálogo de apartados */
+.cat-wrap .dist-lista input, .cat-wrap .dist-lista select { width: 100%; }
+.cat-items { display: flex; flex-direction: column; gap: 6px; max-height: 62vh; overflow-y: auto; padding-right: 2px; }
+#catEd h4 { margin: 18px 0 8px; color: var(--navy); font-size: 14px; text-transform: uppercase; letter-spacing: .5px; }
+.reglas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.regla { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; background: #fff; }
+.regla input { grid-row: 1 / span 2; margin-top: 3px; } .regla .muted { font-size: 12px; }
+.regla.on { border-color: var(--navy); background: var(--blue-bg); }
+.kvs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; margin-top: 10px; }
+.kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 8px; align-items: center; }
+.kv > label:first-child { font-size: 13px; color: var(--muted); }
+.kv input:not([type=checkbox]):not([type=radio]), .kv select { width: 100%; }
+.kv-ancho { grid-column: 1 / -1; }
+.cta-nom { font-size: 12px; margin-top: 2px; }
+.previa { margin-top: 12px; padding: 12px 14px; border-radius: 8px; background: #f6f9fc; border: 1px solid var(--line); }
+.previa.mal { background: var(--red-bg); }
+.previa table { width: auto; min-width: 60%; }
+@media (max-width: 900px) { .reglas, .kvs { grid-template-columns: 1fr; } .kv { grid-template-columns: 1fr; } }
+.chk { display: flex !important; align-items: center; gap: 8px; color: var(--ink) !important; font-size: 14px !important; }
+.chk input[type=number] { width: 120px !important; }
+.kv input[type=checkbox], .chk input[type=checkbox] { width: auto !important; flex: none; }

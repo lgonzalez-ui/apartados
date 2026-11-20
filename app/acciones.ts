@@ -8,6 +8,7 @@ import { db, type Q } from '@/lib/db';
 import { usuarioActual } from '@/lib/auth';
 import * as S from '@/lib/servicio';
 import * as A from '@/lib/ajustes';
+import * as C from '@/lib/catalogo';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -34,6 +35,9 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   distribuciones: { fn: (q, id, a) => A.leerDistribuciones(q, id, a) },
   guardarDistribucion: { tx: true, fn: (q, id, a, [codigo, filas, anterior]) => A.guardarDistribucion(q, id, a, codigo, filas, anterior) },
   eliminarDistribucion: { tx: true, fn: (q, id, a, [codigo]) => A.eliminarDistribucion(q, id, a, codigo) },
+  catalogo: { fn: (q, id, a) => C.leerCatalogo(q, id, a) },
+  simularItem: { fn: (q, id, a, [datos]) => C.simularItem(q, id, a, datos) },
+  guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
   // Configuración de la casa (solo administradores)
   parametros: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerParametros(q, id); } },
