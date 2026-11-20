@@ -140,13 +140,15 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   const filas = await q('SELECT id, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, estado FROM cargas WHERE empresa_id = $1 AND area = $2 ORDER BY orden, id', [empresaId, area]);
   const opciones = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])).sort().map(c => {
     const it = ctx.cat[c];
-    return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || ''), oblig: obligatorioEnMes(it, hoyD), fijo: esSi(it['Recurrente (fijo)']) };
+    return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || '') || ctx.cuentas[String(it['Cuenta gasto/ingreso'] || '').trim()] || '', oblig: obligatorioEnMes(it, hoyD), fijo: esSi(it['Recurrente (fijo)']),
+      regla: reglaDe(it), instr: String(it['Instrucciones'] || '') };
   });
   return {
     area, porCC: tab.porCC, nit: tab.nit, conta: a.conta, opciones,
     filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
       cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], hoyD) })),
     ccs: tab.porCC ? ctx.ccs.map(c => c.cc) : [],
+    ccsInfo: tab.porCC ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
     terceros: tab.nit ? Object.keys(ctx.terceros).sort().map(n => ({ nit: n, nombre: ctx.terceros[n] })) : []
   };
 }
@@ -229,7 +231,7 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       const fijo = esSi(it['Recurrente (fijo)']), oblig = obligatorioEnMes(it, hoyD);
       if (!fijo && !oblig) continue;
       const obs = oblig ? 'Obligatorio del mes' : 'Fijo del mes';
-      const ccs = tab.porCC ? await ultimosCC(q, empresaId, cod) : [''];
+      const ccs = tab.porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
       for (const cc of ccs) {
         await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, monto, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
           [empresaId, tab.area, cod, cc, !tab.porCC && fijo && num(it['Monto fijo']) ? num(it['Monto fijo']) : null, obs, orden++, usuario]);
@@ -241,6 +243,33 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
   if (total) await bitacora(q, empresaId, usuario, 'PREPARAR MES', per + ' · ' + detalle.join(' · '));
   return { total, detalle, per };
 }
+/** Centros de costo con los que se coloca un apartado por centro: todos los que participan, más los que se usaron la última vez. */
+async function centrosPara(q: Q, ctx: Ctx, empresaId: number, cod: string): Promise<string[]> {
+  const out = ctx.ccs.filter(c => c.participa).map(c => c.cc);
+  (await ultimosCC(q, empresaId, cod)).forEach(c => { if (c && out.indexOf(c) < 0) out.push(c); });
+  return out.length ? out : [''];
+}
+
+/** Agrega a «Cargar apartados» (área por centro de costo) las filas de los centros que falten, sin monto. */
+export async function completarCentros(q: Q, empresaId: number, a: Acceso, area: string) {
+  exigirArea(a, area);
+  const ctx = await contexto(q, empresaId), tab = tabDe(area);
+  if (!tab.porCC) throw new Error(area + ' no se carga por centro de costo.');
+  const filas = await q("SELECT codigo, cc FROM cargas WHERE empresa_id = $1 AND area = $2 AND estado <> 'ANULADO'", [empresaId, area]);
+  const [mx] = await q('SELECT COALESCE(MAX(orden), 0) AS m FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, area]);
+  let orden = num(mx.m) + 1, n = 0;
+  for (const cod of [...new Set(filas.map(f => f.codigo))]) {
+    const tiene = new Set(filas.filter(f => f.codigo === cod).map(f => f.cc));
+    for (const cc of await centrosPara(q, ctx, empresaId, cod)) {
+      if (!cc || tiene.has(cc)) continue;
+      if (tiene.has('')) { await q("UPDATE cargas SET cc = $4 WHERE id = (SELECT id FROM cargas WHERE empresa_id = $1 AND area = $2 AND codigo = $3 AND cc = '' LIMIT 1)", [empresaId, area, cod, cc]); tiene.delete(''); tiene.add(cc); n++; continue; }
+      await q('INSERT INTO cargas (empresa_id, area, codigo, cc, monto, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7)', [empresaId, area, cod, cc, '', orden++, a.email]);
+      tiene.add(cc); n++;
+    }
+  }
+  return { agregadas: n, datos: await carga(q, empresaId, a, area) };
+}
+
 async function ultimosCC(q: Q, empresaId: number, cod: string): Promise<string[]> {
   const [u] = await q(`SELECT id_registro FROM historial_cargas WHERE empresa_id = $1 AND codigo = $2 AND cc <> '' ORDER BY fecha DESC, id DESC LIMIT 1`, [empresaId, cod]);
   if (!u) return [''];
@@ -259,8 +288,9 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
     let pend = filas.filter(r => r.estado !== 'ANULADO');
     if (tab.porCC) {
       const conMonto: Record<string, boolean> = {};
-      pend.forEach(r => { if (r.monto !== null) conMonto[r.codigo] = true; });
-      pend = pend.filter(r => { if (!conMonto[r.codigo]) { if (sinMonto.indexOf(r.codigo) < 0) sinMonto.push(r.codigo); return false; } return r.monto !== null; });
+      const tieneMonto = (r: any) => r.monto !== null && num(r.monto) !== 0;   // los centros en blanco o en 0 no se toman en cuenta
+      pend.forEach(r => { if (tieneMonto(r)) conMonto[r.codigo] = true; });
+      pend = pend.filter(r => { if (!conMonto[r.codigo]) { if (sinMonto.indexOf(r.codigo) < 0) sinMonto.push(r.codigo); return false; } return tieneMonto(r); });
     } else {
       pend = pend.filter(r => { if (r.monto === null) { sinMonto.push(r.codigo); return false; } return true; });
     }
@@ -318,8 +348,24 @@ export async function previaApartado(q: Q, empresaId: number) {
   return {
     faltanTasas: false, per: ctx.per, asiento, sinMonto: res.sinMonto, anulados: res.anulados.length, errores: res.errores, avisos: avisoMes(ctx),
     aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref })),
-    cuadre: resumen(res.apartados)
+    cuadre: resumen(res.apartados),
+    porCuenta: porCuentaGasto(ctx, res.apartados)
   };
+}
+/** Total por cuenta de gasto/ingreso (las líneas que no son la contrapartida) y aviso si una cuenta no es la del catálogo. */
+function porCuentaGasto(ctx: Ctx, aps: Apartado[]) {
+  const m: Record<string, { cuenta: string; nombre: string; apartados: string[]; usd: number; ves: number; distinta: string[] }> = {};
+  for (const ap of aps) {
+    const it = ctx.cat[ap.id] || {}, esperada = String(it['Cuenta gasto/ingreso'] || '').trim();
+    for (const l of ap.lineas) {
+      if (/^[12]\./.test(l.cuenta)) continue;
+      const x = m[l.cuenta] = m[l.cuenta] || { cuenta: l.cuenta, nombre: ctx.cuentas[l.cuenta] || '', apartados: [], usd: 0, ves: 0, distinta: [] };
+      x.usd += l.dUSD - l.cUSD; x.ves += l.dVES - l.cVES;
+      if (x.apartados.indexOf(ap.id) < 0) x.apartados.push(ap.id);
+      if (esperada && l.cuenta !== esperada && x.distinta.indexOf(ap.id) < 0) x.distinta.push(ap.id);
+    }
+  }
+  return Object.values(m).sort((a, b) => a.cuenta.localeCompare(b.cuenta)).map(x => ({ ...x, usd: Math.abs(x.usd), ves: Math.abs(x.ves) }));
 }
 function avisoMes(ctx: Ctx): string[] {
   const h = ahoraCaracas(), hoy = etiquetaFecha(h), ant = etiquetaFecha(new Date(h.getFullYear(), h.getMonth() - 1, 1));
@@ -413,9 +459,11 @@ function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
 export async function vigentes(q: Q, empresaId: number, a: Acceso) {
   const ctx = await contexto(q, empresaId);
   // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la línea de contrapartida.
-  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre FROM apartados a
+  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos FROM apartados a
     LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' ORDER BY l.n LIMIT 1) c ON true
     LEFT JOIN plan_cuentas pc ON pc.empresa_id = a.empresa_id AND pc.cuenta = c.cuenta
+    LEFT JOIN LATERAL (SELECT json_agg(json_build_object('cuenta', g.cuenta, 'usd', g.usd, 'ves', g.ves)) AS gastos FROM (
+      SELECT l.cuenta, ABS(SUM(l.d_usd - l.c_usd)) usd, ABS(SUM(l.d_ves - l.c_ves)) ves FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.' GROUP BY l.cuenta) g) gs ON true
     WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY a.id`, [empresaId]);
   return {
     conta: a.conta, per: ctx.per, perAnt: ctx.perAnt,
@@ -423,6 +471,8 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
       const it = ctx.cat[r.codigo];
       return { id: r.id_registro, area: r.area, per: r.periodo, apartado: r.codigo, ref: r.referencia, moneda: r.moneda, ves: num(r.total_ves), usd: num(r.total_usd),
         cuenta: r.cta || String(it?.['Cuenta contrapartida'] ?? ''), cuentaNombre: r.cta_nombre || '',
+        gastos: (typeof r.gastos === 'string' ? JSON.parse(r.gastos) : r.gastos || []).map((g: any) => ({ cuenta: g.cuenta, nombre: ctx.cuentas[g.cuenta] || '', usd: num(g.usd), ves: num(g.ves) })),
+        cuentaCatalogo: String(it?.['Cuenta gasto/ingreso'] ?? '').trim(),
         factura: r.estatus_factura, liberar: !!r.liberar, marcadoPor: r.marcado_por, obs: r.observaciones, clase: r.clase,
         auto: liberacionAutomatica(it), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
     })

@@ -24,7 +24,7 @@ function mesAbs(et: string): number | null {
 // Cuenta de balance del apartado = su línea de contrapartida (pasivo 2.x, o activo 1.x en los de ingreso).
 const CUENTA = `LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' ORDER BY l.n LIMIT 1) c ON true`;
 
-interface Casa { id: number; codigo: string; per: string; vig: any[]; lib: any[]; nuevos: any[]; cuentas: { cuenta: string; nombre: string; gestionada: boolean }[] }
+interface Casa { id: number; codigo: string; per: string; vig: any[]; lib: any[]; nuevos: any[]; cuentas: { cuenta: string; nombre: string; gestionada: boolean }[]; gastos: any[]; nombres: Map<string, string> }
 
 async function datosCasa(q: Q, id: number): Promise<Casa> {
   const ctx = await contexto(q, id);
@@ -42,7 +42,12 @@ async function datosCasa(q: Q, id: number): Promise<Casa> {
   const cuentas = [...set].sort().map(c => ({ cuenta: c, nombre: nombres.get(c) || '', gestionada: conMov.has(c) }));
   for (const r of [...vig, ...lib, ...nuevos]) { r.cta = r.cta || '(sin cuenta)'; r.cta_nombre = nombres.get(r.cta) || ''; }
   vig.sort((a, b) => a.cta.localeCompare(b.cta) || (mesAbs(a.periodo) ?? 0) - (mesAbs(b.periodo) ?? 0) || a.id_registro.localeCompare(b.id_registro));
-  return { id, codigo: ctx.empresa, per: ctx.per, vig, lib, nuevos, cuentas };
+  // Líneas de gasto/ingreso de los vigentes (todo lo que no es la cuenta del apartado), con la cuenta que dice el catálogo.
+  const gastos = await q(`SELECT a.id_registro, a.codigo, a.periodo, a.area, a.moneda, c.cuenta AS cta, l.cc, l.cuenta, l.d_usd - l.c_usd AS usd, l.d_ves - l.c_ves AS ves
+    FROM apartados a ${CUENTA} JOIN lineas l ON l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.'
+    WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY l.cuenta, a.id_registro, l.n`, [id]);
+  gastos.forEach(g => { g.cta = g.cta || '(sin cuenta)'; g.esperada = String(ctx.cat[g.codigo]?.['Cuenta gasto/ingreso'] ?? '').trim(); });
+  return { id, codigo: ctx.empresa, per: ctx.per, vig, lib, nuevos, cuentas, gastos, nombres };
 }
 
 export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promise<{ buf: Buffer; nombre: string }> {
@@ -157,6 +162,41 @@ export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promi
   wv.autoFilter = { from: { row: 4, column: 1 }, to: { row: finV, column: colsV.length } };
   [9, 16, 30, 15, 16, 9, 10, 26, 38, 8, 9, 15, 18, 12, 20, 12, 10, 40].forEach((w, i) => { wv.getColumn(i + 1).width = w; });
   [12, 13].forEach(i => { wv.getColumn(i).numFmt = FMT; }); wv.getColumn(14).numFmt = '#,##0.0000';
+
+  /* ---------------- Cuentas de gasto (control) */
+  const wg = wb.addWorksheet('Cuentas de gasto', { views: [{ state: 'frozen', ySplit: 5 }] });
+  titulo(wg, 'Saldo vigente por cuenta de gasto/ingreso', 'Cuánto de lo apartado está en cada cuenta de gasto o ingreso. «Revisar» = alguna línea no está en la cuenta que hoy dice el catálogo para ese apartado.');
+  encabezado(wg, 5, ['Casa', 'Cuenta de gasto/ingreso', 'Nombre', 'Cuenta del apartado', 'Apartados', 'Saldo $', 'Saldo Bs', 'Control', 'Apartados a revisar']);
+  let fg = 6;
+  for (const c of casas) {
+    const grupos = new Map<string, any[]>();
+    c.gastos.forEach(g => { const k = g.cuenta + '|' + g.cta; grupos.set(k, [...(grupos.get(k) || []), g]); });
+    for (const [k, gs] of [...grupos.entries()].sort()) {
+      const [cuenta, cta] = k.split('|');
+      const malos = [...new Set(gs.filter(g => g.esperada && g.esperada !== g.cuenta).map(g => g.codigo))];
+      wg.getRow(fg++).values = [c.codigo, cuenta, c.nombres.get(cuenta) || '', cta, new Set(gs.map(g => g.id_registro)).size,
+        Math.abs(gs.reduce((x, g) => x + num(g.usd), 0)), Math.abs(gs.reduce((x, g) => x + num(g.ves), 0)), malos.length ? '✖ Revisar' : '✔', malos.join(', ')];
+    }
+  }
+  [9, 18, 34, 16, 11, 16, 18, 11, 50].forEach((w, i) => { wg.getColumn(i + 1).width = w; });
+  [6, 7].forEach(i => { wg.getColumn(i).numFmt = FMT; });
+  wg.addConditionalFormatting({ ref: `H6:H${Math.max(fg, 6)}`, rules: [
+    { type: 'containsText', operator: 'containsText', text: 'Revisar', priority: 1, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: ROJO } }, font: { color: { argb: 'FFB3261E' }, bold: true } } }] } as any);
+
+  /* ---------------- Detalle de líneas de gasto (control por apartado) */
+  const wd = wb.addWorksheet('Gasto por apartado', { views: [{ state: 'frozen', ySplit: 4 }] });
+  titulo(wd, 'Líneas de gasto/ingreso de cada apartado vigente', 'Filtre la columna «¿Cuenta correcta?» en «No» para ver lo que está en una cuenta distinta a la del catálogo.');
+  encabezado(wd, 4, ['Casa', 'ID Registro', 'Apartado', 'Área', 'Mes', 'Centro de costo', 'Cuenta de gasto/ingreso', 'Nombre', 'Cuenta según catálogo', '¿Cuenta correcta?', 'Cuenta del apartado', '$', 'Bs']);
+  let fd = 5;
+  for (const c of casas) for (const g of c.gastos) {
+    wd.getRow(fd++).values = [c.codigo, g.id_registro, g.codigo, g.area, g.periodo, g.cc, g.cuenta, c.nombres.get(g.cuenta) || '', g.esperada || '(no está en el catálogo)',
+      !g.esperada ? 'Sin catálogo' : g.esperada === g.cuenta ? 'Sí' : 'No', g.cta, Math.abs(num(g.usd)), Math.abs(num(g.ves))];
+  }
+  wd.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(fd - 1, 5), column: 13 } };
+  [9, 15, 28, 16, 9, 15, 18, 32, 20, 12, 16, 15, 18].forEach((w, i) => { wd.getColumn(i + 1).width = w; });
+  [12, 13].forEach(i => { wd.getColumn(i).numFmt = FMT; });
+  wd.addConditionalFormatting({ ref: `J5:J${Math.max(fd, 5)}`, rules: [
+    { type: 'cellIs', operator: 'equal', formulae: ['"No"'], priority: 1, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: ROJO } }, font: { color: { argb: 'FFB3261E' }, bold: true } } }] } as any);
 
   /* ---------------- Liberados del mes */
   const wl = wb.addWorksheet('Liberados del mes', { views: [{ state: 'frozen', ySplit: 4 }] });

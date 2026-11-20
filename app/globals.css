@@ -134,3 +134,11 @@ tr.clic { cursor: pointer; } tr.clic:hover td { background: var(--blue-bg); }
 .chk { display: flex !important; align-items: center; gap: 8px; color: var(--ink) !important; font-size: 14px !important; }
 .chk input[type=number] { width: 120px !important; }
 .kv input[type=checkbox], .chk input[type=checkbox] { width: auto !important; flex: none; }
+.btn.danger { color: var(--red); border-color: #f0b8b4; } .btn.danger:hover:not(:disabled) { background: var(--red-bg); }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+
+/* Carga por centro de costo agrupada */
+tr.grupo td { background: #f3f6fa; border-top: 2px solid var(--line); padding-top: 10px; }
+tr.grupo .instr { font-size: 13px; color: var(--navy); margin-top: 4px; font-weight: normal; }
+details.porcta { margin-top: 10px; } details.porcta summary { cursor: pointer; }
+#catEd textarea { width: 100%; }

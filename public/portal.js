@@ -217,9 +217,9 @@ function pintarCarga() {
   let h = (emps.length > 1 ? `<div class="row tabs-area emps">${emps.map(e => `<button class="${e === emp ? 'on' : ''}" data-emp="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
     `<div class="row tabs-area">${empInfo(emp).areas.map(a => `<button class="${a === d.area ? 'on' : ''}" data-area="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <h2>${tag(emp)} ${esc(d.area)}</h2>
-    <p class="muted">Escriba el monto de cada apartado. Los marcados <span class="lock">OBLIGATORIO</span> no se pueden quitar.${d.porCC ? ' Se reparte por centro de costo: una fila por centro.' : ''}${d.nit ? ' El NIT del proveedor es obligatorio.' : ''}</p>
+    <p class="muted">Escriba el monto de cada apartado. Los marcados <span class="lock">OBLIGATORIO</span> no se pueden quitar.${d.porCC ? ' En esta área cada apartado trae una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.' : ''}${d.nit ? ' El NIT del proveedor es obligatorio.' : ''}</p>
     <datalist id="dlCod">${opts.map(o => `<option value="${esc(o.cod)}">${esc(o.moneda)} · ${esc(o.cuenta)}</option>`).join('')}</datalist>
-    ${d.porCC ? `<datalist id="dlCC">${d.ccs.map(c => `<option value="${esc(c)}">`).join('')}</datalist>` : ''}
+    ${d.porCC ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
     ${d.nit ? `<datalist id="dlNit">${d.terceros.map(t => `<option value="${esc(t.nit)}">${esc(t.nombre)}</option>`).join('')}</datalist>` : ''}
     <div class="tw"><table><thead><tr><th>Apartado</th>${cols.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>`;
   const fila = (f, k, nuevo) => {
@@ -233,21 +233,35 @@ function pintarCarga() {
       const v = ch[c];
       if (c === 'monto') r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmt(v, 2) : v)}" data-k="${k}" data-c="${c}" placeholder="0,00"></td>`;
       else if (c === 'estado') r += `<td><select data-k="${k}" data-c="${c}">${['PENDIENTE', 'ANULADO'].map(o => `<option ${String(v || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''} ${o === 'ANULADO' && lock ? 'disabled' : ''}>${o}</option>`).join('')}</select></td>`;
-      else if (c === 'cc') r += `<td><input list="dlCC" value="${esc(v)}" data-k="${k}" data-c="${c}"></td>`;
+      else if (c === 'cc') { const ci = (d.ccsInfo || []).find(x => x.cc === v); r += `<td><input list="dlCC" value="${esc(v)}" data-k="${k}" data-c="${c}">${ci && ci.nombre ? `<div class="muted" style="font-size:12px">${esc(ci.nombre)}</div>` : ''}</td>`; }
       else if (c === 'nit') r += `<td><input list="dlNit" value="${esc(v)}" data-k="${k}" data-c="${c}" placeholder="J-00000000-0"></td>`;
       else r += `<td><input value="${esc(v)}" data-k="${k}" data-c="${c}"></td>`;
     });
     return r + `<td class="muted">${esc(op.moneda || '')}</td><td>${lock ? '' : `<button class="btn sm" title="Quitar" data-quitar="${k}">✕</button>`}</td></tr>`;
   };
-  d.filas.forEach(f => h += fila(f, 'r' + f.id, false));
+  if (d.porCC) {
+    // Agrupado por apartado: encabezado con instrucciones y subtotal; los centros en el orden de la tabla de centros.
+    const ordenCC = c => { const i = (d.ccsInfo || []).findIndex(x => x.cc === c); return i < 0 ? 999 : i; };
+    [...new Set(d.filas.map(f => f.codigo))].forEach(cod => {
+      const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
+      const tot = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
+      const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
+      h += `<tr class="grupo"><td colspan="${cols.length + 3}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}</span><div class="instr">ℹ ${esc(instr)}</div></td></tr>`;
+      fs.forEach(f => h += fila(f, 'r' + f.id, false));
+    });
+  } else d.filas.forEach(f => h += fila(f, 'r' + f.id, false));
   S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true));
   if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 3}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
-  h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button></div>`;
+  h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${d.porCC && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">＋ Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
   v.querySelectorAll('input[data-k],select[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
   v.querySelectorAll('[data-quitar]').forEach(b => b.onclick = () => quitar(b.dataset.quitar));
   v.querySelectorAll('[data-emp]').forEach(b => b.onclick = () => cambiarCarga(b.dataset.emp, null));
   v.querySelectorAll('[data-area]').forEach(b => b.onclick = () => cambiarCarga(null, b.dataset.area));
+  if ($('#bCompletar')) $('#bCompletar').onclick = async () => {
+    if (hayCambios() && !confirm('Tiene cambios sin guardar: se descartarán. Pulse Cancelar y luego Guardar si quiere conservarlos.')) return;
+    try { const r = await call(S.cargaEmp, 'completarCentros', S.area); S.carga = r.datos; S.cambios = {}; S.nuevos = []; pintarCarga(); msg(r.agregadas ? `✔ Listo: ahora cada apartado tiene una fila por centro de costo (${r.agregadas} completadas).` : 'Ya estaban todos los centros de costo.'); } catch (x) { fallo(x); }
+  };
   $('#bAgregar').onclick = () => { S.nuevos.push({ codigo: '', cc: '', nit: '', monto: '', ref_manual: '', cuenta_manual: '', observaciones: '', estado: 'PENDIENTE' }); pintarCarga(); };
   barraCarga();
 }
@@ -315,10 +329,22 @@ function saldosCuenta(fs, multi) {
     x.n++; x.usd += f.usd || 0; x.ves += f.ves || 0; x.mon.add(f.moneda === 'VES' ? 'Bs' : '$'); g.set(k, x); });
   const filas = [...g.values()].sort((a, b) => a.emp.localeCompare(b.emp) || a.cuenta.localeCompare(b.cuenta));
   if (!filas.length) return '';
-  const abierto = S.saldosAbierto !== false;
+  const abierto = S.saldosAbierto !== false, modo = S.saldosModo || 'pas';
   const ec = empsConta(), casasRep = (F.emp ? [F.emp] : [...new Set(fs.map(f => f.emp))]).filter(e => ec.indexOf(e) >= 0);
   const rep = casasRep.length ? `<a class="btn sm pri" style="float:right" href="/api/reportes/cuadre?casas=${encodeURIComponent(casasRep.join(','))}" title="Excel con el saldo por cuenta, columnas para el saldo del mayor, movimiento del mes, antigüedad y detalle">⬇ Reporte de cuadre (Excel)</a>` : '';
-  return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por cuenta</b> <span class="muted">· para cuadrar con el mayor · clic en una fila para ver sus apartados</span></summary>
+  const tabs = `<div class="row tabs-area" style="margin:6px 0"><button class="${modo === 'pas' ? 'on' : ''}" data-smodo="pas">Por cuenta del apartado</button><button class="${modo === 'gas' ? 'on' : ''}" data-smodo="gas">Por cuenta de gasto/ingreso</button></div>`;
+  if (modo === 'gas') {
+    const gm = new Map();
+    fs.forEach(f => (f.gastos || []).forEach(g => { const k = f.emp + '|' + g.cuenta; const x = gm.get(k) || { emp: f.emp, cuenta: g.cuenta, nombre: g.nombre, ids: new Set(), usd: 0, ves: 0, malos: new Set() };
+      x.ids.add(f.id); x.usd += g.usd; x.ves += g.ves; if (f.cuentaCatalogo && f.cuentaCatalogo !== g.cuenta) x.malos.add(f.apartado); gm.set(k, x); }));
+    const gf = [...gm.values()].sort((a, b) => a.emp.localeCompare(b.emp) || a.cuenta.localeCompare(b.cuenta));
+    return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por cuenta</b> <span class="muted">· cuánto de lo apartado está en cada cuenta de gasto o ingreso</span></summary>${tabs}
+      <div class="tw"><table><thead><tr>${multi ? '<th>Casa</th>' : ''}<th>Cuenta de gasto/ingreso</th><th>Nombre</th><th class="num">Apartados</th><th class="num">Saldo $</th><th class="num">Saldo Bs</th><th>Control</th></tr></thead><tbody>
+      ${gf.map(x => `<tr>${multi ? `<td>${tag(x.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(x.cuenta)}</b></td><td>${esc(x.nombre)}</td><td class="num">${x.ids.size}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td>
+        <td>${x.malos.size ? `<span class="pill p-red" title="Estos apartados tienen líneas en una cuenta distinta a la que hoy dice el catálogo">⚠ ${esc([...x.malos].slice(0, 3).join(', '))}${x.malos.size > 3 ? '…' : ''}</span>` : '<span class="pill p-green">✔</span>'}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">Sin líneas de gasto.</td></tr>`}
+      </tbody></table></div></details>`;
+  }
+  return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por cuenta</b> <span class="muted">· para cuadrar con el mayor · clic en una fila para ver sus apartados</span></summary>${tabs}
     <div class="tw"><table><thead><tr>${multi ? '<th>Casa</th>' : ''}<th>Cuenta</th><th>Nombre</th><th>Moneda</th><th class="num">Apartados</th><th class="num">Saldo $</th><th class="num">Saldo Bs</th></tr></thead><tbody>
     ${filas.map(x => `<tr class="clic ${F.cta === x.cuenta && (!multi || F.emp === x.emp) ? 'marc' : ''}" data-sc="${esc(x.emp)}|${esc(x.cuenta)}">${multi ? `<td>${tag(x.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(x.cuenta)}</b></td><td>${esc(x.nombre)}</td><td>${[...x.mon].join(' y ')}</td>
       <td class="num">${x.n}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td></tr>`).join('')}
@@ -367,6 +393,7 @@ function pintarVig() {
   $('#fCta').onchange = e => { F.cta = e.target.value; pintarVig(); };
   v.querySelectorAll('[data-sc]').forEach(tr => tr.onclick = () => { const [e, c] = tr.dataset.sc.split('|'); const igual = F.cta === c && (!multi || F.emp === e); F.cta = igual ? '' : c; if (multi) F.emp = igual ? '' : e; pintarVig(); });
   const det = v.querySelector('details.saldos'); if (det) det.ontoggle = () => { S.saldosAbierto = det.open; };
+  v.querySelectorAll('[data-smodo]').forEach(b => b.onclick = e => { e.preventDefault(); S.saldosModo = b.dataset.smodo; pintarVig(); });
   $('#fMon').onchange = e => { F.mon = e.target.value; pintarVig(); };
   $('#fTipo').onchange = e => { F.tipo = e.target.value; pintarVig(); };
   v.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { const [m, t] = b.dataset.rf.split('|'); const igual = F.mon === m && F.tipo === t; F.mon = igual ? '' : m; F.tipo = igual ? '' : t; pintarVig(); });
@@ -486,7 +513,12 @@ async function previaApartado() {
     if (p.aps.length) h += `<div class="tw"><table><thead><tr><th>Área</th><th>Apartado</th><th>Moneda</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
       ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span></td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
       </tbody><tfoot><tr><th colspan="3">${p.aps.length} apartados</th><th class="num">${fmt(sum(p.aps, a => a.usd))}</th><th class="num">${fmt(sum(p.aps, a => a.ves))}</th><th></th></tr></tfoot></table></div>
-      <div class="muted" style="margin-top:6px">${esc(p.asiento)} · ${(p.cuadre || []).map(c => esc(c.clase) + (c.cuadra ? ' ✔ cuadra' : ' ✖ NO cuadra')).join(' · ')}</div>`;
+      <div class="muted" style="margin-top:6px">${esc(p.asiento)} · ${(p.cuadre || []).map(c => esc(c.clase) + (c.cuadra ? ' ✔ cuadra' : ' ✖ NO cuadra')).join(' · ')}</div>
+      ${(p.porCuenta || []).length ? `<details class="porcta" open><summary><b>Por cuenta de gasto/ingreso</b> <span class="muted">· revise que cada monto vaya a la cuenta correcta</span></summary>
+        <div class="tw"><table><thead><tr><th>Cuenta</th><th>Nombre</th><th class="num">Apartados</th><th class="num">$</th><th class="num">Bs</th><th>Control</th></tr></thead><tbody>
+        ${p.porCuenta.map(c => `<tr><td style="white-space:nowrap"><b>${esc(c.cuenta)}</b></td><td>${esc(c.nombre)}</td><td class="num" title="${esc(c.apartados.join(', '))}">${c.apartados.length}</td><td class="num">${fmt(c.usd)}</td><td class="num">${fmt(c.ves)}</td>
+          <td>${c.distinta.length ? `<span class="pill p-red" title="La cuenta escrita en la carga no es la del catálogo">⚠ ${esc(c.distinta.join(', '))}</span>` : '<span class="pill p-green">✔</span>'}</td></tr>`).join('')}
+        </tbody></table></div></details>` : ''}`;
     else h += '<p class="muted">No hay apartados con monto.</p>';
     h += '</div>';
   });
@@ -518,13 +550,14 @@ async function verCarg() {
 /* ================= DISTRIBUCIONES POR CENTRO DE COSTO ================= */
 const D = { emp: '', datos: null, sub: 'cat', sel: '', ed: null, ccEd: null, cat: null, catSel: '', catEd: null, catQ: '', catArea: '', catPrev: null };
 const fmtP = v => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
-const distSucio = () => !!(D.ed && D.ed.sucio) || !!(D.ccEd && D.ccEd.sucio) || !!(D.catEd && D.catEd.sucio);
+const distSucio = () => !!(D.ed && D.ed.sucio) || !!(D.ccEd && D.ccEd.sucio) || !!(D.catEd && D.catEd.sucio) || !!(D.ctaEd && D.ctaEd.sucio);
 async function verDist() {
   const ec = S.emps.filter(e => e.conta).map(e => e.empresa).filter(e => todas() || e === S.emp);
   if (!ec.length) { $('#v-dist').innerHTML = '<div class="card empty">Solo Contabilidad o los administradores pueden ver las distribuciones.</div>'; return; }
   if (ec.indexOf(D.emp) < 0) D.emp = ec[0];
   D.datos = await call(D.emp, 'distribuciones'); D.ed = null; D.ccEd = null; D.catEd = null;
   if (D.sub === 'cat') { D.cat = await call(D.emp, 'catalogo'); if (D.catSel) abrirItem(D.catSel); }
+  if (D.sub === 'ctas') { D.ctas = await call(D.emp, 'cuentas'); D.ctaEd = null; }
   if (!D.datos.distribuciones.find(x => x.codigo === D.sel)) D.sel = D.datos.distribuciones.length ? D.datos.distribuciones[0].codigo : '';
   if (D.sel) abrirDist(D.sel); else pintarDist();
 }
@@ -538,7 +571,7 @@ function pintarDist() {
   const d = D.datos, ccNom = {}; d.ccs.forEach(c => ccNom[c.cc] = c.descripcion);
   let h = (ec.length > 1 ? `<div class="row tabs-area emps">${ec.map(e => `<button class="${e === D.emp ? 'on' : ''}" data-de="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
     `<h2>${tag(D.emp)} Distribuciones por centro de costo</h2>
-    <div class="row tabs-area"><button class="${D.sub === 'cat' ? 'on' : ''}" data-sub="cat">Apartados y su reparto</button><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button></div>`;
+    <div class="row tabs-area"><button class="${D.sub === 'cat' ? 'on' : ''}" data-sub="cat">Apartados y su reparto</button><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button><button class="${D.sub === 'ctas' ? 'on' : ''}" data-sub="ctas">Plan de cuentas</button></div>`;
   if (D.sub === 'pct') {
     h += `<p class="muted">Cada distribución reparte un apartado entre centros de costo. Los cambios se aplican a los apartados que se generen desde ahora; los ya registrados no cambian.</p>
       ${d.sinDefinir.length ? `<div class="msg err">El catálogo usa distribuciones que no existen: ${d.sinDefinir.map(esc).join(', ')}. Créelas con «+ Nueva distribución».</div>` : ''}
@@ -549,18 +582,19 @@ function pintarDist() {
       <button class="btn" id="bNuevaDist" style="width:100%;margin-top:8px">+ Nueva distribución</button></div>
       <div class="card" id="distEd">${D.ed ? editorDist(ccNom) : '<div class="empty">Elija una distribución de la lista o cree una nueva.</div>'}</div></div>`;
   } else if (D.sub === 'cat') h += vistaCat();
+  else if (D.sub === 'ctas') h += vistaCtas();
   else h += editorCC();
   $('#v-dist').innerHTML = h;
   $('#v-dist').querySelectorAll('[data-de]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.emp = b.dataset.de; D.sel = ''; verDist().catch(fallo); });
   $('#v-dist').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.sub = b.dataset.sub; D.ccEd = null; D.catEd = null;
-    if (D.sub === 'cat') { verDist().catch(fallo); return; } if (D.sel) abrirDist(D.sel); else pintarDist(); });
+    if (D.sub === 'cat' || D.sub === 'ctas') { verDist().catch(fallo); return; } if (D.sel) abrirDist(D.sel); else pintarDist(); });
   $('#v-dist').querySelectorAll('[data-cod]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirDist(b.dataset.cod); });
   if ($('#bNuevaDist')) $('#bNuevaDist').onclick = () => {
     if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
     D.sel = ''; D.ed = { codigo: '', anterior: '', filas: [{ cc: '', pct: '' }], usos: [], nuevo: true, sucio: true }; pintarDist();
     const i = $('#dCod'); if (i) i.focus();
   };
-  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC(); else if (D.sub === 'cat') ligarCat();
+  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC(); else if (D.sub === 'cat') ligarCat(); else if (D.sub === 'ctas') ligarCtas();
 }
 function editorDist(ccNom) {
   const e = D.ed, tot = e.filas.reduce((s, f) => s + (Number(f.pct) || 0), 0), ok = Math.abs(tot - 100) < 0.005;
@@ -629,20 +663,21 @@ const pctLog = v => { const p = Number(v) || 0; return p > 1 ? p : Math.round(p 
 function abrirItem(cod) {
   const it = D.cat.items.find(x => x.codigo === cod);
   D.catSel = cod;
-  D.catEd = it ? { datos: Object.assign({}, it.datos, { 'Código': it.codigo, '% Logística': it.datos['% Logística'] === '' || it.datos['% Logística'] == null ? '' : pctLog(it.datos['% Logística']) }), anterior: it.codigo, nuevo: false, sucio: false, usado: it.usado } : null;
+  D.catEd = it ? { datos: Object.assign({}, it.datos, { 'Código': it.codigo, '% Logística': it.datos['% Logística'] === '' || it.datos['% Logística'] == null ? '' : pctLog(it.datos['% Logística']) }), anterior: it.codigo, nuevo: false, sucio: false, usado: it.usado, vigentes: it.vigentes, enCarga: it.enCarga } : null;
   D.catPrev = it ? { ok: !it.error, error: it.error, texto: it.texto, reparto: it.reparto, regla: it.regla } : null;
 }
 function vistaCat() {
   const c = D.cat; if (!c) return '<div class="empty">Cargando…</div>';
   const q = D.catQ.toUpperCase();
-  const fs = c.items.filter(x => (!D.catArea || x.datos['Área'] === D.catArea) && (!q || (x.codigo + ' ' + x.texto).toUpperCase().indexOf(q) >= 0));
+  const fs = c.items.filter(x => (!D.catFijos || String(x.datos['Recurrente (fijo)']).toUpperCase() === 'SI') && (!D.catArea || x.datos['Área'] === D.catArea) && (!q || (x.codigo + ' ' + x.texto).toUpperCase().indexOf(q) >= 0));
   const malos = c.items.filter(x => x.error && String(x.datos['Activo']).toUpperCase() !== 'NO');
   let h = `<p class="muted">Aquí se ve <b>cómo se reparte cada apartado</b> entre los centros de costo y se puede cambiar sin tocar la base de datos. Los cambios aplican a los apartados que se generen desde ahora; los ya registrados no cambian. Todo cambio queda en la bitácora.</p>
     ${malos.length ? `<div class="msg err">${malos.length} apartado(s) activos no se podrían generar hoy: ${malos.map(x => esc(x.codigo)).join(', ')}. Ábralos para ver el motivo.</div>` : ''}
     <div class="dist-wrap cat-wrap"><div class="dist-lista">
       <input id="catQ" placeholder="Buscar apartado…" value="${esc(D.catQ)}">
+      <label class="chk muted"><input type="checkbox" id="catFijos" ${D.catFijos ? 'checked' : ''}> Solo los fijos (se colocan cada mes)</label>
       <select id="catArea"><option value="">Todas las áreas</option>${c.areas.map(a => `<option ${a === D.catArea ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
-      <div class="cat-items">${fs.map(x => `<button class="dist-item ${x.codigo === D.catSel ? 'on' : ''}" data-it="${esc(x.codigo)}"><b>${esc(x.codigo)}</b><span class="muted">${esc(x.datos['Área'])} · ${esc(x.texto)}</span>${x.error ? '<span class="pill p-red">revisar</span>' : String(x.datos['Activo']).toUpperCase() === 'NO' ? '<span class="pill">inactivo</span>' : `<span class="pill p-blue">${x.regla || '?'}</span>`}</button>`).join('') || '<div class="muted" style="padding:10px">Sin resultados.</div>'}</div>
+      <div class="cat-items">${fs.map(x => `<button class="dist-item ${x.codigo === D.catSel ? 'on' : ''}" data-it="${esc(x.codigo)}"><b>${esc(x.codigo)}</b><span class="muted">${esc(x.datos['Área'])}${String(x.datos['Recurrente (fijo)']).toUpperCase() === 'SI' ? ' · <b>fijo</b>' : ''}${x.vigentes ? ' · ' + x.vigentes + ' vigente(s)' : ''} · ${esc(x.texto)}</span>${x.error ? '<span class="pill p-red">revisar</span>' : String(x.datos['Activo']).toUpperCase() === 'NO' ? '<span class="pill">inactivo</span>' : `<span class="pill p-blue">${x.regla || '?'}</span>`}</button>`).join('') || '<div class="muted" style="padding:10px">Sin resultados.</div>'}</div>
       <button class="btn" id="bNuevoIt" style="width:100%;margin-top:8px">+ Nuevo apartado</button></div>
       <div class="card" id="catEd">${D.catEd ? editorItem() : '<div class="empty">Elija un apartado de la lista para ver y cambiar su reparto.</div>'}</div></div>`;
   return h;
@@ -681,9 +716,10 @@ function editorItem() {
       <div class="kv"><label>NIT del proveedor</label>${inp('NIT', 'ej. J500836759')}</div>
       <div class="kv"><label>Responsable</label>${inp('Responsable')}</div>
       <div class="kv kv-ancho"><label>Referencia del asiento</label><div>${inp('Plantilla referencia', 'ej. FOSPUCA {PER} ${USD}')}<div class="muted">{PER} = mes · {USD} = monto en $ · {VES} = monto en Bs · {NIT} · {PROVEEDOR}</div></div></div>
+      <div class="kv kv-ancho"><label>Instrucciones para el área</label><div><textarea data-k="Instrucciones" rows="2" placeholder="Lo que verá el área al cargar este apartado (opcional)">${esc(d['Instrucciones'] || '')}</textarea></div></div>
       <div class="kv kv-ancho"><label>Observaciones</label>${inp('Observaciones')}</div>
     </div>
-    <div class="acts" style="margin-top:14px">${e.nuevo ? '' : '<button class="btn" id="bDupIt">Duplicar como nuevo</button>'}<span style="flex:1"></span>
+    <div class="acts" style="margin-top:14px">${e.nuevo ? '' : `<button class="btn" id="bDupIt">Duplicar como nuevo</button><button class="btn danger" id="bElimIt" ${e.vigentes ? `disabled title="Tiene ${e.vigentes} apartado(s) vigente(s): libérelos primero"` : ''}>🗑 Eliminar</button>`}<span style="flex:1"></span>
       <button class="btn" id="bDescIt" ${e.sucio ? '' : 'disabled'}>Descartar cambios</button><button class="btn pri" id="bGuardIt" ${e.sucio ? '' : 'disabled'}>Guardar</button></div>`;
 }
 function previaItem() {
@@ -701,6 +737,7 @@ function ligarCat() {
   const repintar = () => { const y = window.scrollY; pintarDist(); window.scrollTo(0, y); };
   $('#catQ').oninput = e => { D.catQ = e.target.value; clearTimeout(window._tc); window._tc = setTimeout(() => { repintar(); const i = $('#catQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $('#catArea').onchange = e => { D.catArea = e.target.value; repintar(); };
+  $('#catFijos').onchange = e => { D.catFijos = e.target.checked; repintar(); };
   v.querySelectorAll('[data-it]').forEach(b => b.onclick = () => { if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirItem(b.dataset.it); repintar(); });
   $('#bNuevoIt').onclick = () => {
     if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
@@ -715,13 +752,23 @@ function ligarCat() {
     const k = x.dataset.k;
     x.oninput = x.onchange = () => {
       e.datos[k] = x.type === 'checkbox' ? (x.checked ? 'SI' : 'NO') : x.value; marcar();
-      const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? '⚠ cuenta no encontrada' : '');
+      const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? '⚠ No existe: créela en «Plan de cuentas»' : '');
       if (k === 'Tipo' || k === 'Moneda') { repintar(); }
       clearTimeout(window._ts); window._ts = setTimeout(simular, 350);
     };
   });
   $('#bDescIt').onclick = () => { if (e.nuevo) { D.catEd = null; D.catPrev = null; } else abrirItem(e.anterior); repintar(); };
   if ($('#bDupIt')) $('#bDupIt').onclick = () => { D.catSel = ''; D.catEd = { datos: Object.assign({}, e.datos, { 'Código': e.anterior + ' 2' }), anterior: '', nuevo: true, sucio: true }; repintar(); const i = v.querySelector('[data-k="Código"]'); if (i) { i.focus(); i.select(); } };
+  if ($('#bElimIt')) $('#bElimIt').onclick = async () => {
+    const aviso = `¿Eliminar «${e.anterior}» del catálogo de ${D.emp}?\n\nYa no aparecerá en «Cargar apartados» ni se colocará cada mes.` +
+      (e.enCarga ? '\n\n⚠ Tiene un monto escrito en «Cargar apartados» que todavía no se ha generado: se perderá.' : '') +
+      (e.usado ? '\n\nLos apartados ya liberados y sus asientos se conservan en el historial.' : '');
+    if (!confirm(aviso)) return;
+    try {
+      D.cat = await call(D.emp, 'eliminarItem', e.anterior);
+      const cod = e.anterior; D.catSel = ''; D.catEd = null; D.catPrev = null; repintar(); msg('✔ Se eliminó ' + cod + ' del catálogo. Sus datos quedaron en la bitácora por si hay que volver a crearlo.');
+    } catch (x) { fallo(x); }
+  };
   $('#bGuardIt').onclick = async () => {
     try {
       const datos = Object.assign({}, e.datos);
@@ -734,6 +781,37 @@ async function simular() {
   if (!D.catEd) return;
   try { D.catPrev = await callSilencioso(D.emp, 'simularItem', D.catEd.datos); } catch (x) { D.catPrev = { ok: false, error: x.message }; }
   const box = $('#catPrev'); if (box) box.innerHTML = previaItem();
+}
+/* ---------- Plan de cuentas ---------- */
+function vistaCtas() {
+  const q = (D.ctaQ || '').toUpperCase(), ls = (D.ctas || []).filter(c => !q || (c.cuenta + ' ' + c.nombre).toUpperCase().indexOf(q) >= 0);
+  const e = D.ctaEd;
+  return `<p class="muted">Cuentas contables que puede usar un apartado. Cree aquí la cuenta antes de usarla en un apartado; debe existir igual en SFL.</p>
+    <div class="row"><input id="ctaQ" placeholder="Buscar cuenta o nombre…" value="${esc(D.ctaQ || '')}" style="min-width:280px"><span class="muted">${ls.length} de ${(D.ctas || []).length}</span><span style="flex:1"></span><button class="btn pri" id="bNuevaCta">+ Nueva cuenta</button></div>
+    ${e ? `<div class="card" style="margin:10px 0"><h3 style="margin-top:0">${e.nueva ? 'Nueva cuenta' : 'Cambiar nombre de ' + esc(e.cuenta)}</h3>
+      <div class="kvs"><div class="kv"><label>Cuenta</label><input id="ctaNum" value="${esc(e.cuenta)}" placeholder="ej. 7.1.3.04.1.900" ${e.nueva ? '' : 'disabled'}></div>
+      <div class="kv"><label>Nombre</label><input id="ctaNom" value="${esc(e.nombre)}" placeholder="ej. Contribuciones Gubernamentales - Estimado"></div></div>
+      <div class="acts" style="margin-top:10px"><span style="flex:1"></span><button class="btn" id="bCtaCanc">Cancelar</button><button class="btn pri" id="bCtaOk">Guardar</button></div></div>` : ''}
+    <div class="tw"><table><thead><tr><th>Cuenta</th><th>Nombre</th><th>La usan en el catálogo</th><th></th></tr></thead><tbody>
+    ${ls.map(c => `<tr><td style="white-space:nowrap"><b>${esc(c.cuenta)}</b></td><td>${esc(c.nombre)}</td><td class="muted">${c.apartados.length ? esc(c.apartados.slice(0, 4).join(', ')) + (c.apartados.length > 4 ? ` y ${c.apartados.length - 4} más` : '') : (c.conMovimientos ? 'con movimientos' : '—')}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-cted="${esc(c.cuenta)}">Cambiar nombre</button> ${c.apartados.length || c.conMovimientos ? '' : `<button class="btn sm danger" data-ctdel="${esc(c.cuenta)}">Eliminar</button>`}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Sin resultados.</td></tr>'}
+    </tbody></table></div>`;
+}
+function ligarCtas() {
+  const v = $('#v-dist'), rep = () => { const y = window.scrollY; pintarDist(); window.scrollTo(0, y); };
+  $('#ctaQ').oninput = e => { D.ctaQ = e.target.value; clearTimeout(window._tq); window._tq = setTimeout(() => { rep(); const i = $('#ctaQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+  $('#bNuevaCta').onclick = () => { D.ctaEd = { cuenta: '', nombre: '', nueva: true, sucio: true }; rep(); $('#ctaNum').focus(); };
+  v.querySelectorAll('[data-cted]').forEach(b => b.onclick = () => { const c = D.ctas.find(x => x.cuenta === b.dataset.cted); D.ctaEd = { cuenta: c.cuenta, nombre: c.nombre, nueva: false, sucio: true }; rep(); $('#ctaNom').focus(); });
+  v.querySelectorAll('[data-ctdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Eliminar la cuenta ' + b.dataset.ctdel + ' del plan de cuentas de ' + D.emp + '?')) return;
+    try { D.ctas = await call(D.emp, 'eliminarCuenta', b.dataset.ctdel); rep(); msg('✔ Cuenta eliminada.'); } catch (x) { fallo(x); }
+  });
+  if (!D.ctaEd) return;
+  $('#bCtaCanc').onclick = () => { D.ctaEd = null; rep(); };
+  $('#bCtaOk').onclick = async () => {
+    const e = D.ctaEd, cuenta = ($('#ctaNum').value || '').trim(), nombre = ($('#ctaNom').value || '').trim();
+    try { D.ctas = await call(D.emp, 'guardarCuenta', cuenta, nombre, e.nueva); D.ctaEd = null; D.ctaQ = cuenta; rep(); msg('✔ Cuenta ' + cuenta + ' guardada.'); } catch (x) { fallo(x); }
+  };
 }
 function editorCC() {
   if (!D.ccEd) D.ccEd = { filas: D.datos.ccs.map(c => ({ ...c })), sucio: false };

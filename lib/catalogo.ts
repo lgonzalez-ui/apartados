@@ -50,9 +50,12 @@ export async function leerCatalogo(q: Q, empresaId: number, a: Acceso) {
   exigirConta(a);
   const { ctx, ccs, nombres } = await base(q, empresaId);
   const usados = new Set((await q('SELECT DISTINCT codigo FROM apartados WHERE empresa_id = $1 UNION SELECT DISTINCT codigo FROM cargas WHERE empresa_id = $1', [empresaId])).map(r => r.codigo));
+  const vig: Record<string, number> = {}, enCarga: Record<string, boolean> = {};
+  (await q("SELECT codigo, COUNT(*)::int n FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' GROUP BY codigo", [empresaId])).forEach(r => { vig[r.codigo] = r.n; });
+  (await q("SELECT DISTINCT codigo FROM cargas WHERE empresa_id = $1 AND estado <> 'ANULADO' AND monto IS NOT NULL", [empresaId])).forEach(r => { enCarga[r.codigo] = true; });
   const items = Object.keys(ctx.cat).sort().map(k => {
     const it = ctx.cat[k];
-    return { codigo: k, datos: it, usado: usados.has(k), ...explicar(ctx, it, nombres) };
+    return { codigo: k, datos: it, usado: usados.has(k), vigentes: vig[k] || 0, enCarga: !!enCarga[k], ...explicar(ctx, it, nombres) };
   }).sort((x, y) => String(x.datos['Área']).localeCompare(String(y.datos['Área'])) || x.codigo.localeCompare(y.codigo));
   return {
     items, areas: AREAS.map(x => x.area),
@@ -76,6 +79,7 @@ function normalizar(d: Fila): Fila {
     'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
     'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : 'MANUAL',
     'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
+    'Instrucciones': String(d['Instrucciones'] ?? '').trim(),
     'Activo': esSi(d['Activo']) ? 'SI' : 'NO'
   };
   if (!o['Código']) throw new Error('Escriba el código del apartado.');
@@ -134,4 +138,61 @@ export async function guardarItem(q: Q, empresaId: number, a: Acceso, datos: Fil
   const cambios = Object.keys(it).filter(k => String(previo[k] ?? '') !== String(it[k] ?? '')).map(k => `${k}: ${String(previo[k] ?? '') || '∅'} → ${String(it[k] ?? '') || '∅'}`);
   await bitacora(q, empresaId, a.email, ant ? 'CATALOGO' : 'CATALOGO NUEVO', it['Código'] + (cambios.length ? ' · ' + cambios.join(' · ') : ' · sin cambios'));
   return leerCatalogo(q, empresaId, a);
+}
+
+/**
+ * Elimina un apartado del catálogo (los que se hicieron una sola vez).
+ * No se puede si tiene apartados vigentes: primero se liberan. El historial (apartados liberados y asientos) no se toca.
+ * Se borran sus filas en «Cargar apartados». Los datos quedan en la bitácora por si hay que volver a crearlo.
+ */
+export async function eliminarItem(q: Q, empresaId: number, a: Acceso, codigo: string) {
+  exigirConta(a);
+  codigo = String(codigo || '').trim();
+  const [c] = await q('SELECT datos FROM catalogo WHERE empresa_id = $1 AND codigo = $2', [empresaId, codigo]);
+  if (!c) throw new Error('No existe el apartado ' + codigo + '.');
+  const [v] = await q("SELECT COUNT(*)::int n, string_agg(id_registro, ', ' ORDER BY id_registro) ids FROM apartados WHERE empresa_id = $1 AND codigo = $2 AND estado = 'VIGENTE'", [empresaId, codigo]);
+  if (v.n) throw new Error(`No se puede eliminar: ${codigo} tiene ${v.n} apartado(s) vigente(s) (${v.ids}). Libérelos primero o, si solo no quiere que aparezca más, desmarque «Activo».`);
+  const borradas = (await q('DELETE FROM cargas WHERE empresa_id = $1 AND codigo = $2 RETURNING id', [empresaId, codigo])).length;
+  await q('DELETE FROM catalogo WHERE empresa_id = $1 AND codigo = $2', [empresaId, codigo]);
+  const datos = typeof c.datos === 'string' ? c.datos : JSON.stringify(c.datos);
+  await bitacora(q, empresaId, a.email, 'CATALOGO ELIMINADO', codigo + (borradas ? ` · ${borradas} fila(s) de carga borradas` : '') + ' · datos: ' + datos);
+  return leerCatalogo(q, empresaId, a);
+}
+
+/* ================================================================ plan de cuentas */
+const FMT_CUENTA = /^\d\.\d\.\d\.\d{2}\.\d\.\d{3}$/;   // formato SFL: 7.1.3.04.1.900
+
+export async function leerCuentas(q: Q, empresaId: number, a: Acceso) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const usoCat: Record<string, string[]> = {};
+  Object.keys(ctx.cat).forEach(c => ['Cuenta gasto/ingreso', 'Cuenta contrapartida'].forEach(k => {
+    const x = String(ctx.cat[c][k] || '').trim(); if (x) (usoCat[x] = usoCat[x] || []).push(c);
+  }));
+  const usoMov = new Set((await q('SELECT DISTINCT l.cuenta FROM lineas l JOIN apartados a ON a.id = l.apartado_id WHERE a.empresa_id = $1', [empresaId])).map(r => r.cuenta));
+  return Object.keys(ctx.cuentas).sort().map(c => ({ cuenta: c, nombre: ctx.cuentas[c], apartados: usoCat[c] || [], conMovimientos: usoMov.has(c) }));
+}
+
+export async function guardarCuenta(q: Q, empresaId: number, a: Acceso, cuenta: string, nombre: string, nueva: boolean) {
+  exigirConta(a);
+  cuenta = String(cuenta || '').trim(); nombre = String(nombre || '').trim();
+  if (!FMT_CUENTA.test(cuenta)) throw new Error('La cuenta debe tener el formato de SFL: 6 partes, ej. 7.1.3.04.1.900.');
+  if (!nombre) throw new Error('Escriba el nombre de la cuenta.');
+  const [ya] = await q('SELECT descripcion FROM plan_cuentas WHERE empresa_id = $1 AND cuenta = $2', [empresaId, cuenta]);
+  if (nueva && ya) throw new Error('La cuenta ' + cuenta + ' ya existe (' + ya.descripcion + ').');
+  if (!nueva && !ya) throw new Error('La cuenta ' + cuenta + ' no existe.');
+  await q('INSERT INTO plan_cuentas (empresa_id, cuenta, descripcion) VALUES ($1,$2,$3) ON CONFLICT (empresa_id, cuenta) DO UPDATE SET descripcion = EXCLUDED.descripcion', [empresaId, cuenta, nombre]);
+  await bitacora(q, empresaId, a.email, 'PLAN DE CUENTAS', (nueva ? 'Nueva ' : 'Cambió ') + cuenta + ': ' + (ya ? ya.descripcion + ' → ' : '') + nombre);
+  return leerCuentas(q, empresaId, a);
+}
+
+export async function eliminarCuenta(q: Q, empresaId: number, a: Acceso, cuenta: string) {
+  exigirConta(a);
+  const l = (await leerCuentas(q, empresaId, a)).find(x => x.cuenta === cuenta);
+  if (!l) throw new Error('La cuenta ' + cuenta + ' no existe.');
+  if (l.apartados.length) throw new Error('No se puede eliminar: la usan ' + l.apartados.join(', ') + '.');
+  if (l.conMovimientos) throw new Error('No se puede eliminar: hay apartados registrados con esta cuenta.');
+  await q('DELETE FROM plan_cuentas WHERE empresa_id = $1 AND cuenta = $2', [empresaId, cuenta]);
+  await bitacora(q, empresaId, a.email, 'PLAN DE CUENTAS', 'Eliminó ' + cuenta + ' ' + l.nombre);
+  return leerCuentas(q, empresaId, a);
 }

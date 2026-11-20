@@ -37,6 +37,11 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   eliminarDistribucion: { tx: true, fn: (q, id, a, [codigo]) => A.eliminarDistribucion(q, id, a, codigo) },
   catalogo: { fn: (q, id, a) => C.leerCatalogo(q, id, a) },
   simularItem: { fn: (q, id, a, [datos]) => C.simularItem(q, id, a, datos) },
+  eliminarItem: { tx: true, fn: (q, id, a, [codigo]) => C.eliminarItem(q, id, a, codigo) },
+  cuentas: { fn: (q, id, a) => C.leerCuentas(q, id, a) },
+  guardarCuenta: { tx: true, fn: (q, id, a, [cuenta, nombre, nueva]) => C.guardarCuenta(q, id, a, cuenta, nombre, !!nueva) },
+  eliminarCuenta: { tx: true, fn: (q, id, a, [cuenta]) => C.eliminarCuenta(q, id, a, cuenta) },
+  completarCentros: { tx: true, fn: (q, id, a, [area]) => S.completarCentros(q, id, a, area) },
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
   // Configuración de la casa (solo administradores)
