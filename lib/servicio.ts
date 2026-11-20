@@ -412,12 +412,17 @@ function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
 /* ================================================================ vigentes y liberación */
 export async function vigentes(q: Q, empresaId: number, a: Acceso) {
   const ctx = await contexto(q, empresaId);
-  const filas = await q("SELECT * FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' ORDER BY id", [empresaId]);
+  // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la línea de contrapartida.
+  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre FROM apartados a
+    LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' ORDER BY l.n LIMIT 1) c ON true
+    LEFT JOIN plan_cuentas pc ON pc.empresa_id = a.empresa_id AND pc.cuenta = c.cuenta
+    WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY a.id`, [empresaId]);
   return {
     conta: a.conta, per: ctx.per, perAnt: ctx.perAnt,
     filas: filas.filter(r => a.conta || a.areas.indexOf(r.area) >= 0).map(r => {
       const it = ctx.cat[r.codigo];
       return { id: r.id_registro, area: r.area, per: r.periodo, apartado: r.codigo, ref: r.referencia, moneda: r.moneda, ves: num(r.total_ves), usd: num(r.total_usd),
+        cuenta: r.cta || String(it?.['Cuenta contrapartida'] ?? ''), cuentaNombre: r.cta_nombre || '',
         factura: r.estatus_factura, liberar: !!r.liberar, marcadoPor: r.marcado_por, obs: r.observaciones, clase: r.clase,
         auto: liberacionAutomatica(it), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
     })
@@ -550,6 +555,9 @@ export async function lineasAsiento(q: Q, asientoId: number) {
 
 /* ================================================================ correos (los envía el robot) */
 async function encolarCargador(q: Q, ctx: Ctx, tipo: string, asientos: { id: number; numero: string; lineas: number }[], aps: any[], usuario: string, extra: string[], motivo = '') {
+  // Si lo generó Contabilidad desde el portal, no se envía: lo descarga en "Cargadores SFL".
+  // Sí se envía cuando lo genera un área o el robot (liberación automática o por correo de pago).
+  if (usuario.indexOf('@') > 0 && (await acceso(q, ctx.empresaId, usuario)).conta) return;
   const para = Array.from(new Set(ctx.correosCargador.concat(usuario.indexOf('@') > 0 ? [usuario.toLowerCase()] : []).concat(extra)));
   if (!para.length) return;
   const cuadre = resumen(aps);

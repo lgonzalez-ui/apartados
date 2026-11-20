@@ -36,7 +36,7 @@ function asientosHtml(r) {
 }
 
 /* ================= estado ================= */
-const S = { emps: [], usuario: '', admin: false, emp: '', ini: {}, carga: null, cargaEmp: '', area: null, cambios: {}, nuevos: [], vig: [], vigMeta: {}, filtro: { emp: '', area: '', q: '', solo: false, mon: '', tipo: '' }, contaEmp: '' };
+const S = { emps: [], usuario: '', admin: false, emp: '', ini: {}, carga: null, cargaEmp: '', area: null, cambios: {}, nuevos: [], vig: [], vigMeta: {}, filtro: { emp: '', area: '', q: '', solo: false, mon: '', tipo: '', cta: '' }, contaEmp: '' };
 const todas = () => S.emp === '';
 const empsVista = () => todas() ? S.emps.map(e => e.empresa) : [S.emp];
 const empInfo = emp => S.emps.find(e => e.empresa === emp) || { areas: [], conta: false };
@@ -287,27 +287,44 @@ function resumenVig(fs) {
     return `<button class="rcaja ${on ? 'on' : ''}" data-rf="${m}|${t}" title="Filtrar"><span class="muted">${tit}</span><b>${r.n}</b><span>${m === 'VES' ? 'Bs ' + fmt(r.ves) : '$ ' + fmt(r.usd)}</span></button>`; };
   return `<div class="rgrid">${caja('VES', 'GASTO', 'Gastos en Bs')}${caja('USD', 'GASTO', 'Gastos en $')}${caja('VES', 'INGRESO', 'Ingresos en Bs')}${caja('USD', 'INGRESO', 'Ingresos en $')}</div>`;
 }
+/** Saldo vigente por casa y cuenta de balance: para comparar con el saldo del mayor. Clic en una fila = filtrar. */
+function saldosCuenta(fs, multi) {
+  const F = S.filtro, g = new Map();
+  fs.forEach(f => { const k = f.emp + '|' + (f.cuenta || '—'); const x = g.get(k) || { emp: f.emp, cuenta: f.cuenta || '—', nombre: f.cuentaNombre || '', mon: new Set(), n: 0, usd: 0, ves: 0 };
+    x.n++; x.usd += f.usd || 0; x.ves += f.ves || 0; x.mon.add(f.moneda === 'VES' ? 'Bs' : '$'); g.set(k, x); });
+  const filas = [...g.values()].sort((a, b) => a.emp.localeCompare(b.emp) || a.cuenta.localeCompare(b.cuenta));
+  if (!filas.length) return '';
+  const abierto = S.saldosAbierto !== false;
+  return `<details class="saldos card" ${abierto ? 'open' : ''}><summary><b>Saldo vigente por cuenta</b> <span class="muted">· para cuadrar con el mayor · clic en una fila para ver sus apartados</span></summary>
+    <div class="tw"><table><thead><tr>${multi ? '<th>Casa</th>' : ''}<th>Cuenta</th><th>Nombre</th><th>Moneda</th><th class="num">Apartados</th><th class="num">Saldo $</th><th class="num">Saldo Bs</th></tr></thead><tbody>
+    ${filas.map(x => `<tr class="clic ${F.cta === x.cuenta && (!multi || F.emp === x.emp) ? 'marc' : ''}" data-sc="${esc(x.emp)}|${esc(x.cuenta)}">${multi ? `<td>${tag(x.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(x.cuenta)}</b></td><td>${esc(x.nombre)}</td><td>${[...x.mon].join(' y ')}</td>
+      <td class="num">${x.n}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td></tr>`).join('')}
+    </tbody></table></div></details>`;
+}
 function reemplazarVig(emp, r) { S.vig = S.vig.filter(f => f.emp !== emp).concat(r.filas.map(f => Object.assign({ emp }, f))); }
 function pintarVig() {
   const F = S.filtro, multi = todas(), q = F.q.toUpperCase();
-  const fs = S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area) && (!F.solo || f.liberar) && (!F.mon || f.moneda === F.mon) && (!F.tipo || (f.clase || 'GASTO') === F.tipo) && (!q || (f.id + ' ' + f.apartado + ' ' + f.ref + ' ' + f.per).toUpperCase().indexOf(q) >= 0));
+  const fs = S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area) && (!F.solo || f.liberar) && (!F.mon || f.moneda === F.mon) && (!F.cta || f.cuenta === F.cta) && (!F.tipo || (f.clase || 'GASTO') === F.tipo) && (!q || (f.id + ' ' + f.apartado + ' ' + f.ref + ' ' + f.per).toUpperCase().indexOf(q) >= 0));
+  const ctas = [...new Map(S.vig.filter(f => f.cuenta).map(f => [f.cuenta, { cuenta: f.cuenta, nombre: f.cuentaNombre }])).values()].sort((a, b) => a.cuenta.localeCompare(b.cuenta));
   const emps = [...new Set(S.vig.map(f => f.emp))], areas = [...new Set(S.vig.map(f => f.area))].sort();
   let h = `<h2>Apartados vigentes${multi ? ' · todas las casas' : ''}</h2>
     <div class="row">${multi ? `<select id="fEmp"><option value="">Todas las casas</option>${emps.map(e => `<option ${e === F.emp ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
     <select id="fArea"><option value="">Todas las áreas</option>${areas.map(a => `<option ${a === F.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
     <select id="fMon"><option value="">Bs y $</option><option value="VES" ${F.mon === 'VES' ? 'selected' : ''}>Solo apartados en Bs</option><option value="USD" ${F.mon === 'USD' ? 'selected' : ''}>Solo apartados en $</option></select>
     <select id="fTipo"><option value="">Gastos e ingresos</option><option value="GASTO" ${F.tipo === 'GASTO' ? 'selected' : ''}>Solo gastos</option><option value="INGRESO" ${F.tipo === 'INGRESO' ? 'selected' : ''}>Solo ingresos</option></select>
+    <select id="fCta"><option value="">Todas las cuentas</option>${ctas.map(c => `<option value="${esc(c.cuenta)}" ${c.cuenta === F.cta ? 'selected' : ''}>${esc(c.cuenta)}${c.nombre ? ' · ' + esc(c.nombre) : ''}</option>`).join('')}</select>
     <input id="fQ" placeholder="Buscar ID, apartado, mes…" value="${esc(F.q)}" style="min-width:220px">
     <label class="muted"><input type="checkbox" id="fSolo" ${F.solo ? 'checked' : ''}> Solo marcados ☑</label>
     <span style="flex:1"></span>${empsConta().length ? `<button class="btn sm" id="bFijos">☑ Marcar fijos del mes anterior${multi ? ' (todas)' : ''}</button>` : ''}</div>
     ${resumenVig(S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area)))}
+    ${saldosCuenta(S.vig.filter(f => !F.emp || f.emp === F.emp), multi)}
     <p class="muted">Marque ☑ lo que ya tiene factura o se pagó y pulse <b>Generar liberación</b>: cada casa sale con su propio cargador SFL y su número de asiento. Se revierte el monto original en Bs y en $.</p>
-    <div class="tw"><table><thead><tr><th>☑</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th>Mon.</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
+    <div class="tw"><table><thead><tr><th>☑</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th>Cuenta</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
   fs.forEach((f, i) => {
     h += `<tr class="${f.liberar ? 'marc' : ''}" data-i="${i}"><td><input type="checkbox" class="cbLib" ${f.liberar ? 'checked' : ''}></td>
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td>
       <td>${esc(f.apartado)}<br><span class="muted">${esc(f.ref)}</span>${f.marcadoPor ? `<br><span class="muted">☑ ${esc(f.marcadoPor)}</span>` : ''}</td>
-      <td>${f.moneda === 'VES' ? 'Bs' : '$'}${f.clase === 'INGRESO' ? '<br><span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
+      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
   });
@@ -324,6 +341,9 @@ function pintarVig() {
   $('#fArea').onchange = e => { F.area = e.target.value; pintarVig(); };
   $('#fQ').oninput = e => { F.q = e.target.value; clearTimeout(window._t); window._t = setTimeout(() => { pintarVig(); const i = $('#fQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $('#fSolo').onchange = e => { F.solo = e.target.checked; pintarVig(); };
+  $('#fCta').onchange = e => { F.cta = e.target.value; pintarVig(); };
+  v.querySelectorAll('[data-sc]').forEach(tr => tr.onclick = () => { const [e, c] = tr.dataset.sc.split('|'); const igual = F.cta === c && (!multi || F.emp === e); F.cta = igual ? '' : c; if (multi) F.emp = igual ? '' : e; pintarVig(); });
+  const det = v.querySelector('details.saldos'); if (det) det.ontoggle = () => { S.saldosAbierto = det.open; };
   $('#fMon').onchange = e => { F.mon = e.target.value; pintarVig(); };
   $('#fTipo').onchange = e => { F.tipo = e.target.value; pintarVig(); };
   v.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { const [m, t] = b.dataset.rf.split('|'); const igual = F.mon === m && F.tipo === t; F.mon = igual ? '' : m; F.tipo = igual ? '' : t; pintarVig(); });
