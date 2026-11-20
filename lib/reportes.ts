@@ -1,0 +1,176 @@
+/**
+ * Reporte de cuadre de apartados (.xlsx) para comparar con el mayor.
+ *  Hoja "Cuadre":        por casa y cuenta: saldo según la app, columnas para escribir el saldo del mayor, diferencia y estado.
+ *  Hoja "Movimiento":    saldo al inicio del mes + apartados del mes − liberaciones del mes = saldo actual.
+ *  Hoja "Antigüedad":    cuánto del saldo tiene 0, 1-2, 3-6 o más de 6 meses (lo viejo es lo que hay que revisar o liberar).
+ *  Hoja "Vigentes":      el detalle de cada apartado vigente (la hoja Cuadre suma desde aquí con fórmulas).
+ *  Hoja "Liberados mes": lo liberado en el mes con su asiento.
+ */
+import type { Q } from './db';
+import { contexto } from './servicio';
+import { MESES, num, ahoraCaracas } from './util';
+
+const NAVY = 'FF1F3A5F', AMARILLO = 'FFFFF4D6', GRIS = 'FFF2F4F7', VERDE = 'FFE6F4EA', ROJO = 'FFFDE7E9';
+const FMT = '#,##0.00;[Red]-#,##0.00;"-"';
+
+/** "AGO.26" → índice de mes absoluto (para la antigüedad). */
+function mesAbs(et: string): number | null {
+  const m = String(et || '').toUpperCase().match(/^([A-Z]{3})\.(\d{2})$/);
+  if (!m) return null;
+  const i = MESES.indexOf(m[1]);
+  return i < 0 ? null : (2000 + +m[2]) * 12 + i;
+}
+
+// Cuenta de balance del apartado = su línea de contrapartida (pasivo 2.x, o activo 1.x en los de ingreso).
+const CUENTA = `LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' ORDER BY l.n LIMIT 1) c ON true`;
+
+interface Casa { id: number; codigo: string; per: string; vig: any[]; lib: any[]; nuevos: any[]; cuentas: { cuenta: string; nombre: string; gestionada: boolean }[] }
+
+async function datosCasa(q: Q, id: number): Promise<Casa> {
+  const ctx = await contexto(q, id);
+  const nombres = new Map<string, string>((await q('SELECT cuenta, descripcion FROM plan_cuentas WHERE empresa_id = $1', [id])).map(r => [r.cuenta, r.descripcion]));
+  const vig = await q(`SELECT a.*, c.cuenta AS cta, s.numero AS asiento_num FROM apartados a ${CUENTA}
+    LEFT JOIN asientos s ON s.id = a.asiento_id WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE'`, [id]);
+  const lib = await q(`SELECT a.*, c.cuenta AS cta, s.numero AS lib_num FROM apartados a ${CUENTA}
+    LEFT JOIN asientos s ON s.id = a.lib_asiento_id WHERE a.empresa_id = $1 AND a.estado = 'LIBERADO' AND a.lib_periodo = $2`, [id, ctx.per]);
+  const nuevos = await q(`SELECT a.*, c.cuenta AS cta, s.numero AS asiento_num FROM apartados a ${CUENTA}
+    JOIN asientos s ON s.id = a.asiento_id WHERE a.empresa_id = $1 AND s.tipo = 'APARTADO' AND s.periodo = $2`, [id, ctx.per]);
+  // Cuentas: las de apartados (2.1.2.09.*) del plan de cuentas + cualquier otra que tenga movimiento.
+  const set = new Set<string>([...nombres.keys()].filter(c => c.startsWith('2.1.2.09.')));
+  [...vig, ...lib, ...nuevos].forEach(r => set.add(r.cta || '(sin cuenta)'));
+  const conMov = new Set([...vig, ...lib, ...nuevos].map(r => r.cta || '(sin cuenta)'));
+  const cuentas = [...set].sort().map(c => ({ cuenta: c, nombre: nombres.get(c) || '', gestionada: conMov.has(c) }));
+  for (const r of [...vig, ...lib, ...nuevos]) { r.cta = r.cta || '(sin cuenta)'; r.cta_nombre = nombres.get(r.cta) || ''; }
+  vig.sort((a, b) => a.cta.localeCompare(b.cta) || (mesAbs(a.periodo) ?? 0) - (mesAbs(b.periodo) ?? 0) || a.id_registro.localeCompare(b.id_registro));
+  return { id, codigo: ctx.empresa, per: ctx.per, vig, lib, nuevos, cuentas };
+}
+
+export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promise<{ buf: Buffer; nombre: string }> {
+  const casas: Casa[] = [];
+  for (const id of ids) casas.push(await datosCasa(q, id));
+  const per = casas[0]?.per || '';
+  const mesHoy = mesAbs(per) ?? 0;
+  const ExcelJS = (await import('exceljs')).default;
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Portal de apartados';
+  wb.calcProperties.fullCalcOnLoad = true;
+
+  const encabezado = (ws: any, fila: number, cols: string[]) => {
+    const r = ws.getRow(fila); r.values = cols; r.height = 30;
+    r.eachCell((c: any) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+  };
+  const titulo = (ws: any, t: string, sub: string) => {
+    ws.getCell('A1').value = t; ws.getCell('A1').font = { bold: true, size: 15, color: { argb: NAVY } };
+    ws.getCell('A2').value = sub; ws.getCell('A2').font = { color: { argb: 'FF5D6877' } };
+  };
+  const generado = `Casas: ${casas.map(c => c.codigo).join(', ')} · Mes de trabajo ${per} · Generado ${ahoraCaracas().toLocaleString('es-VE')} por ${usuario}`;
+
+  const finV = Math.max(4 + casas.reduce((n, c) => n + c.vig.length, 0), 5);
+  const R = (col: string) => `Vigentes!$${col}$5:$${col}$${finV}`;   // rangos para SUMIFS (hoja Vigentes)
+
+  /* ---------------- Cuadre */
+  const wc = wb.addWorksheet('Cuadre', { views: [{ state: 'frozen', ySplit: 7 }] });
+  titulo(wc, `Cuadre de apartados · ${per}`, generado);
+  wc.getCell('A3').value = 'Escriba en las columnas amarillas el saldo de cada cuenta según el mayor de SFL (en positivo). La diferencia y el estado se calculan solos.';
+  wc.getCell('A3').font = { italic: true };
+  wc.getCell('A4').value = 'Tolerancia $'; wc.getCell('B4').value = 0.05;
+  wc.getCell('C4').value = 'Tolerancia Bs'; wc.getCell('D4').value = 1;
+  ['B4', 'D4'].forEach(k => { wc.getCell(k).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARILLO } }; wc.getCell(k).numFmt = '#,##0.00'; });
+  const colsC = ['Casa', 'Cuenta', 'Nombre', 'Moneda', 'Apartados vigentes', 'Saldo app $', 'Saldo app Bs', 'Saldo mayor $', 'Saldo mayor Bs', 'Diferencia $ (mayor − app)', 'Diferencia Bs (mayor − app)', 'Estado', 'Nota', 'Observaciones del cuadre'];
+  encabezado(wc, 7, colsC);
+  let fc = 8;
+  for (const c of casas) {
+    const ini = fc;
+    for (const k of c.cuentas) {
+      const vs = c.vig.filter(r => r.cta === k.cuenta);
+      const mon = [...new Set(vs.map(r => r.moneda === 'VES' ? 'Bs' : '$'))].join(' y ') || (k.cuenta.includes('.6.') || k.cuenta.includes('.8.') ? '$' : '');
+      const row = wc.getRow(fc);
+      const crit = `${R('A')},$A${fc},${R('B')},$B${fc}`;
+      row.values = [c.codigo, k.cuenta, k.nombre, mon,
+        { formula: `COUNTIFS(${crit})`, result: vs.length },
+        { formula: `SUMIFS(${R('L')},${crit})`, result: vs.reduce((s, r) => s + num(r.total_usd), 0) },
+        { formula: `SUMIFS(${R('M')},${crit})`, result: vs.reduce((s, r) => s + num(r.total_ves), 0) },
+        null, null,
+        { formula: `IF(H${fc}="","",H${fc}-F${fc})` }, { formula: `IF(I${fc}="","",I${fc}-G${fc})` },
+        { formula: `IF(AND(H${fc}="",I${fc}=""),"Falta saldo del mayor",IF(AND(ABS(N(J${fc}))<=$B$4,ABS(N(K${fc}))<=$D$4),"✔ Cuadra","✖ Revisar"))` },
+        k.gestionada ? '' : 'Sin apartados en la app (cuenta aún no gestionada aquí)', ''];
+      ['H', 'I'].forEach(L => { wc.getCell(L + fc).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARILLO } }; });
+      fc++;
+    }
+    const st = wc.getRow(fc);
+    st.values = [c.codigo, 'Total ' + c.codigo, '', '', { formula: `SUBTOTAL(9,E${ini}:E${fc - 1})` }, { formula: `SUBTOTAL(9,F${ini}:F${fc - 1})` }, { formula: `SUBTOTAL(9,G${ini}:G${fc - 1})` },
+      { formula: `SUBTOTAL(9,H${ini}:H${fc - 1})` }, { formula: `SUBTOTAL(9,I${ini}:I${fc - 1})` }, { formula: `SUBTOTAL(9,J${ini}:J${fc - 1})` }, { formula: `SUBTOTAL(9,K${ini}:K${fc - 1})` }];
+    st.font = { bold: true }; st.eachCell({ includeEmpty: true }, (x: any, n: number) => { if (n <= 14) x.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GRIS } }; });
+    fc += 2;
+  }
+  [9, 16, 34, 8, 11, 16, 18, 16, 18, 16, 18, 20, 30, 34].forEach((w, i) => { wc.getColumn(i + 1).width = w; });
+  for (let i = 6; i <= 11; i++) wc.getColumn(i).numFmt = FMT;
+  wc.addConditionalFormatting({ ref: `L8:L${fc}`, rules: [
+    { type: 'containsText', operator: 'containsText', text: 'Cuadra', priority: 1, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: VERDE } }, font: { color: { argb: 'FF1B5E20' }, bold: true } } },
+    { type: 'containsText', operator: 'containsText', text: 'Revisar', priority: 2, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: ROJO } }, font: { color: { argb: 'FFB3261E' }, bold: true } } }] } as any);
+
+  /* ---------------- Movimiento del mes */
+  const wm = wb.addWorksheet('Movimiento', { views: [{ state: 'frozen', ySplit: 5 }] });
+  titulo(wm, `Movimiento de ${per} por cuenta`, 'Saldo al inicio del mes + apartados generados en el mes − liberaciones del mes = saldo actual. Sirve para cuadrar contra los asientos del mes en SFL.');
+  const colsM = ['Casa', 'Cuenta', 'Nombre', 'Saldo inicio $', 'Saldo inicio Bs', '+ Apartados del mes $', '+ Apartados del mes Bs', '− Liberaciones del mes $', '− Liberaciones del mes Bs', '= Saldo actual $', '= Saldo actual Bs', 'Asientos de apartado', 'Asientos de liberación'];
+  encabezado(wm, 5, colsM);
+  let fm = 6;
+  const suma = (rs: any[], k: string) => rs.reduce((s, r) => s + num(r[k]), 0);
+  for (const c of casas) for (const k of c.cuentas.filter(x => x.gestionada)) {
+    const v = c.vig.filter(r => r.cta === k.cuenta), n = c.nuevos.filter(r => r.cta === k.cuenta), l = c.lib.filter(r => r.cta === k.cuenta);
+    const iniU = suma(v, 'total_usd') - suma(n, 'total_usd') + suma(l, 'total_usd'), iniV = suma(v, 'total_ves') - suma(n, 'total_ves') + suma(l, 'total_ves');
+    wm.getRow(fm).values = [c.codigo, k.cuenta, k.nombre, iniU, iniV, suma(n, 'total_usd'), suma(n, 'total_ves'), suma(l, 'total_usd'), suma(l, 'total_ves'),
+      { formula: `D${fm}+F${fm}-H${fm}`, result: suma(v, 'total_usd') }, { formula: `E${fm}+G${fm}-I${fm}`, result: suma(v, 'total_ves') },
+      [...new Set(n.map(r => r.asiento_num))].join(', '), [...new Set(l.map(r => r.lib_num).filter(Boolean))].join(', ')];
+    fm++;
+  }
+  [9, 16, 34, 16, 18, 16, 18, 16, 18, 16, 18, 22, 22].forEach((w, i) => { wm.getColumn(i + 1).width = w; });
+  for (let i = 4; i <= 11; i++) wm.getColumn(i).numFmt = FMT;
+
+  /* ---------------- Antigüedad */
+  const wa = wb.addWorksheet('Antigüedad', { views: [{ state: 'frozen', ySplit: 5 }] });
+  titulo(wa, 'Antigüedad del saldo vigente', 'Lo que lleva varios meses apartado es lo primero a revisar: o ya se pagó y falta liberarlo (gasto duplicado en el GyP), o hay que confirmarlo con el área.');
+  const tramos: [string, (m: number) => boolean][] = [['Mes actual', m => m <= 0], ['1-2 meses', m => m >= 1 && m <= 2], ['3-6 meses', m => m >= 3 && m <= 6], ['Más de 6 meses', m => m > 6]];
+  encabezado(wa, 5, ['Casa', 'Cuenta', 'Nombre', ...tramos.flatMap(([t]) => [t + ' $', t + ' Bs']), 'Apartados con más de 2 meses']);
+  let fa = 6;
+  for (const c of casas) for (const k of c.cuentas.filter(x => x.gestionada)) {
+    const v = c.vig.filter(r => r.cta === k.cuenta);
+    if (!v.length) continue;
+    const edad = (r: any) => { const m = mesAbs(r.periodo); return m === null ? 0 : mesHoy - m; };
+    wa.getRow(fa++).values = [c.codigo, k.cuenta, k.nombre, ...tramos.flatMap(([, f]) => { const x = v.filter(r => f(edad(r))); return [suma(x, 'total_usd'), suma(x, 'total_ves')]; }), v.filter(r => edad(r) > 2).length];
+  }
+  [9, 16, 34, 14, 17, 14, 17, 14, 17, 14, 17, 14].forEach((w, i) => { wa.getColumn(i + 1).width = w; });
+  for (let i = 4; i <= 11; i++) wa.getColumn(i).numFmt = FMT;
+
+  /* ---------------- Vigentes (detalle; las demás hojas suman desde aquí) */
+  const wv = wb.addWorksheet('Vigentes', { views: [{ state: 'frozen', ySplit: 4 }] });
+  titulo(wv, 'Apartados vigentes · detalle', generado);
+  const colsV = ['Casa', 'Cuenta', 'Nombre cuenta', 'ID Registro', 'Área', 'Mes', 'Meses de antigüedad', 'Apartado', 'Referencia', 'Moneda', 'Tipo', 'Total $', 'Total Bs', 'Tasa', 'Origen', 'Factura', 'Marcado ☑', 'Observaciones'];
+  encabezado(wv, 4, colsV);
+  let fv = 5;
+  for (const c of casas) for (const r of c.vig) {
+    const m = mesAbs(r.periodo);
+    wv.getRow(fv++).values = [c.codigo, r.cta, r.cta_nombre, r.id_registro, r.area, r.periodo, m === null ? null : mesHoy - m, r.codigo, r.referencia,
+      r.moneda === 'VES' ? 'Bs' : '$', r.clase === 'INGRESO' ? 'Ingreso' : 'Gasto', num(r.total_usd), num(r.total_ves), r.tasa === null ? null : num(r.tasa),
+      r.asiento_num ? 'Asiento ' + r.asiento_num : 'Carga inicial', r.estatus_factura, r.liberar ? 'Sí' : '', r.observaciones];
+  }
+  wv.autoFilter = { from: { row: 4, column: 1 }, to: { row: finV, column: colsV.length } };
+  [9, 16, 30, 15, 16, 9, 10, 26, 38, 8, 9, 15, 18, 12, 20, 12, 10, 40].forEach((w, i) => { wv.getColumn(i + 1).width = w; });
+  [12, 13].forEach(i => { wv.getColumn(i).numFmt = FMT; }); wv.getColumn(14).numFmt = '#,##0.0000';
+
+  /* ---------------- Liberados del mes */
+  const wl = wb.addWorksheet('Liberados del mes', { views: [{ state: 'frozen', ySplit: 4 }] });
+  titulo(wl, `Apartados liberados en ${per}`, generado);
+  encabezado(wl, 4, ['Casa', 'Cuenta', 'ID Registro', 'Área', 'Mes original', 'Apartado', 'Referencia', 'Total $', 'Total Bs', 'Asiento de liberación', 'Liberado por', 'Fecha']);
+  let fl = 5;
+  for (const c of casas) for (const r of c.lib.sort((a, b) => a.cta.localeCompare(b.cta))) {
+    wl.getRow(fl++).values = [c.codigo, r.cta, r.id_registro, r.area, r.periodo, r.codigo, r.referencia, num(r.total_usd), num(r.total_ves), r.lib_num || '', r.lib_por, r.lib_fecha ? new Date(r.lib_fecha) : null];
+  }
+  if (fl === 5) wl.getCell('A5').value = 'No hay liberaciones en el mes.';
+  [9, 16, 15, 16, 10, 26, 38, 15, 18, 16, 28, 16].forEach((w, i) => { wl.getColumn(i + 1).width = w; });
+  [8, 9].forEach(i => { wl.getColumn(i).numFmt = FMT; }); wl.getColumn(12).numFmt = 'dd/mm/yyyy hh:mm';
+
+  wb.worksheets.forEach((ws: any) => { ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 }; });
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  return { buf, nombre: `Cuadre_Apartados_${per}_${casas.map(c => c.codigo).join('-')}.xlsx` };
+}

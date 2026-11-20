@@ -295,7 +295,9 @@ function saldosCuenta(fs, multi) {
   const filas = [...g.values()].sort((a, b) => a.emp.localeCompare(b.emp) || a.cuenta.localeCompare(b.cuenta));
   if (!filas.length) return '';
   const abierto = S.saldosAbierto !== false;
-  return `<details class="saldos card" ${abierto ? 'open' : ''}><summary><b>Saldo vigente por cuenta</b> <span class="muted">· para cuadrar con el mayor · clic en una fila para ver sus apartados</span></summary>
+  const ec = empsConta(), casasRep = (F.emp ? [F.emp] : [...new Set(fs.map(f => f.emp))]).filter(e => ec.indexOf(e) >= 0);
+  const rep = casasRep.length ? `<a class="btn sm pri" style="float:right" href="/api/reportes/cuadre?casas=${encodeURIComponent(casasRep.join(','))}" title="Excel con el saldo por cuenta, columnas para el saldo del mayor, movimiento del mes, antigüedad y detalle">⬇ Reporte de cuadre (Excel)</a>` : '';
+  return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por cuenta</b> <span class="muted">· para cuadrar con el mayor · clic en una fila para ver sus apartados</span></summary>
     <div class="tw"><table><thead><tr>${multi ? '<th>Casa</th>' : ''}<th>Cuenta</th><th>Nombre</th><th>Moneda</th><th class="num">Apartados</th><th class="num">Saldo $</th><th class="num">Saldo Bs</th></tr></thead><tbody>
     ${filas.map(x => `<tr class="clic ${F.cta === x.cuenta && (!multi || F.emp === x.emp) ? 'marc' : ''}" data-sc="${esc(x.emp)}|${esc(x.cuenta)}">${multi ? `<td>${tag(x.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(x.cuenta)}</b></td><td>${esc(x.nombre)}</td><td>${[...x.mon].join(' y ')}</td>
       <td class="num">${x.n}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td></tr>`).join('')}
