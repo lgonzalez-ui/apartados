@@ -5,14 +5,18 @@ import { authOptions } from '@/lib/auth';
 import Puente from './Puente';
 
 export const dynamic = 'force-dynamic';
+// Las acciones del servidor (generar, liberar…) pueden tardar: hasta 60 s antes de cortarlas.
+export const maxDuration = 60;
 
 export default async function Inicio() {
   const s = await getServerSession(authOptions);
   if (!s?.user?.email) redirect('/entrar');
+  const pruebas = String(process.env.AMBIENTE || '').toUpperCase() === 'PRUEBAS';
   return (<>
     <div className="loading" id="loading">Procesando…</div>
-    <header>
-      <h1>Apartados</h1>
+    {pruebas && <div className="ambiente">AMBIENTE DE PRUEBAS · los datos son una copia y los correos no se envían</div>}
+    <header className={pruebas ? 'pruebas' : ''}>
+      <h1>Apartados{pruebas ? ' · PRUEBAS' : ''}</h1>
       <select id="hEmp" className="sel-emp" title="Casa"></select>
       <span className="chip" id="hPer"></span>
       <span className="sp"></span>

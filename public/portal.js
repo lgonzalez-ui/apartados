@@ -16,8 +16,25 @@ async function unwrap(p) {
   catch (e) { if (/sesión venció|Unauthorized/i.test(e.message)) { location.href = '/entrar'; } throw e; }
   finally { cargando(-1); }
 }
-/** Ejecuta una operación del servidor sobre una casa. */
-const call = (emp, op, ...args) => unwrap(window.__rpc(emp, op, args));
+/** Operaciones que solo leen: si la conexión falla se pueden repetir sin riesgo. */
+const SOLO_LECTURA = ['inicio', 'carga', 'vigentes', 'previaApartado', 'previaLiberacion', 'asientos', 'distribuciones', 'catalogo', 'simularItem', 'cuentas', 'bandeja', 'parametros', 'responsables'];
+const esFallaRed = e => /failed to fetch|fetch failed|networkerror|load failed|unexpected response|server action|network/i.test(String(e && e.message || e));
+function mensajeRed(op) {
+  return 'No se pudo comunicar con el servidor (se cortó la conexión o la aplicación se acaba de actualizar). Recargue la página con F5 y vuelva a intentarlo.' +
+    (SOLO_LECTURA.indexOf(op) < 0 ? ' Antes de repetir, revise «Cargadores SFL» y «Vigentes» para confirmar que la operación no quedó hecha y no duplicarla.' : '');
+}
+/** Ejecuta una operación del servidor sobre una casa. Si falla la red: reintenta una vez las de solo lectura. */
+const call = async (emp, op, ...args) => {
+  try { return await unwrap(window.__rpc(emp, op, args)); }
+  catch (e) {
+    if (!esFallaRed(e)) throw e;
+    if (SOLO_LECTURA.indexOf(op) >= 0) {
+      await new Promise(r => setTimeout(r, 1500));
+      try { return await unwrap(window.__rpc(emp, op, args)); } catch (e2) { if (!esFallaRed(e2)) throw e2; }
+    }
+    throw new Error(mensajeRed(op));
+  }
+};
 /** Sin el aviso de "cargando" (para la vista previa mientras se escribe). */
 const callSilencioso = async (emp, op, ...args) => { const x = await window.__rpc(emp, op, args); if (!x || !x.ok) throw new Error((x && x.error) || 'Error'); return x.r; };
 /** La misma operación en varias casas a la vez. */
