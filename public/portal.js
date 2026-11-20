@@ -36,7 +36,7 @@ function asientosHtml(r) {
 }
 
 /* ================= estado ================= */
-const S = { emps: [], usuario: '', admin: false, emp: '', ini: {}, carga: null, cargaEmp: '', area: null, cambios: {}, nuevos: [], vig: [], vigMeta: {}, filtro: { emp: '', area: '', q: '', solo: false }, contaEmp: '' };
+const S = { emps: [], usuario: '', admin: false, emp: '', ini: {}, carga: null, cargaEmp: '', area: null, cambios: {}, nuevos: [], vig: [], vigMeta: {}, filtro: { emp: '', area: '', q: '', solo: false, mon: '', tipo: '' }, contaEmp: '' };
 const todas = () => S.emp === '';
 const empsVista = () => todas() ? S.emps.map(e => e.empresa) : [S.emp];
 const empInfo = emp => S.emps.find(e => e.empresa === emp) || { areas: [], conta: false };
@@ -280,29 +280,39 @@ async function verVig() {
   const errs = rs.filter(x => x.err); if (errs.length) msg(errs.map(x => x.emp + ': ' + x.err).join('\n'), 'err');
   pintarVig();
 }
+/** Cuatro tarjetas: gastos e ingresos, en Bs y en $. Al pulsar una, filtra la tabla. */
+function resumenVig(fs) {
+  const F = S.filtro, c = (m, t) => { const x = fs.filter(f => f.moneda === m && (f.clase || 'GASTO') === t); return { n: x.length, usd: sum(x, f => f.usd), ves: sum(x, f => f.ves) }; };
+  const caja = (m, t, tit) => { const r = c(m, t), on = F.mon === m && F.tipo === t;
+    return `<button class="rcaja ${on ? 'on' : ''}" data-rf="${m}|${t}" title="Filtrar"><span class="muted">${tit}</span><b>${r.n}</b><span>${m === 'VES' ? 'Bs ' + fmt(r.ves) : '$ ' + fmt(r.usd)}</span></button>`; };
+  return `<div class="rgrid">${caja('VES', 'GASTO', 'Gastos en Bs')}${caja('USD', 'GASTO', 'Gastos en $')}${caja('VES', 'INGRESO', 'Ingresos en Bs')}${caja('USD', 'INGRESO', 'Ingresos en $')}</div>`;
+}
 function reemplazarVig(emp, r) { S.vig = S.vig.filter(f => f.emp !== emp).concat(r.filas.map(f => Object.assign({ emp }, f))); }
 function pintarVig() {
   const F = S.filtro, multi = todas(), q = F.q.toUpperCase();
-  const fs = S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area) && (!F.solo || f.liberar) && (!q || (f.id + ' ' + f.apartado + ' ' + f.ref + ' ' + f.per).toUpperCase().indexOf(q) >= 0));
+  const fs = S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area) && (!F.solo || f.liberar) && (!F.mon || f.moneda === F.mon) && (!F.tipo || (f.clase || 'GASTO') === F.tipo) && (!q || (f.id + ' ' + f.apartado + ' ' + f.ref + ' ' + f.per).toUpperCase().indexOf(q) >= 0));
   const emps = [...new Set(S.vig.map(f => f.emp))], areas = [...new Set(S.vig.map(f => f.area))].sort();
   let h = `<h2>Apartados vigentes${multi ? ' · todas las casas' : ''}</h2>
     <div class="row">${multi ? `<select id="fEmp"><option value="">Todas las casas</option>${emps.map(e => `<option ${e === F.emp ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
     <select id="fArea"><option value="">Todas las áreas</option>${areas.map(a => `<option ${a === F.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
+    <select id="fMon"><option value="">Bs y $</option><option value="VES" ${F.mon === 'VES' ? 'selected' : ''}>Solo apartados en Bs</option><option value="USD" ${F.mon === 'USD' ? 'selected' : ''}>Solo apartados en $</option></select>
+    <select id="fTipo"><option value="">Gastos e ingresos</option><option value="GASTO" ${F.tipo === 'GASTO' ? 'selected' : ''}>Solo gastos</option><option value="INGRESO" ${F.tipo === 'INGRESO' ? 'selected' : ''}>Solo ingresos</option></select>
     <input id="fQ" placeholder="Buscar ID, apartado, mes…" value="${esc(F.q)}" style="min-width:220px">
     <label class="muted"><input type="checkbox" id="fSolo" ${F.solo ? 'checked' : ''}> Solo marcados ☑</label>
     <span style="flex:1"></span>${empsConta().length ? `<button class="btn sm" id="bFijos">☑ Marcar fijos del mes anterior${multi ? ' (todas)' : ''}</button>` : ''}</div>
+    ${resumenVig(S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area)))}
     <p class="muted">Marque ☑ lo que ya tiene factura o se pagó y pulse <b>Generar liberación</b>: cada casa sale con su propio cargador SFL y su número de asiento. Se revierte el monto original en Bs y en $.</p>
-    <div class="tw"><table><thead><tr><th>☑</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
+    <div class="tw"><table><thead><tr><th>☑</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th>Mon.</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
   fs.forEach((f, i) => {
     h += `<tr class="${f.liberar ? 'marc' : ''}" data-i="${i}"><td><input type="checkbox" class="cbLib" ${f.liberar ? 'checked' : ''}></td>
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td>
       <td>${esc(f.apartado)}<br><span class="muted">${esc(f.ref)}</span>${f.marcadoPor ? `<br><span class="muted">☑ ${esc(f.marcadoPor)}</span>` : ''}</td>
-      <td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
+      <td>${f.moneda === 'VES' ? 'Bs' : '$'}${f.clase === 'INGRESO' ? '<br><span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
   });
-  if (!fs.length) h += `<tr><td colspan="${multi ? 10 : 9}" class="empty">No hay apartados con ese filtro.</td></tr>`;
-  h += `</tbody><tfoot><tr><th colspan="${multi ? 6 : 5}">${fs.length} apartado(s)</th><th class="num">${fmt(sum(fs, f => f.usd))}</th><th class="num">${fmt(sum(fs, f => f.ves))}</th><th colspan="2"></th></tr></tfoot></table></div>`;
+  if (!fs.length) h += `<tr><td colspan="${multi ? 11 : 10}" class="empty">No hay apartados con ese filtro.</td></tr>`;
+  h += `</tbody><tfoot><tr><th colspan="${multi ? 7 : 6}">${fs.length} apartado(s)</th><th class="num">${fmt(sum(fs, f => f.usd))}</th><th class="num">${fmt(sum(fs, f => f.ves))}</th><th colspan="2"></th></tr></tfoot></table></div>`;
   const v = $('#v-vig'); v.innerHTML = h;
   v.querySelectorAll('tbody tr[data-i]').forEach(tr => {
     const f = fs[+tr.dataset.i];
@@ -314,6 +324,9 @@ function pintarVig() {
   $('#fArea').onchange = e => { F.area = e.target.value; pintarVig(); };
   $('#fQ').oninput = e => { F.q = e.target.value; clearTimeout(window._t); window._t = setTimeout(() => { pintarVig(); const i = $('#fQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $('#fSolo').onchange = e => { F.solo = e.target.checked; pintarVig(); };
+  $('#fMon').onchange = e => { F.mon = e.target.value; pintarVig(); };
+  $('#fTipo').onchange = e => { F.tipo = e.target.value; pintarVig(); };
+  v.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { const [m, t] = b.dataset.rf.split('|'); const igual = F.mon === m && F.tipo === t; F.mon = igual ? '' : m; F.tipo = igual ? '' : t; pintarVig(); });
   if ($('#bFijos')) $('#bFijos').onclick = () => marcarFijos().catch(fallo);
   const m = S.vig.filter(f => f.liberar), me = [...new Set(m.map(f => f.emp))];
   $('#bar').style.display = 'flex'; $('#bar').dataset.modo = 'vig';
@@ -365,7 +378,9 @@ const ACC = [
   { t: 'Liberar nómina ahora', d: 'Libera bono, utilidades y seguros (liberación automática) de meses anteriores.', op: 'liberarNomina', seq: true,
     res: r => r.liberados ? r.mensaje : 'No había apartados de nómina de meses anteriores.', conf: '¿Liberar ahora los apartados de nómina de meses anteriores?' },
   { t: 'Enviar recordatorios', d: 'Deja en cola el recordatorio de todas las áreas activas; el robot de correo los envía.', op: 'recordatorios',
-    res: r => r.enviados.length ? 'En cola: ' + r.enviados.join(' · ') : 'No hay áreas con recordatorio activo.', conf: '¿Enviar los recordatorios ahora?' }
+    res: r => r.enviados.length ? 'En cola: ' + r.enviados.join(' · ') : 'No hay áreas con recordatorio activo.', conf: '¿Enviar los recordatorios ahora a todas las áreas?' },
+  { t: 'Probar recordatorios', d: 'Le envía SOLO A USTED un correo por casa con el recordatorio de cada área, tal como lo recibirían. No molesta a nadie más.', op: 'recordatoriosPrueba', cls: '',
+    res: r => r.enviados.length ? r.enviados.join(' · ') + '. El robot lo envía en máximo 10 minutos; mire la bandeja abajo.' : 'No hay áreas configuradas.', luego: () => verBandeja() }
 ];
 const contaEmps = () => S.contaEmp ? [S.contaEmp] : empsConta();
 async function verConta() {
@@ -377,9 +392,11 @@ async function verConta() {
     <div class="grid acciones">${ACC.map((a, i) => `<div class="card"><h3>${esc(a.t)}</h3><p class="muted">${esc(a.d)}</p><div><button class="btn ${a.cls || 'pri'}" data-acc="${i}">${esc(a.t)}</button></div></div>`).join('')}
     <div class="card"><h3>Importar libro</h3><p class="muted">Actualiza catálogo, centros de costo, distribuciones, cuentas, terceros y responsables desde el Excel de una casa.</p><div><button class="btn" id="bImp">Importar libro</button></div></div></div>
     <div id="contaRes" style="margin-top:16px"></div>
+    <div id="bandeja" style="margin-top:16px"></div>
     <p class="muted" style="margin-top:16px">La revisión del correo de pagos, los recordatorios diarios y la liberación de nómina a fin de mes los hace el robot de Apps Script.</p>`;
   v.querySelectorAll('[data-ce]').forEach(b => b.onclick = () => { S.contaEmp = b.dataset.ce; verConta(); });
   v.querySelectorAll('[data-acc]').forEach(b => b.onclick = () => accion(+b.dataset.acc).catch(fallo));
+  verBandeja().catch(fallo);
   $('#bImp').onclick = () => { modal('<h2>Importar libro</h2>' + formImportar() + '<div class="acts"><button class="btn" id="mCerrar">Cerrar</button></div>'); $('#mCerrar').onclick = cerrar; ligarImportar(); };
 }
 async function accion(i) {
@@ -388,6 +405,29 @@ async function accion(i) {
   if (a.conf && !confirm(a.conf + (emps.length > 1 ? '\nCasas: ' + emps.join(', ') : ''))) return;
   const rs = a.seq ? await callSeq(a.op, emps) : await callAll(a.op, emps);
   $('#contaRes').innerHTML = `<div class="card"><h3>${esc(a.t)}</h3>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)}</h3>${x.err ? `<div class="msg err">${esc(x.err)}</div>` : `<div>${esc(a.res(x.r))}</div>${asientosHtml(x.r)}`}</div>`).join('')}</div>`;
+  if (a.luego || a.op === 'recordatorios') verBandeja().catch(fallo);
+}
+const hace = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t).getTime()) / 60000); return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} día(s)`; };
+const fechaCorreo = t => t ? new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+async function verBandeja() {
+  const caja = $('#bandeja'); if (!caja) return;
+  const rs = await callAll('bandeja', contaEmps());
+  const ok = rs.filter(x => x.r), ult = ok.map(x => x.r.ultimoEnvio).filter(Boolean).sort().pop();
+  const atasco = ok.filter(x => x.r.pendientes && x.r.minutosEnCola > 20);
+  const pend = ok.reduce((s, x) => s + x.r.pendientes, 0);
+  const estado = atasco.length
+    ? `<div class="msg err">✖ Hay correos esperando hace más de 20 minutos (${atasco.map(x => x.emp + ': ' + x.r.pendientes).join(', ')}). El robot no está enviando: en Apps Script ejecute <b>probarConexion</b> y luego <b>activarRobot</b>.</div>`
+    : ult ? `<div class="msg ok">✔ El robot de correo está funcionando · último envío ${hace(ult)}${pend ? ` · ${pend} en cola (sale en máximo 10 min)` : ''}</div>`
+      : `<div class="msg info">Todavía no se ha enviado ningún correo. ${pend ? `Hay ${pend} en cola: si en 10 minutos no salen, revise el robot en Apps Script.` : 'Pruebe con «Probar recordatorios».'}</div>`;
+  const filas = ok.flatMap(x => x.r.correos.map(c => Object.assign({ emp: x.emp }, c))).sort((a, b) => new Date(b.creado) - new Date(a.creado)).slice(0, 30);
+  const pill = c => c.estado === 'ENVIADO' ? '<span class="pill p-green">Enviado</span>' : c.estado === 'ERROR' ? '<span class="pill p-red">Error</span>' : '<span class="pill p-amber">En cola</span>';
+  caja.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">Correos · bandeja de salida</h3><span style="flex:1"></span><button class="btn sm" id="bBand">↻ Actualizar</button></div>${estado}
+    <div class="tw"><table><thead><tr>${todas() ? '<th>Casa</th>' : ''}<th>Creado</th><th>Para</th><th>Asunto</th><th>Estado</th><th>Enviado</th></tr></thead><tbody>
+    ${filas.length ? filas.map(c => `<tr>${todas() ? `<td>${tag(c.emp)}</td>` : ''}<td style="white-space:nowrap">${fechaCorreo(c.creado)}</td><td>${esc(c.para).replace(/,/g, ', ')}</td><td>${esc(c.asunto)}${c.error ? `<br><span class="muted" style="color:#b3261e">${esc(c.error)}</span>` : ''}</td>
+      <td>${pill(c)}${c.estado === 'ERROR' ? ` <button class="btn sm" data-rein="${esc(c.emp)}|${c.id}">Reintentar</button>` : ''}</td><td style="white-space:nowrap">${fechaCorreo(c.enviado)}</td></tr>`).join('') : `<tr><td colspan="6" class="empty">No hay correos.</td></tr>`}
+    </tbody></table></div></div>`;
+  $('#bBand').onclick = () => verBandeja().catch(fallo);
+  caja.querySelectorAll('[data-rein]').forEach(b => b.onclick = async () => { const [e, id] = b.dataset.rein.split('|'); await call(e, 'reintentarCorreo', [+id]); verBandeja().catch(fallo); });
 }
 async function previaApartado() {
   const rs = await callAll('previaApartado', contaEmps());

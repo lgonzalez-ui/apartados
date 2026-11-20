@@ -564,15 +564,17 @@ async function encolarCargador(q: Q, ctx: Ctx, tipo: string, asientos: { id: num
 }
 
 /** Recordatorios del día por área (si forzar, a todas las activas). */
-export async function recordatorios(q: Q, empresaId: number, forzar: boolean, appUrl: string) {
+export async function recordatorios(q: Q, empresaId: number, forzar: boolean, appUrl: string, prueba?: string) {
   const ctx = await contexto(q, empresaId);
   const hoyD = ahoraCaracas(), per = etiquetaFecha(hoyD), hechos = await gestionadosDelMes(q, empresaId, per), enviados: string[] = [];
   const resp = await q('SELECT * FROM responsables WHERE empresa_id = $1', [empresaId]);
   const cargas = await q("SELECT area, codigo, monto FROM cargas WHERE empresa_id = $1 AND estado <> 'ANULADO'", [empresaId]);
   const vig = await q("SELECT * FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' ORDER BY id", [empresaId]);
+  const bloques: string[] = [];
   for (const r of resp) {
-    const correos = listaCorreos(r.correos);
-    if (!r.enviar || !correos.length) continue;
+    // En modo prueba se arma el recordatorio de cada área, pero va solo al correo de quien prueba.
+    const correos = prueba ? [prueba] : listaCorreos(r.correos);
+    if (!prueba && (!r.enviar || !correos.length)) continue;
     if (!forzar && !tocaHoy(r.dias, hoyD)) continue;
     const conMonto: Record<string, boolean> = {};
     cargas.filter(c => c.area === r.area && c.monto !== null).forEach(c => { conMonto[c.codigo] = true; });
@@ -580,7 +582,8 @@ export async function recordatorios(q: Q, empresaId: number, forzar: boolean, ap
     const faltan = oblig.filter(c => !hechos[c] && !conMonto[c]);
     const porLiberar = vig.filter(v => v.area === r.area && !liberacionAutomatica(ctx.cat[v.codigo]));
     const lista = (arr: string[]) => arr.length ? '<ul>' + arr.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '<p style="color:#1b5e20">✔ Nada pendiente.</p>';
-    const html = `<div style="font-family:Arial;font-size:13px"><p>Hola${r.responsable ? ' ' + esc(r.responsable) : ''},</p>
+    const aviso = prueba ? `<p style="background:#fff4d6;padding:8px;border:1px solid #f5b82e">PRUEBA: este es el recordatorio que recibiría <b>${esc(listaCorreos(r.correos).join(', ') || '(sin correo configurado)')}</b>${r.enviar ? '' : ' (recordatorio desactivado para esta área)'}.</p>` : '';
+    const html = `<div style="font-family:Arial;font-size:13px">${aviso}<p>Hola${r.responsable ? ' ' + esc(r.responsable) : ''},</p>
       <p>Recordatorio de apartados de <b>${esc(r.area)}</b> · <b>${esc(ctx.empresa)}</b> · mes <b>${per}</b>.</p>
       <h3 style="color:#b3261e">Obligatorios por cargar (${faltan.length})</h3>${lista(faltan)}
       <p><a href="${esc(appUrl)}" style="background:#1f3a5f;color:#fff;padding:8px 14px;border-radius:4px;text-decoration:none">Abrir el portal de apartados</a></p>
@@ -588,12 +591,37 @@ export async function recordatorios(q: Q, empresaId: number, forzar: boolean, ap
       ${porLiberar.length ? '<table style="border-collapse:collapse;font-size:12px"><tr style="background:#1f3a5f;color:#fff"><th style="padding:4px 8px">ID Registro</th><th style="padding:4px 8px">Mes</th><th style="padding:4px 8px">Apartado</th><th style="padding:4px 8px">Total $</th><th style="padding:4px 8px">Factura</th></tr>' +
         porLiberar.slice(0, 60).map(v => `<tr><td style="padding:3px 8px;border-bottom:1px solid #ddd"><b>${esc(v.id_registro)}</b></td><td style="padding:3px 8px;border-bottom:1px solid #ddd">${esc(v.periodo)}</td><td style="padding:3px 8px;border-bottom:1px solid #ddd">${esc(v.codigo)}</td><td style="padding:3px 8px;border-bottom:1px solid #ddd;text-align:right">${fmtMiles(num(v.total_usd))}</td><td style="padding:3px 8px;border-bottom:1px solid #ddd">${esc(v.estatus_factura)}</td></tr>`).join('') +
         `</table><p>Si ya llegó la factura o se pagó, márquelo ☑ en el portal y genere la liberación, o responda indicando el <b>ID Registro</b> (ej. ${esc(porLiberar[0].id_registro)}) y la referencia del pago.</p>` : '<p>No hay apartados vigentes.</p>'}</div>`;
-    await q('INSERT INTO correos_salida (empresa_id, para, asunto, html) VALUES ($1,$2,$3,$4)',
+    if (prueba) bloques.push(html);   // en prueba: un solo correo por casa con todas las áreas
+    else await q('INSERT INTO correos_salida (empresa_id, para, asunto, html) VALUES ($1,$2,$3,$4)',
       [empresaId, correos.join(','), `Recordatorio apartados ${r.area} · ${ctx.empresa} · ${per} · ${faltan.length} por cargar`, html]);
     enviados.push(r.area + ' → ' + correos.join(', ') + ' (' + faltan.length + ' por cargar)');
   }
-  if (enviados.length) await bitacora(q, empresaId, 'robot', 'RECORDATORIOS', enviados.join(' | '));
+  if (prueba && bloques.length) {
+    await q('INSERT INTO correos_salida (empresa_id, para, asunto, html) VALUES ($1,$2,$3,$4)',
+      [empresaId, prueba, `[PRUEBA] Recordatorios de apartados · ${ctx.empresa} · ${per} · ${bloques.length} áreas`, bloques.join('<hr style="margin:24px 0">')]);
+    enviados.splice(0, enviados.length, `1 correo de prueba a ${prueba} con ${bloques.length} áreas`);
+  }
+  if (enviados.length) await bitacora(q, empresaId, prueba || 'robot', prueba ? 'RECORDATORIOS PRUEBA' : 'RECORDATORIOS', enviados.join(' | '));
   return { enviados };
+}
+
+/** Bandeja de salida: últimos correos de la casa y si el robot los está enviando. */
+export async function bandeja(q: Q, empresaId: number) {
+  const filas = await q('SELECT id, para, asunto, creado_en, enviado_en, error FROM correos_salida WHERE empresa_id = $1 ORDER BY id DESC LIMIT 25', [empresaId]);
+  const [p] = await q("SELECT COUNT(*)::int n, MIN(creado_en) viejo FROM correos_salida WHERE empresa_id = $1 AND enviado_en IS NULL AND error = ''", [empresaId]);
+  const [u] = await q('SELECT MAX(enviado_en) ultimo FROM correos_salida WHERE enviado_en IS NOT NULL');
+  const minutos = p.viejo ? Math.round((Date.now() - new Date(p.viejo).getTime()) / 60000) : 0;
+  return {
+    pendientes: p.n, minutosEnCola: minutos, ultimoEnvio: u.ultimo,
+    correos: filas.map(c => ({ id: c.id, para: c.para, asunto: c.asunto, creado: c.creado_en, enviado: c.enviado_en, error: c.error,
+      estado: c.enviado_en ? 'ENVIADO' : c.error ? 'ERROR' : 'EN COLA' }))
+  };
+}
+
+/** Vuelve a poner en cola un correo que dio error. */
+export async function reintentarCorreo(q: Q, empresaId: number, id: number) {
+  await q("UPDATE correos_salida SET error = '' WHERE id = $1 AND empresa_id = $2 AND enviado_en IS NULL", [id, empresaId]);
+  return bandeja(q, empresaId);
 }
 
 /**
