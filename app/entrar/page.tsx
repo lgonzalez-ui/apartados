@@ -13,7 +13,6 @@ export default async function Entrar({ searchParams }: { searchParams: Promise<{
   return (
     <div className="entrar"><div className="card">
       <h1>Apartados contables</h1>
-      <p className="muted">Entre con su cuenta de la empresa.</p>
       <div className="logos-entrar">
         {['febeca', 'beval', 'sillaca', 'prisma'].map(k => <img key={k} src={`/marcas/${k}-color.png`} alt={k.toUpperCase()} />)}
       </div>
