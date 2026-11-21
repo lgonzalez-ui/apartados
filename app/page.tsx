@@ -14,35 +14,48 @@ export default async function Inicio() {
   const pruebas = String(process.env.AMBIENTE || '').toUpperCase() === 'PRUEBAS';
   return (<>
     <div className="loading" id="loading">Procesando…</div>
-    {pruebas && <div className="ambiente">AMBIENTE DE PRUEBAS · los datos son una copia y los correos no se envían</div>}
-    <header className={pruebas ? 'pruebas' : ''}>
-      <img id="hLogo" className="h-logo" alt="" hidden />
-      <h1>Apartados{pruebas ? ' · PRUEBAS' : ''}</h1>
-      <select id="hEmp" className="sel-emp" title="Casa"></select>
-      <span className="chip" id="hPer"></span>
-      <span className="sp"></span>
-      <span className="chip" id="hUser"></span>
-      <a className="chip" href="/api/auth/signout" style={{ color: '#fff', textDecoration: 'none' }}>Salir</a>
-    </header>
-    <nav id="nav">
-      <button data-v="inicio" className="on">Inicio</button>
-      <button data-v="carga">Cargar apartados</button>
-      <button data-v="vig">Vigentes y liberación</button>
-      <button data-v="conta" id="navConta" style={{ display: 'none' }}>Contabilidad</button>
-      <button data-v="carg">Cargadores SFL</button>
-      <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
-      <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>⚙ Configuración</button>
-    </nav>
-    <main>
-      <div id="msg"></div>
-      <section id="v-inicio"><div className="card empty">Cargando…</div></section>
-      <section id="v-carga" hidden></section>
-      <section id="v-vig" hidden></section>
-      <section id="v-conta" hidden></section>
-      <section id="v-carg" hidden></section>
-      <section id="v-dist" hidden></section>
-      <section id="v-cfg" hidden></section>
-    </main>
+    {pruebas && <div className="ambiente">Ambiente de pruebas · los datos son una copia y los correos no se envían</div>}
+    <div className="app">
+      <aside className="side">
+        <div className="side-marca">
+          <img id="hLogo" className="h-logo" alt="" hidden />
+          <span className="side-app">Apartados contables</span>
+        </div>
+        <label className="side-lbl" htmlFor="hEmp">Casa</label>
+        <select id="hEmp" className="sel-emp" title="Casa"></select>
+        <nav id="nav">
+          <button data-v="inicio" className="on">Inicio</button>
+          <button data-v="carga">Cargar apartados</button>
+          <button data-v="vig">Vigentes y liberación</button>
+          <button data-v="conta" id="navConta" style={{ display: 'none' }}>Contabilidad</button>
+          <button data-v="carg">Cargadores SFL</button>
+          <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
+          <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>Configuración</button>
+        </nav>
+        <div className="side-user">
+          <span id="hUser"></span>
+          <a href="/api/auth/signout">Salir</a>
+        </div>
+      </aside>
+      <div className="cuerpo">
+        <header className={pruebas ? 'top pruebas' : 'top'}>
+          <h1 id="hTitulo">Inicio</h1>
+          <span className="sp"></span>
+          {pruebas && <span className="chip chip-pruebas">Pruebas</span>}
+          <span className="chip" id="hPer"></span>
+        </header>
+        <main>
+          <div id="msg"></div>
+          <section id="v-inicio"><div className="card empty">Cargando…</div></section>
+          <section id="v-carga" hidden></section>
+          <section id="v-vig" hidden></section>
+          <section id="v-conta" hidden></section>
+          <section id="v-carg" hidden></section>
+          <section id="v-dist" hidden></section>
+          <section id="v-cfg" hidden></section>
+        </main>
+      </div>
+    </div>
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
