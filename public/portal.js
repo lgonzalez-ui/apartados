@@ -46,7 +46,23 @@ const fallo = e => msg(e.message || String(e), 'err');
 function modal(html) { $('#modal').innerHTML = html; $('#modalBg').style.display = 'flex'; }
 function cerrar() { $('#modalBg').style.display = 'none'; }
 $('#modalBg').addEventListener('click', e => { if (e.target.id === 'modalBg') cerrar(); });
-const tag = emp => `<span class="emp">${esc(emp)}</span>`;
+/** Identidad de cada filial (logos en /marcas y su color de marca). */
+// Colores tomados de los Design System de cada filial: acento, hover, foco, suave, borde suave, texto sobre acento, texto de acento.
+const MARCAS = {
+  FEBECA: { k: 'febeca', acento: '#009ee3', hover: '#0082ba', foco: '#4dbbeb', suave: '#f0f9fd', suaveBorde: '#bfe7f8', sobre: '#ffffff', texto: '#006591' },
+  BEVAL: { k: 'beval', acento: '#ccdb2a', hover: '#adba1f', foco: '#d3e23f', suave: '#f8fbe6', suaveBorde: '#e5f095', sobre: '#000000', texto: '#5b640f' },
+  SILLACA: { k: 'sillaca', acento: '#e5007d', hover: '#bd0067', foco: '#ec4d9e', suave: '#fdf0f7', suaveBorde: '#f9bcd9', sobre: '#ffffff', texto: '#940051' },
+  PRISMA: { k: 'prisma', acento: '#c6c6c6', hover: '#a8a8a8', foco: '#a8a8a8', suave: '#f9fafb', suaveBorde: '#e2e2e2', sobre: '#000000', texto: '#4a4a4a' }
+};
+const NEUTRO = { acento: '#000000', hover: '#2b2b2b', foco: '#8a8a8a', suave: '#eeeeee', suaveBorde: '#c6c6c6', sobre: '#ffffff', texto: '#000000' };
+const marca = emp => MARCAS[String(emp || '').toUpperCase()] || null;
+const tag = emp => { const m = marca(emp); return `<span class="emp">${m ? `<img src="/marcas/${m.k}-isotipo.png" alt="">` : ''}${esc(emp)}</span>`; };
+function aplicarMarca() {
+  const m = marca(S.emp), img = $('#hLogo'), c = m || NEUTRO, r = document.documentElement.style;
+  if (img) { if (m) { img.src = `/marcas/${m.k}-color.png`; img.alt = S.emp; img.hidden = false; } else { img.hidden = true; img.removeAttribute('src'); } }
+  document.body.classList.toggle('con-marca', !!m);
+  [['--acento', c.acento], ['--acento-hover', c.hover], ['--acento-foco', c.foco], ['--acento-suave', c.suave], ['--acento-suave-borde', c.suaveBorde], ['--sobre-acento', c.sobre], ['--texto-acento', c.texto]].forEach(([k, v]) => r.setProperty(k, v));
+}
 const descarga = a => `<a target="_blank" href="/api/asientos/${a.id}">⬇ ${esc(a.numero)}</a>`;
 function asientosHtml(r) {
   if (!r || !r.asientos || !r.asientos.length) return '';
@@ -66,8 +82,8 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('button');
 function ir(v) {
   if (vista === 'carga' && v !== 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar en la carga. ¿Salir sin guardar?')) return;
   if (vista === 'dist' && v !== 'dist' && distSucio() && !confirm('Tiene cambios sin guardar en la distribución. ¿Salir sin guardar?')) return;
-  vista = v; msg('');
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  vista = v; msg(''); aplicarMarca();
+  document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
   ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
@@ -104,15 +120,15 @@ document.addEventListener('click', e => { if (e.target.closest('a[href="/api/aut
 function leerCasa() { try { return sessionStorage.getItem('apartados.casa'); } catch { return null; } }
 function recordarCasa(c) { try { sessionStorage.setItem('apartados.casa', c); } catch { } }
 function elegirCasa() {
-  $('#nav').style.display = 'none'; $('#hEmp').style.display = 'none'; $('#hPer').style.display = 'none'; $('#bar').style.display = 'none';
+  $('#nav').style.display = 'none'; $('#hEmp').style.display = 'none'; $('#hPer').style.display = 'none'; document.querySelector('.side-lbl').style.display = 'none'; if ($('#hTitulo')) $('#hTitulo').textContent = 'Elegir casa'; S.emp = ''; aplicarMarca(); $('#bar').style.display = 'none';
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-inicio');
   const rol = e => e.conta ? 'Contabilidad' : e.areas.length === 1 ? 'Área ' + e.areas[0] : e.areas.length + ' áreas';
-  $('#v-inicio').innerHTML = `<div class="elegir"><h2>¿Con qué casa va a trabajar?</h2><p class="muted">Puede cambiarla luego en el selector de arriba.</p>
-    <div class="casas-grid">${S.emps.map(e => `<button class="casa-card" data-casa="${esc(e.empresa)}"><b>${esc(e.empresa)}</b><span class="muted">${esc(rol(e))}</span></button>`).join('')}</div>
+  $('#v-inicio').innerHTML = `<div class="elegir"><h2>¿Con qué casa va a trabajar?</h2><p class="muted">Puede cambiarla luego en el selector «Casa» de la izquierda.</p>
+    <div class="casas-grid">${S.emps.map(e => `<button class="casa-card" data-casa="${esc(e.empresa)}"${marca(e.empresa) ? ` style="--acento-casa:${marca(e.empresa).acento}"` : ''}>${marca(e.empresa) ? `<img src="/marcas/${marca(e.empresa).k}-color.png" alt="${esc(e.empresa)}" class="casa-logo">` : `<b>${esc(e.empresa)}</b>`}<span class="muted">${esc(rol(e))}</span></button>`).join('')}</div>
     <p style="margin-top:22px"><button class="btn" data-casa="">Ver todas las casas juntas (consolidado)</button></p></div>`;
   $('#v-inicio').querySelectorAll('[data-casa]').forEach(b => b.onclick = () => {
     S.emp = b.dataset.casa; $('#hEmp').value = S.emp; recordarCasa(S.emp);
-    $('#nav').style.display = ''; $('#hEmp').style.display = ''; $('#hPer').style.display = ''; ir('inicio');
+    $('#nav').style.display = ''; $('#hEmp').style.display = ''; $('#hPer').style.display = ''; document.querySelector('.side-lbl').style.display = ''; ir('inicio');
   });
 }
 function encabezado() {
@@ -122,13 +138,14 @@ function encabezado() {
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
   $('#hUser').textContent = S.usuario + (empsConta().length ? ' · Contabilidad' : '');
+  aplicarMarca();
 }
 
 /* ================= instalación (base vacía) ================= */
 function pantallaInstalar(sinTablas) {
   $('#hEmp').style.display = 'none';
   $('#v-inicio').innerHTML = `<div class="card" style="max-width:640px"><h2>Puesta en marcha</h2>
-    ${sinTablas ? `<p>La base de datos todavía no tiene las tablas.</p><p><button class="btn pri" id="bInstalar">1 · Crear las tablas</button></p>` : '<p>✔ La base de datos está lista.</p>'}
+    ${sinTablas ? `<p>La base de datos todavía no tiene las tablas.</p><p><button class="btn pri" id="bInstalar">1 · Crear las tablas</button></p>` : '<p>La base de datos está lista.</p>'}
     <p>${sinTablas ? '2' : '1'} · Importe el libro de cada casa (en Google Sheets: Archivo › Descargar › Microsoft Excel).</p>
     ${formImportar()}</div>`;
   const b = $('#bInstalar');
@@ -152,7 +169,7 @@ function ligarImportar() {
     try {
       const r = await fetch('/api/importar', { method: 'POST', body: fd }).then(x => x.json());
       if (!r.ok) throw new Error(r.error);
-      $('#impRes').innerHTML = `<div class="msg ok">✔ ${esc(r.r.empresa)} importada: ${Object.entries(r.r.conteo).map(([k, v]) => esc(k) + ' ' + v).join(' · ')}</div>` +
+      $('#impRes').innerHTML = `<div class="msg ok">${esc(r.r.empresa)} importada: ${Object.entries(r.r.conteo).map(([k, v]) => esc(k) + ' ' + v).join(' · ')}</div>` +
         (r.r.avisos.length ? `<div class="msg info">${r.r.avisos.slice(0, 20).map(esc).join('<br>')}</div>` : '') + '<p><a class="btn" href="/">Recargar el portal</a></p>';
     } catch (x) { $('#impRes').innerHTML = `<div class="msg err">${esc(x.message)}</div>`; }
     finally { cargando(-1); }
@@ -177,9 +194,9 @@ async function verInicio() {
     h += `<div class="grid" style="margin-bottom:18px">
       <div class="card"><div class="muted">Obligatorios por cargar</div><div class="big">${sum(A, a => a.faltan.length)}</div><div class="muted">${ok.map(d => esc(d.empresa) + ' ' + sum(d.areas, a => a.faltan.length)).join(' · ')}</div></div>
       <div class="card"><div class="muted">Apartados vigentes</div><div class="big">${sum(A, a => a.vigentes)}</div><div class="muted">$ ${fmt(sum(A, a => a.usd))} · Bs ${fmt(sum(A, a => a.ves))}</div></div>
-      <div class="card"><div class="muted">Marcados ☑ para liberar</div><div class="big">${sum(A, a => a.marcados)}</div><div class="muted">en ${ok.filter(d => sum(d.areas, a => a.marcados)).length} casa(s)</div></div></div>`;
+      <div class="card"><div class="muted">Marcados para liberar</div><div class="big">${sum(A, a => a.marcados)}</div><div class="muted">en ${ok.filter(d => sum(d.areas, a => a.marcados)).length} casa(s)</div></div></div>`;
   }
-  h += `<div class="tw sec"><table><thead><tr><th>Casa</th><th>Área</th><th>Por cargar</th><th class="num">Vigentes</th><th class="num">$</th><th class="num">Bs</th><th class="num">☑</th><th></th></tr></thead><tbody>`;
+  h += `<div class="tw sec"><table><thead><tr><th>Casa</th><th>Área</th><th>Por cargar</th><th class="num">Vigentes</th><th class="num">$</th><th class="num">Bs</th><th class="num">Marcados</th><th></th></tr></thead><tbody>`;
   ok.forEach(d => d.areas.forEach((a, i) => { h += filaArea(d, a, i); }));
   h += '</tbody></table></div>';
   if (!todas()) ok.forEach(d => d.areas.filter(a => a.faltan.length).forEach(a => {
@@ -204,11 +221,11 @@ async function guardarCfg() {
   const out = [];
   for (const tr of document.querySelectorAll('.cfg tbody tr')) {
     const emp = tr.dataset.emp;
-    try { await call(emp, 'guardarConfig', { periodo: tr.querySelector('.cPer').value, asiento: tr.querySelector('.cAsi').value, tasaCorp: parseNum(tr.querySelector('.cCorp').value), tasaBcv: parseNum(tr.querySelector('.cBcv').value) }); out.push('✔ ' + emp); }
-    catch (e) { out.push('✖ ' + emp + ': ' + e.message); }
+    try { await call(emp, 'guardarConfig', { periodo: tr.querySelector('.cPer').value, asiento: tr.querySelector('.cAsi').value, tasaCorp: parseNum(tr.querySelector('.cCorp').value), tasaBcv: parseNum(tr.querySelector('.cBcv').value) }); out.push(emp + ': guardado'); }
+    catch (e) { out.push(emp + ': ERROR · ' + e.message); }
   }
   await verInicio();
-  msg('Datos del mes:\n' + out.join('\n'), out.some(x => x[0] === '✖') ? 'err' : 'ok');
+  msg('Datos del mes:\n' + out.join('\n'), out.some(x => x.indexOf('ERROR') >= 0) ? 'err' : 'ok');
 }
 
 /* ================= CARGA ================= */
@@ -234,7 +251,7 @@ function pintarCarga() {
   let h = (emps.length > 1 ? `<div class="row tabs-area emps">${emps.map(e => `<button class="${e === emp ? 'on' : ''}" data-emp="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
     `<div class="row tabs-area">${empInfo(emp).areas.map(a => `<button class="${a === d.area ? 'on' : ''}" data-area="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <h2>${tag(emp)} ${esc(d.area)}</h2>
-    <p class="muted">Escriba el monto de cada apartado. Los marcados <span class="lock">OBLIGATORIO</span> no se pueden quitar.${d.porCC ? ' En esta área cada apartado trae una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.' : ''}${d.nit ? ' El NIT del proveedor es obligatorio.' : ''}</p>
+    <p class="muted">Escriba el monto de cada apartado. Los marcados <span class="lock">Obligatorio</span> no se pueden quitar.${d.porCC ? ' En esta área cada apartado trae una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.' : ''}${d.nit ? ' El NIT del proveedor es obligatorio.' : ''}</p>
     <datalist id="dlCod">${opts.map(o => `<option value="${esc(o.cod)}">${esc(o.moneda)} · ${esc(o.cuenta)}</option>`).join('')}</datalist>
     ${d.porCC ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
     ${d.nit ? `<datalist id="dlNit">${d.terceros.map(t => `<option value="${esc(t.nit)}">${esc(t.nombre)}</option>`).join('')}</datalist>` : ''}
@@ -245,7 +262,7 @@ function pintarCarga() {
     const lock = f.obligatorio && !d.conta && !nuevo;
     const borrado = S.cambios[k] && S.cambios[k]._borrar;
     let r = `<tr class="${(S.cambios[k] || nuevo) ? 'dirty' : ''}" ${borrado ? 'style="opacity:.4;text-decoration:line-through"' : ''}>
-      <td>${lock ? `<b>${esc(ch.codigo)}</b><br><span class="lock">OBLIGATORIO</span>` : `<input list="dlCod" value="${esc(ch.codigo)}" data-k="${k}" data-c="codigo" style="min-width:230px">${f.obligatorio ? '<br><span class="lock">OBLIGATORIO</span>' : ''}`}</td>`;
+      <td>${lock ? `<b>${esc(ch.codigo)}</b><br><span class="lock">Obligatorio</span>` : `<input list="dlCod" value="${esc(ch.codigo)}" data-k="${k}" data-c="codigo" style="min-width:230px">${f.obligatorio ? '<br><span class="lock">Obligatorio</span>' : ''}`}</td>`;
     cols.forEach(([c]) => {
       const v = ch[c];
       if (c === 'monto') r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmt(v, 2) : v)}" data-k="${k}" data-c="${c}" placeholder="0,00"></td>`;
@@ -263,13 +280,13 @@ function pintarCarga() {
       const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
       const tot = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
       const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
-      h += `<tr class="grupo"><td colspan="${cols.length + 3}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}</span><div class="instr">ℹ ${esc(instr)}</div></td></tr>`;
+      h += `<tr class="grupo"><td colspan="${cols.length + 3}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}</span><div class="instr">${esc(instr)}</div></td></tr>`;
       fs.forEach(f => h += fila(f, 'r' + f.id, false));
     });
   } else d.filas.forEach(f => h += fila(f, 'r' + f.id, false));
   S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true));
   if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 3}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
-  h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${d.porCC && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">＋ Completar centros de costo</button>' : ''}</div>`;
+  h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${d.porCC && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
   v.querySelectorAll('input[data-k],select[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
   v.querySelectorAll('[data-quitar]').forEach(b => b.onclick = () => quitar(b.dataset.quitar));
@@ -277,7 +294,7 @@ function pintarCarga() {
   v.querySelectorAll('[data-area]').forEach(b => b.onclick = () => cambiarCarga(null, b.dataset.area));
   if ($('#bCompletar')) $('#bCompletar').onclick = async () => {
     if (hayCambios() && !confirm('Tiene cambios sin guardar: se descartarán. Pulse Cancelar y luego Guardar si quiere conservarlos.')) return;
-    try { const r = await call(S.cargaEmp, 'completarCentros', S.area); S.carga = r.datos; S.cambios = {}; S.nuevos = []; pintarCarga(); msg(r.agregadas ? `✔ Listo: ahora cada apartado tiene una fila por centro de costo (${r.agregadas} completadas).` : 'Ya estaban todos los centros de costo.'); } catch (x) { fallo(x); }
+    try { const r = await call(S.cargaEmp, 'completarCentros', S.area); S.carga = r.datos; S.cambios = {}; S.nuevos = []; pintarCarga(); msg(r.agregadas ? `Listo: ahora cada apartado tiene una fila por centro de costo (${r.agregadas} completadas).` : 'Ya estaban todos los centros de costo.'); } catch (x) { fallo(x); }
   };
   $('#bAgregar').onclick = () => { S.nuevos.push({ codigo: '', cc: '', nit: '', monto: '', ref_manual: '', cuenta_manual: '', observaciones: '', estado: 'PENDIENTE' }); pintarCarga(); };
   barraCarga();
@@ -321,7 +338,7 @@ async function guardarCarga() {
   S.nuevos.forEach(f => { if (f.codigo) lote.push({ id: null, valores: f }); });
   const r = await call(S.cargaEmp, 'guardarCarga', d.area, lote);
   S.carga = r.datos; S.cambios = {}; S.nuevos = []; pintarCarga();
-  msg(r.errores.length ? `Se guardaron ${r.guardados} cambio(s). No se guardaron:\n• ` + r.errores.join('\n• ') : `✔ ${S.cargaEmp} · ${d.area}: se guardaron ${r.guardados} cambio(s).`, r.errores.length ? 'err' : 'ok');
+  msg(r.errores.length ? `Se guardaron ${r.guardados} cambio(s). No se guardaron:\n• ` + r.errores.join('\n• ') : `${S.cargaEmp} · ${d.area}: se guardaron ${r.guardados} cambio(s).`, r.errores.length ? 'err' : 'ok');
 }
 
 /* ================= VIGENTES ================= */
@@ -348,7 +365,7 @@ function saldosCuenta(fs, multi) {
   if (!filas.length) return '';
   const abierto = S.saldosAbierto !== false, modo = S.saldosModo || 'pas';
   const ec = empsConta(), casasRep = (F.emp ? [F.emp] : [...new Set(fs.map(f => f.emp))]).filter(e => ec.indexOf(e) >= 0);
-  const rep = casasRep.length ? `<a class="btn sm pri" style="float:right" href="/api/reportes/cuadre?casas=${encodeURIComponent(casasRep.join(','))}" title="Excel con el saldo por cuenta, columnas para el saldo del mayor, movimiento del mes, antigüedad y detalle">⬇ Reporte de cuadre (Excel)</a>` : '';
+  const rep = casasRep.length ? `<a class="btn sm pri" style="float:right" href="/api/reportes/cuadre?casas=${encodeURIComponent(casasRep.join(','))}" title="Excel con el saldo por cuenta, columnas para el saldo del mayor, movimiento del mes, antigüedad y detalle">Descargar cuadre (Excel)</a>` : '';
   const tabs = `<div class="row tabs-area" style="margin:6px 0"><button class="${modo === 'pas' ? 'on' : ''}" data-smodo="pas">Por cuenta del apartado</button><button class="${modo === 'gas' ? 'on' : ''}" data-smodo="gas">Por cuenta de gasto/ingreso</button></div>`;
   if (modo === 'gas') {
     const gm = new Map();
@@ -358,7 +375,7 @@ function saldosCuenta(fs, multi) {
     return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por cuenta</b> <span class="muted">· cuánto de lo apartado está en cada cuenta de gasto o ingreso</span></summary>${tabs}
       <div class="tw"><table><thead><tr>${multi ? '<th>Casa</th>' : ''}<th>Cuenta de gasto/ingreso</th><th>Nombre</th><th class="num">Apartados</th><th class="num">Saldo $</th><th class="num">Saldo Bs</th><th>Control</th></tr></thead><tbody>
       ${gf.map(x => `<tr>${multi ? `<td>${tag(x.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(x.cuenta)}</b></td><td>${esc(x.nombre)}</td><td class="num">${x.ids.size}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td>
-        <td>${x.malos.size ? `<span class="pill p-red" title="Estos apartados tienen líneas en una cuenta distinta a la que hoy dice el catálogo">⚠ ${esc([...x.malos].slice(0, 3).join(', '))}${x.malos.size > 3 ? '…' : ''}</span>` : '<span class="pill p-green">✔</span>'}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">Sin líneas de gasto.</td></tr>`}
+        <td>${x.malos.size ? `<span class="pill p-red" title="Estos apartados tienen líneas en una cuenta distinta a la que hoy dice el catálogo">Revisar: ${esc([...x.malos].slice(0, 3).join(', '))}${x.malos.size > 3 ? '…' : ''}</span>` : '<span class="pill p-green">Correcta</span>'}</td></tr>`).join('') || `<tr><td colspan="7" class="empty">Sin líneas de gasto.</td></tr>`}
       </tbody></table></div></details>`;
   }
   return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por cuenta</b> <span class="muted">· para cuadrar con el mayor · clic en una fila para ver sus apartados</span></summary>${tabs}
@@ -380,16 +397,16 @@ function pintarVig() {
     <select id="fTipo"><option value="">Gastos e ingresos</option><option value="GASTO" ${F.tipo === 'GASTO' ? 'selected' : ''}>Solo gastos</option><option value="INGRESO" ${F.tipo === 'INGRESO' ? 'selected' : ''}>Solo ingresos</option></select>
     <select id="fCta"><option value="">Todas las cuentas</option>${ctas.map(c => `<option value="${esc(c.cuenta)}" ${c.cuenta === F.cta ? 'selected' : ''}>${esc(c.cuenta)}${c.nombre ? ' · ' + esc(c.nombre) : ''}</option>`).join('')}</select>
     <input id="fQ" placeholder="Buscar ID, apartado, mes…" value="${esc(F.q)}" style="min-width:220px">
-    <label class="muted"><input type="checkbox" id="fSolo" ${F.solo ? 'checked' : ''}> Solo marcados ☑</label>
-    <span style="flex:1"></span>${empsConta().length ? `<button class="btn sm" id="bFijos">☑ Marcar fijos del mes anterior${multi ? ' (todas)' : ''}</button>` : ''}</div>
+    <label class="muted"><input type="checkbox" id="fSolo" ${F.solo ? 'checked' : ''}> Solo marcados</label>
+    <span style="flex:1"></span>${empsConta().length ? `<button class="btn sm" id="bFijos">Marcar fijos del mes anterior${multi ? ' (todas)' : ''}</button>` : ''}</div>
     ${resumenVig(S.vig.filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area)))}
     ${saldosCuenta(S.vig.filter(f => !F.emp || f.emp === F.emp), multi)}
-    <p class="muted">Marque ☑ lo que ya tiene factura o se pagó y pulse <b>Generar liberación</b>: cada casa sale con su propio cargador SFL y su número de asiento. Se revierte el monto original en Bs y en $.</p>
-    <div class="tw"><table><thead><tr><th>☑</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th>Cuenta</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
+    <p class="muted">Marque lo que ya tiene factura o se pagó y pulse <b>Generar liberación</b>: cada casa sale con su propio cargador SFL y su número de asiento. Se revierte el monto original en Bs y en $.</p>
+    <div class="tw"><table><thead><tr><th>Liberar</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th>Cuenta</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
   fs.forEach((f, i) => {
     h += `<tr class="${f.liberar ? 'marc' : ''}" data-i="${i}"><td><input type="checkbox" class="cbLib" ${f.liberar ? 'checked' : ''}></td>
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td>
-      <td>${esc(f.apartado)}<br><span class="muted">${esc(f.ref)}</span>${f.marcadoPor ? `<br><span class="muted">☑ ${esc(f.marcadoPor)}</span>` : ''}</td>
+      <td>${esc(f.apartado)}<br><span class="muted">${esc(f.ref)}</span>${f.marcadoPor ? `<br><span class="muted">Marcó: ${esc(f.marcadoPor)}</span>` : ''}</td>
       <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
@@ -417,7 +434,7 @@ function pintarVig() {
   if ($('#bFijos')) $('#bFijos').onclick = () => marcarFijos().catch(fallo);
   const m = S.vig.filter(f => f.liberar), me = [...new Set(m.map(f => f.emp))];
   $('#bar').style.display = 'flex'; $('#bar').dataset.modo = 'vig';
-  $('#bar').innerHTML = `<span class="muted"><b>${m.length}</b> marcado(s) ☑${multi && me.length ? ' en ' + me.join(', ') : ''} · $ ${fmt(sum(m, f => f.usd))} · Bs ${fmt(sum(m, f => f.ves))}</span><span class="sp"></span>
+  $('#bar').innerHTML = `<span class="muted"><b>${m.length}</b> marcado(s)${multi && me.length ? ' en ' + me.join(', ') : ''} · $ ${fmt(sum(m, f => f.usd))} · Bs ${fmt(sum(m, f => f.ves))}</span><span class="sp"></span>
     <button class="btn warn" id="bLiberar" ${m.length ? '' : 'disabled'}>Generar liberación</button>`;
   $('#bLiberar').onclick = () => previaLiberar().catch(fallo);
 }
@@ -440,7 +457,7 @@ async function previaLiberar() {
     const mm = x.r.aps.filter(a => a.mismoMes).length;
     h += `<div class="tw"><table><thead><tr><th>ID</th><th>Apartado</th><th>Mes</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
       ${x.r.aps.map(a => `<tr><td>${esc(a.id)}</td><td>${esc(a.apartado)}</td><td>${esc(a.per)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
-      </tbody></table></div><div class="muted" style="margin-top:6px">${esc(x.r.asiento)}</div>${mm ? `<div class="msg info" style="margin-top:6px">⚠ ${mm} apartado(s) son del mismo mes ${esc(x.r.per)}.</div>` : ''}</div>`;
+      </tbody></table></div><div class="muted" style="margin-top:6px">${esc(x.r.asiento)}</div>${mm ? `<div class="msg info" style="margin-top:6px">${mm} apartado(s) son del mismo mes ${esc(x.r.per)}.</div>` : ''}</div>`;
   });
   const listos = rs.filter(x => x.r && !x.r.errores.length && x.r.aps.length).map(x => x.emp);
   h += `<div class="acts"><button class="btn" id="mCancelar">Cancelar</button>${listos.length ? `<button class="btn warn" id="mOk">Confirmar y crear ${listos.length > 1 ? listos.length + ' cargadores' : 'cargador'}</button>` : ''}</div>`;
@@ -451,7 +468,7 @@ async function previaLiberar() {
 async function liberar(emps) {
   cerrar();
   const rs = await callSeq('liberar', emps);
-  modal(`<h2>Liberación</h2>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)} ${x.r ? '✔' : '✖'}</h3>${x.r ? `<p>${esc(x.r.mensaje)}</p>${asientosHtml(x.r)}` : `<div class="msg err">${esc(x.err)}</div>`}</div>`).join('')}
+  modal(`<h2>Liberación</h2>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)} ${x.r ? '<span class="pill p-green">Listo</span>' : '<span class="pill p-red">Error</span>'}</h3>${x.r ? `<p>${esc(x.r.mensaje)}</p>${asientosHtml(x.r)}` : `<div class="msg err">${esc(x.err)}</div>`}</div>`).join('')}
     <div class="acts"><button class="btn pri" id="mCerrar">Cerrar</button></div>`);
   $('#mCerrar').onclick = cerrar;
   verVig().catch(fallo);
@@ -461,7 +478,7 @@ async function liberar(emps) {
 const ACC = [
   { t: 'Preparar el mes', d: 'Coloca en cada área los fijos y obligatorios del mes (no duplica).', op: 'prepararMes',
     res: r => r.total ? `Se colocaron ${r.total} apartados para ${r.per}: ${r.detalle.join(' · ')}` : `Ya estaban los fijos y obligatorios de ${r.per}.` },
-  { t: 'Revisar y generar APARTADO', d: 'Revisa lo cargado por las áreas, muestra el detalle por casa y genera un cargador SFL por casa.', especial: () => previaApartado(), cls: 'warn' },
+  { t: 'Revisar y generar apartado', d: 'Revisa lo cargado por las áreas, muestra el detalle por casa y genera un cargador SFL por casa.', especial: () => previaApartado(), cls: 'warn' },
   { t: 'Liberar nómina ahora', d: 'Libera bono, utilidades y seguros (liberación automática) de meses anteriores.', op: 'liberarNomina', seq: true,
     res: r => r.liberados ? r.mensaje : 'No había apartados de nómina de meses anteriores.', conf: '¿Liberar ahora los apartados de nómina de meses anteriores?' },
   { t: 'Enviar recordatorios', d: 'Deja en cola el recordatorio de todas las áreas activas; el robot de correo los envía.', op: 'recordatorios',
@@ -503,12 +520,12 @@ async function verBandeja() {
   const atasco = ok.filter(x => x.r.pendientes && x.r.minutosEnCola > 20);
   const pend = ok.reduce((s, x) => s + x.r.pendientes, 0);
   const estado = atasco.length
-    ? `<div class="msg err">✖ Hay correos esperando hace más de 20 minutos (${atasco.map(x => x.emp + ': ' + x.r.pendientes).join(', ')}). El robot no está enviando: en Apps Script ejecute <b>probarConexion</b> y luego <b>activarRobot</b>.</div>`
-    : ult ? `<div class="msg ok">✔ El robot de correo está funcionando · último envío ${hace(ult)}${pend ? ` · ${pend} en cola (sale en máximo 10 min)` : ''}</div>`
+    ? `<div class="msg err">Hay correos esperando hace más de 20 minutos (${atasco.map(x => x.emp + ': ' + x.r.pendientes).join(', ')}). El robot no está enviando: en Apps Script ejecute <b>probarConexion</b> y luego <b>activarRobot</b>.</div>`
+    : ult ? `<div class="msg ok">El robot de correo está funcionando · último envío ${hace(ult)}${pend ? ` · ${pend} en cola (sale en máximo 10 min)` : ''}</div>`
       : `<div class="msg info">Todavía no se ha enviado ningún correo. ${pend ? `Hay ${pend} en cola: si en 10 minutos no salen, revise el robot en Apps Script.` : 'Pruebe con «Probar recordatorios».'}</div>`;
   const filas = ok.flatMap(x => x.r.correos.map(c => Object.assign({ emp: x.emp }, c))).sort((a, b) => new Date(b.creado) - new Date(a.creado)).slice(0, 30);
   const pill = c => c.estado === 'ENVIADO' ? '<span class="pill p-green">Enviado</span>' : c.estado === 'ERROR' ? '<span class="pill p-red">Error</span>' : '<span class="pill p-amber">En cola</span>';
-  caja.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">Correos · bandeja de salida</h3><span style="flex:1"></span><button class="btn sm" id="bBand">↻ Actualizar</button></div>${estado}
+  caja.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">Correos · bandeja de salida</h3><span style="flex:1"></span><button class="btn sm" id="bBand">Actualizar</button></div>${estado}
     <div class="tw"><table><thead><tr>${todas() ? '<th>Casa</th>' : ''}<th>Creado</th><th>Para</th><th>Asunto</th><th>Estado</th><th>Enviado</th></tr></thead><tbody>
     ${filas.length ? filas.map(c => `<tr>${todas() ? `<td>${tag(c.emp)}</td>` : ''}<td style="white-space:nowrap">${fechaCorreo(c.creado)}</td><td>${esc(c.para).replace(/,/g, ', ')}</td><td>${esc(c.asunto)}${c.error ? `<br><span class="muted" style="color:#b3261e">${esc(c.error)}</span>` : ''}</td>
       <td>${pill(c)}${c.estado === 'ERROR' ? ` <button class="btn sm" data-rein="${esc(c.emp)}|${c.id}">Reintentar</button>` : ''}</td><td style="white-space:nowrap">${fechaCorreo(c.enviado)}</td></tr>`).join('') : `<tr><td colspan="6" class="empty">No hay correos.</td></tr>`}
@@ -518,23 +535,23 @@ async function verBandeja() {
 }
 async function previaApartado() {
   const rs = await callAll('previaApartado', contaEmps());
-  let h = '<h2>Generar APARTADO</h2>';
+  let h = '<h2>Generar apartado</h2>';
   rs.forEach(x => {
     h += `<div class="grp"><h3>${tag(x.emp)} ${x.r ? esc(x.r.per) : ''}</h3>`;
     if (x.err) { h += `<div class="msg err">${esc(x.err)}</div></div>`; return; }
     const p = x.r;
     if (p.faltanTasas) { h += '<div class="msg err">Faltan la tasa corporativa y la tasa BCV del mes (Inicio › Datos del mes).</div></div>'; return; }
     if (p.errores.length) h += `<div class="msg err">Corrija antes de generar:\n• ${p.errores.map(esc).join('\n• ')}</div>`;
-    if (p.avisos.length) h += `<div class="msg info">⚠ ${p.avisos.map(esc).join('<br>')}</div>`;
+    if (p.avisos.length) h += `<div class="msg info">${p.avisos.map(esc).join('<br>')}</div>`;
     if (p.sinMonto.length) h += `<div class="msg info">Sin monto (quedan pendientes): ${p.sinMonto.map(esc).join(', ')}</div>`;
     if (p.aps.length) h += `<div class="tw"><table><thead><tr><th>Área</th><th>Apartado</th><th>Moneda</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
       ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span></td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
       </tbody><tfoot><tr><th colspan="3">${p.aps.length} apartados</th><th class="num">${fmt(sum(p.aps, a => a.usd))}</th><th class="num">${fmt(sum(p.aps, a => a.ves))}</th><th></th></tr></tfoot></table></div>
-      <div class="muted" style="margin-top:6px">${esc(p.asiento)} · ${(p.cuadre || []).map(c => esc(c.clase) + (c.cuadra ? ' ✔ cuadra' : ' ✖ NO cuadra')).join(' · ')}</div>
+      <div class="muted" style="margin-top:6px">${esc(p.asiento)} · ${(p.cuadre || []).map(c => esc(c.clase) + (c.cuadra ? ' cuadra' : ' NO cuadra')).join(' · ')}</div>
       ${(p.porCuenta || []).length ? `<details class="porcta" open><summary><b>Por cuenta de gasto/ingreso</b> <span class="muted">· revise que cada monto vaya a la cuenta correcta</span></summary>
         <div class="tw"><table><thead><tr><th>Cuenta</th><th>Nombre</th><th class="num">Apartados</th><th class="num">$</th><th class="num">Bs</th><th>Control</th></tr></thead><tbody>
         ${p.porCuenta.map(c => `<tr><td style="white-space:nowrap"><b>${esc(c.cuenta)}</b></td><td>${esc(c.nombre)}</td><td class="num" title="${esc(c.apartados.join(', '))}">${c.apartados.length}</td><td class="num">${fmt(c.usd)}</td><td class="num">${fmt(c.ves)}</td>
-          <td>${c.distinta.length ? `<span class="pill p-red" title="La cuenta escrita en la carga no es la del catálogo">⚠ ${esc(c.distinta.join(', '))}</span>` : '<span class="pill p-green">✔</span>'}</td></tr>`).join('')}
+          <td>${c.distinta.length ? `<span class="pill p-red" title="La cuenta escrita en la carga no es la del catálogo">Revisar: ${esc(c.distinta.join(', '))}</span>` : '<span class="pill p-green">Correcta</span>'}</td></tr>`).join('')}
         </tbody></table></div></details>` : ''}`;
     else h += '<p class="muted">No hay apartados con monto.</p>';
     h += '</div>';
@@ -548,7 +565,7 @@ async function previaApartado() {
 async function generarAp(emps) {
   cerrar();
   const rs = await callSeq('generarApartado', emps);
-  modal(`<h2>Apartado generado</h2>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)} ${x.r ? '✔' : '✖'}</h3>${x.r ? `<p>${esc(x.r.mensaje)}</p>${asientosHtml(x.r)}` : `<div class="msg err">${esc(x.err)}</div>`}</div>`).join('')}
+  modal(`<h2>Apartado generado</h2>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)} ${x.r ? '<span class="pill p-green">Listo</span>' : '<span class="pill p-red">Error</span>'}</h3>${x.r ? `<p>${esc(x.r.mensaje)}</p>${asientosHtml(x.r)}` : `<div class="msg err">${esc(x.err)}</div>`}</div>`).join('')}
     <div class="acts"><button class="btn pri" id="mCerrar">Cerrar</button></div>`);
   $('#mCerrar').onclick = cerrar;
 }
@@ -621,7 +638,7 @@ function editorDist(ccNom) {
     <datalist id="dlCCs">${D.datos.ccs.map(c => `<option value="${esc(c.cc)}">${esc(c.descripcion)}</option>`).join('')}</datalist>
     <div class="tw" style="margin-top:10px"><table><thead><tr><th>Centro de costo</th><th>Nombre</th><th class="num">%</th><th style="width:34%">Peso</th><th></th></tr></thead><tbody>
     ${e.filas.map((f, i) => `<tr><td><input list="dlCCs" class="dCC" data-i="${i}" value="${esc(f.cc)}" placeholder="01.01.089.01" style="min-width:130px"></td>
-      <td class="muted">${esc(ccNom[f.cc] || (f.cc ? '⚠ no existe' : ''))}</td>
+      <td class="muted">${esc(ccNom[f.cc] || (f.cc ? 'no existe' : ''))}</td>
       <td><input class="dPct monto" data-i="${i}" inputmode="decimal" value="${f.pct === '' ? '' : esc(fmtP(f.pct))}" style="min-width:90px"></td>
       <td><div class="bar-pct"><i style="width:${Math.min(100, Math.max(0, Number(f.pct) || 0))}%"></i></div></td>
       <td><button class="btn sm dQuitar" data-i="${i}" title="Quitar">✕</button></td></tr>`).join('')}
@@ -629,7 +646,7 @@ function editorDist(ccNom) {
     <div class="row" style="margin-top:10px"><button class="btn sm" id="dAgregar">+ Agregar centro de costo</button>
       <button class="btn sm" id="dAjustar" title="Multiplica todos por el mismo factor para que sumen 100%">Ajustar al 100%</button>
       <button class="btn sm" id="dIguales">Partes iguales</button></div>
-    <div class="dist-total ${ok ? 'ok' : 'mal'}"><div><b>Total: ${fmtP(tot)}%</b> ${ok ? '✔ listo para guardar' : '· ' + (tot < 100 ? 'faltan ' + fmtP(100 - tot) : 'sobran ' + fmtP(tot - 100)) + ' puntos'}</div>
+    <div class="dist-total ${ok ? 'ok' : 'mal'}"><div><b>Total: ${fmtP(tot)}%</b> ${ok ? 'listo para guardar' : '· ' + (tot < 100 ? 'faltan ' + fmtP(100 - tot) : 'sobran ' + fmtP(tot - 100)) + ' puntos'}</div>
       <div class="bar-pct grande"><i style="width:${Math.min(100, tot)}%"></i></div></div>
     <div class="row" style="margin-top:12px;justify-content:space-between">
       <div>${!e.nuevo && !e.usos.length ? '<button class="btn sm" id="dEliminar" style="color:var(--red)">Eliminar distribución</button>' : ''}</div>
@@ -663,7 +680,7 @@ function ligarEditorDist() {
     if (!e.nuevo && e.codigo !== e.anterior && !confirm('Va a renombrar ' + e.anterior + ' a ' + e.codigo + '. Los apartados del catálogo que la usan se actualizan solos. ¿Continuar?')) return;
     try {
       D.datos = await call(D.emp, 'guardarDistribucion', e.codigo, e.filas.filter(f => f.cc || f.pct), e.nuevo ? '' : e.anterior);
-      msg('✔ Distribución ' + e.codigo + ' guardada.'); abrirDist(e.codigo);
+      msg('Distribución ' + e.codigo + ' guardada.'); abrirDist(e.codigo);
     } catch (x) { fallo(x); }
   };
 }
@@ -729,21 +746,21 @@ function editorItem() {
       <div class="kv"><label>Monto fijo</label>${inp('Monto fijo', 'vacío si varía cada mes', 'type="number" step="0.01" min="0" style="max-width:160px"')}</div>
       <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
-      <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA'], ['Manual (se marca ☑)', 'Automática a fin de mes'])}</div>
+      <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA'], ['Manual (se marca a mano)', 'Automática a fin de mes'])}</div>
       <div class="kv"><label>NIT del proveedor</label>${inp('NIT', 'ej. J500836759')}</div>
       <div class="kv"><label>Responsable</label>${inp('Responsable')}</div>
       <div class="kv kv-ancho"><label>Referencia del asiento</label><div>${inp('Plantilla referencia', 'ej. FOSPUCA {PER} ${USD}')}<div class="muted">{PER} = mes · {USD} = monto en $ · {VES} = monto en Bs · {NIT} · {PROVEEDOR}</div></div></div>
       <div class="kv kv-ancho"><label>Instrucciones para el área</label><div><textarea data-k="Instrucciones" rows="2" placeholder="Lo que verá el área al cargar este apartado (opcional)">${esc(d['Instrucciones'] || '')}</textarea></div></div>
       <div class="kv kv-ancho"><label>Observaciones</label>${inp('Observaciones')}</div>
     </div>
-    <div class="acts" style="margin-top:14px">${e.nuevo ? '' : `<button class="btn" id="bDupIt">Duplicar como nuevo</button><button class="btn danger" id="bElimIt" ${e.vigentes ? `disabled title="Tiene ${e.vigentes} apartado(s) vigente(s): libérelos primero"` : ''}>🗑 Eliminar</button>`}<span style="flex:1"></span>
+    <div class="acts" style="margin-top:14px">${e.nuevo ? '' : `<button class="btn" id="bDupIt">Duplicar como nuevo</button><button class="btn danger" id="bElimIt" ${e.vigentes ? `disabled title="Tiene ${e.vigentes} apartado(s) vigente(s): libérelos primero"` : ''}>Eliminar</button>`}<span style="flex:1"></span>
       <button class="btn" id="bDescIt" ${e.sucio ? '' : 'disabled'}>Descartar cambios</button><button class="btn pri" id="bGuardIt" ${e.sucio ? '' : 'disabled'}>Guardar</button></div>`;
 }
 function previaItem() {
   const p = D.catPrev, d = D.catEd.datos; if (!p) return '';
   const monto = Number(d['Monto fijo']) || 1000, mon = String(d['Moneda']).toUpperCase() === 'VES' ? 'Bs' : '$';
   let h = `<div class="previa ${p.ok === false ? 'mal' : ''}"><div><b>Así se reparte:</b> ${esc(p.texto || '')}</div>`;
-  if (p.ok === false && p.error) h += `<div class="msg err" style="margin:8px 0 0">✖ ${esc(p.error)}</div>`;
+  if (p.ok === false && p.error) h += `<div class="msg err" style="margin:8px 0 0">${esc(p.error)}</div>`;
   if (p.reparto && p.reparto.length) h += `<table style="margin-top:8px"><thead><tr><th>Centro de costo</th><th class="num">%</th><th class="num">Ejemplo sobre ${mon} ${fmt(monto)}</th></tr></thead><tbody>
     ${p.reparto.map(x => `<tr><td>${esc(x.cc)} <span class="muted">${esc(x.nombre)}</span></td><td class="num">${fmtP(x.pct * 100)}</td><td class="num">${fmt(monto * x.pct)}</td></tr>`).join('')}</tbody></table>`;
   else if (reglaN(d) === 4) h += '<div class="muted" style="margin-top:6px">No hay porcentajes: el área escribe el monto de cada centro de costo en «Cargar apartados».</div>';
@@ -769,7 +786,7 @@ function ligarCat() {
     const k = x.dataset.k;
     x.oninput = x.onchange = () => {
       e.datos[k] = x.type === 'checkbox' ? (x.checked ? 'SI' : 'NO') : x.value; marcar();
-      const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? '⚠ No existe: créela en «Plan de cuentas»' : '');
+      const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? 'No existe: créela en «Plan de cuentas»' : '');
       if (k === 'Tipo' || k === 'Moneda') { repintar(); }
       clearTimeout(window._ts); window._ts = setTimeout(simular, 350);
     };
@@ -778,19 +795,19 @@ function ligarCat() {
   if ($('#bDupIt')) $('#bDupIt').onclick = () => { D.catSel = ''; D.catEd = { datos: Object.assign({}, e.datos, { 'Código': e.anterior + ' 2' }), anterior: '', nuevo: true, sucio: true }; repintar(); const i = v.querySelector('[data-k="Código"]'); if (i) { i.focus(); i.select(); } };
   if ($('#bElimIt')) $('#bElimIt').onclick = async () => {
     const aviso = `¿Eliminar «${e.anterior}» del catálogo de ${D.emp}?\n\nYa no aparecerá en «Cargar apartados» ni se colocará cada mes.` +
-      (e.enCarga ? '\n\n⚠ Tiene un monto escrito en «Cargar apartados» que todavía no se ha generado: se perderá.' : '') +
+      (e.enCarga ? '\n\nTiene un monto escrito en «Cargar apartados» que todavía no se ha generado: se perderá.' : '') +
       (e.usado ? '\n\nLos apartados ya liberados y sus asientos se conservan en el historial.' : '');
     if (!confirm(aviso)) return;
     try {
       D.cat = await call(D.emp, 'eliminarItem', e.anterior);
-      const cod = e.anterior; D.catSel = ''; D.catEd = null; D.catPrev = null; repintar(); msg('✔ Se eliminó ' + cod + ' del catálogo. Sus datos quedaron en la bitácora por si hay que volver a crearlo.');
+      const cod = e.anterior; D.catSel = ''; D.catEd = null; D.catPrev = null; repintar(); msg('Se eliminó ' + cod + ' del catálogo. Sus datos quedaron en la bitácora por si hay que volver a crearlo.');
     } catch (x) { fallo(x); }
   };
   $('#bGuardIt').onclick = async () => {
     try {
       const datos = Object.assign({}, e.datos);
       D.cat = await call(D.emp, 'guardarItem', datos, e.anterior);
-      const cod = String(datos['Código']).trim().toUpperCase(); abrirItem(cod); repintar(); msg('✔ Se guardó ' + cod + '. Aplica a los apartados que se generen desde ahora.');
+      const cod = String(datos['Código']).trim().toUpperCase(); abrirItem(cod); repintar(); msg('Se guardó ' + cod + '. Aplica a los apartados que se generen desde ahora.');
     } catch (x) { fallo(x); }
   };
 }
@@ -821,13 +838,13 @@ function ligarCtas() {
   v.querySelectorAll('[data-cted]').forEach(b => b.onclick = () => { const c = D.ctas.find(x => x.cuenta === b.dataset.cted); D.ctaEd = { cuenta: c.cuenta, nombre: c.nombre, nueva: false, sucio: true }; rep(); $('#ctaNom').focus(); });
   v.querySelectorAll('[data-ctdel]').forEach(b => b.onclick = async () => {
     if (!confirm('¿Eliminar la cuenta ' + b.dataset.ctdel + ' del plan de cuentas de ' + D.emp + '?')) return;
-    try { D.ctas = await call(D.emp, 'eliminarCuenta', b.dataset.ctdel); rep(); msg('✔ Cuenta eliminada.'); } catch (x) { fallo(x); }
+    try { D.ctas = await call(D.emp, 'eliminarCuenta', b.dataset.ctdel); rep(); msg('Cuenta eliminada.'); } catch (x) { fallo(x); }
   });
   if (!D.ctaEd) return;
   $('#bCtaCanc').onclick = () => { D.ctaEd = null; rep(); };
   $('#bCtaOk').onclick = async () => {
     const e = D.ctaEd, cuenta = ($('#ctaNum').value || '').trim(), nombre = ($('#ctaNom').value || '').trim();
-    try { D.ctas = await call(D.emp, 'guardarCuenta', cuenta, nombre, e.nueva); D.ctaEd = null; D.ctaQ = cuenta; rep(); msg('✔ Cuenta ' + cuenta + ' guardada.'); } catch (x) { fallo(x); }
+    try { D.ctas = await call(D.emp, 'guardarCuenta', cuenta, nombre, e.nueva); D.ctaEd = null; D.ctaQ = cuenta; rep(); msg('Cuenta ' + cuenta + ' guardada.'); } catch (x) { fallo(x); }
   };
 }
 function editorCC() {
@@ -857,7 +874,7 @@ function ligarCC() {
   $('#cAgregar').onclick = () => { f.push({ cc: '', descripcion: '', colaboradores: 0, logistica: false, participa: true, nuevo: true }); re(); };
   if ($('#cDescartar')) $('#cDescartar').onclick = () => { D.ccEd = null; pintarDist(); };
   $('#cGuardar').onclick = async () => {
-    try { D.datos = await call(D.emp, 'guardarCentrosCosto', f.filter(c => c.cc)); D.ccEd = null; msg('✔ Centros de costo guardados.'); pintarDist(); } catch (x) { fallo(x); }
+    try { D.datos = await call(D.emp, 'guardarCentrosCosto', f.filter(c => c.cc)); D.ccEd = null; msg('Centros de costo guardados.'); pintarDist(); } catch (x) { fallo(x); }
   };
 }
 
@@ -869,7 +886,7 @@ async function verCfg() {
   const emps = S.emps.map(e => e.empresa);
   if (emps.indexOf(C.emp) < 0) C.emp = todas() ? emps[0] : S.emp;
   const [admins, params, resp] = await Promise.all([adminCall('listar'), call(C.emp, 'parametros'), call(C.emp, 'responsables')]);
-  let h = `<h2>⚙ Configuración</h2><p class="muted">Solo la ven los administradores de la aplicación.</p>
+  let h = `<h2>Configuración</h2><p class="muted">Solo la ven los administradores de la aplicación.</p>
     <div class="card sec"><h3>Administradores de la aplicación</h3><p class="muted">Ven todas las casas como Contabilidad, importan libros y entran a esta configuración.</p>
       <div class="tw"><table><thead><tr><th>Correo</th><th>Agregado por</th><th>Fecha</th><th></th></tr></thead><tbody>
       ${admins.map(a => `<tr><td><b>${esc(a.email)}</b>${a.email === S.usuario ? ' <span class="pill p-blue">usted</span>' : ''}</td><td class="muted">${esc(a.por)}</td><td class="muted">${esc(a.fecha)}</td>
@@ -906,7 +923,7 @@ async function verCfg() {
   $('#aAgregar').onclick = async () => {
     const e = $('#aNuevo').value.trim(); if (!e) return;
     if (!confirm('¿Dar acceso de administrador a ' + e + '? Podrá ver y cambiar todo, incluida esta configuración.')) return;
-    try { await adminCall('agregar', e); msg('✔ ' + e + ' ahora es administrador.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
+    try { await adminCall('agregar', e); msg('' + e + ' ahora es administrador.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
   };
   $('#v-cfg').querySelectorAll('.aQuitar').forEach(b => b.onclick = async () => {
     if (!confirm('¿Quitar a ' + b.dataset.e + ' como administrador?')) return;
@@ -914,12 +931,12 @@ async function verCfg() {
   });
   $('#pGuardar').onclick = async () => {
     const v = {}; $('#v-cfg').querySelectorAll('[data-k]').forEach(i => { v[i.dataset.k] = i.value; });
-    try { const r = await call(C.emp, 'guardarParametros', v); msg(r.cambios.length ? '✔ Guardado: ' + r.cambios.join(', ') : 'No había cambios.'); S.ini = {}; } catch (x) { fallo(x); }
+    try { const r = await call(C.emp, 'guardarParametros', v); msg(r.cambios.length ? 'Guardado: ' + r.cambios.join(', ') : 'No había cambios.'); S.ini = {}; } catch (x) { fallo(x); }
   };
   $('#rGuardar').onclick = async () => {
     const filas = [...$('#v-cfg').querySelectorAll('tbody tr[data-i]')].map(tr => ({ area: resp[+tr.dataset.i].area, responsable: tr.querySelector('.rResp').value, usuarios: tr.querySelector('.rUsu').value,
       correos: tr.querySelector('.rCor').value, dias: tr.querySelector('.rDias').value, enviar: tr.querySelector('.rEnv').checked }));
-    try { await call(C.emp, 'guardarResponsables', filas); msg('✔ Responsables de ' + C.emp + ' guardados. Los cambios de acceso se ven al volver a entrar.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
+    try { await call(C.emp, 'guardarResponsables', filas); msg('Responsables de ' + C.emp + ' guardados. Los cambios de acceso se ven al volver a entrar.'); verCfg().catch(fallo); } catch (x) { fallo(x); }
   };
 }
 
