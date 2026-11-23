@@ -110,7 +110,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -158,6 +158,7 @@ function elegirCasa() {
 function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
+  $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navCfg').style.display = S.admin ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
@@ -574,6 +575,7 @@ async function previaApartado() {
     if (p.errores.length) h += `<div class="msg err">Corrija antes de generar:\n• ${p.errores.map(esc).join('\n• ')}</div>`;
     if (p.avisos.length) h += `<div class="msg info">${p.avisos.map(esc).join('<br>')}</div>`;
     if (p.sinMonto.length) h += `<div class="msg info">Sin monto (quedan pendientes): ${p.sinMonto.map(esc).join(', ')}</div>`;
+    if (p.reversoSemanal && p.reversoSemanal.n) h += `<div class="msg info">Este cargador incluye el reverso de la provisión semanal registrada en ${esc(p.per)}: ${p.reversoSemanal.n} rubro(s) por $ ${fmt(p.reversoSemanal.total)} (solo dólares).</div>`;
     if (p.aps.length) h += `<div class="tw"><table><thead><tr><th>Área</th><th>Apartado</th><th>Moneda</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
       ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span></td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
       </tbody><tfoot><tr><th colspan="3">${p.aps.length} apartados</th><th class="num">${fmt(sum(p.aps, a => a.usd))}</th><th class="num">${fmt(sum(p.aps, a => a.ves))}</th><th></th></tr></tfoot></table></div>
@@ -776,6 +778,7 @@ function editorItem() {
       <div class="kv"><label>Monto fijo</label>${inp('Monto fijo', 'vacío si varía cada mes', 'type="number" step="0.01" min="0" style="max-width:160px"')}</div>
       <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
+      <div class="kv"><label>Provisión semanal</label><select data-k="Provisión semanal">${[['', 'Automática (solo cuenta 7.1.3.41.1.900)'], ['SI', 'Sí, lleva provisión semanal'], ['NO', 'No']].map(([v, t]) => `<option value="${v}" ${String(d['Provisión semanal'] || '').toUpperCase() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA'], ['Manual (se marca a mano)', 'Automática a fin de mes'])}</div>
       <div class="kv"><label>NIT del proveedor</label>${inp('NIT', 'ej. J500836759')}</div>
       <div class="kv"><label>Responsable</label>${inp('Responsable')}</div>
@@ -875,6 +878,72 @@ function ligarCtas() {
   $('#bCtaOk').onclick = async () => {
     const e = D.ctaEd, cuenta = ($('#ctaNum').value || '').trim(), nombre = ($('#ctaNom').value || '').trim();
     try { D.ctas = await call(D.emp, 'guardarCuenta', cuenta, nombre, e.nueva); D.ctaEd = null; D.ctaQ = cuenta; rep(); msg('Cuenta ' + cuenta + ' guardada.'); } catch (x) { fallo(x); }
+  };
+}
+/* ---------- Provisión semanal (solo dólares; se transcribe en SFL y se reversa en el apartado del mes) ---------- */
+const PV = { semana: 0, datos: null, montos: {} };
+async function verProv() {
+  const v = $('#v-prov');
+  const casa = S.emp && empsConta().indexOf(S.emp) >= 0 ? S.emp : '';
+  if (!casa) { v.innerHTML = '<div class="card empty">Elija una casa en el selector «Casa» de la izquierda para ver su provisión semanal.</div>'; return; }
+  PV.datos = await call(casa, 'provision', PV.semana || 0); PV.semana = PV.datos.semana; PV.casa = casa;
+  PV.montos = {}; PV.datos.filas.forEach(f => { PV.montos[f.codigo] = f.registrado !== null ? f.registrado : f.sugerido; });
+  pintarProv();
+}
+function pintarProv() {
+  const d = PV.datos, v = $('#v-prov'), sem = d.semanas.find(x => x.semana === d.semana), reg = sem && sem.registrada;
+  const tot = sum(d.filas, f => Number(PV.montos[f.codigo]) || 0);
+  v.innerHTML = `<div class="sec"><h2>${tag(PV.casa)} Provisión semanal · ${esc(d.per)}</h2>
+    <p class="muted">Solo en dólares. El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. <b>Semana 1:</b> la herramienta genera el cargador SFL. <b>Semanas 2 a 4:</b> haga los cambios a mano en SFL y luego márquela como registrada.${d.conReverso ? ' Al generar el apartado del mes, el mismo cargador la reversa.' : ''}</p>
+    <div class="row tabs-area">${d.semanas.map(x => `<button class="${x.semana === d.semana ? 'on' : ''}" data-sem="${x.semana}">Semana ${x.semana}${x.registrada ? (x.reversada ? ' · reversada' : ' · registrada') : ''}</button>`).join('')}</div>
+    ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · $ ${fmt(sem.total)} · por ${esc(sem.por)}${sem.reversada ? ' · ya se reversó en el apartado del mes' : ''}</div>` : ''}
+    ${d.conReverso && d.reversoPendiente ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: $ ${fmt(d.reversoPendiente)}</div>` : ''}
+    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th class="num">Apartado ${esc(d.perAnt)} $</th><th class="num">Semana ${d.semana} $</th><th class="num">Acumulado registrado $</th><th>Semanas</th></tr></thead><tbody>
+    ${d.filas.map(f => `<tr><td><b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td class="num">${fmt(f.base)}</td>
+      <td class="num">${reg ? fmt(f.registrado || 0) : `<input class="monto" inputmode="decimal" data-pv="${esc(f.codigo)}" value="${fmt(PV.montos[f.codigo] || 0, 2)}">`}</td>
+      <td class="num">${fmt(f.acumulado)}</td><td>${f.semanas.map(n => 'S' + n).join(', ') || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No hay rubros con provisión semanal. Se toman solos los de la cuenta 7.1.3.41.1.900; para otros, marque «Provisión semanal» en Distribuciones › Apartados y su reparto.</td></tr>'}
+    </tbody><tfoot><tr><th colspan="3">${d.filas.length} rubros</th><th class="num" id="pvTot">${fmt(reg ? sem.total : tot)}</th><th></th><th></th></tr></tfoot></table></div>
+    <div class="row" style="margin-top:14px">
+      <button class="btn" id="bPvLin">Ver líneas para SFL</button>
+      ${reg ? (sem.reversada || sem.asientoId ? '' : '<button class="btn danger" id="bPvDes">Deshacer registro</button>') : d.semana === 1 ? '<button class="btn pri" id="bPvCar">Generar cargador SFL</button><button class="btn" id="bPvReg">Ya la tipié a mano: marcar registrada</button>' : '<button class="btn pri" id="bPvReg">Marcar como registrada en SFL</button>'}
+      <span style="flex:1"></span><button class="btn" id="bPvMail" title="Envía ahora a Contabilidad el correo de la semana (el robot lo envía solo los lunes)">Enviar correo de la semana</button></div></div>`;
+  v.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { PV.semana = +b.dataset.sem; verProv().catch(fallo); });
+  v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = fmt(sum(d.filas, f => Number(PV.montos[f.codigo]) || 0)); });
+  $('#bPvLin').onclick = () => lineasProv().catch(fallo);
+  if ($('#bPvReg')) $('#bPvReg').onclick = async () => {
+    const n = prompt(`Número de asiento que le dio SFL a la provisión de la semana ${d.semana} ($ ${fmt(sum(d.filas, f => Number(PV.montos[f.codigo]) || 0))}):`);
+    if (!n) return;
+    try { PV.datos = await call(PV.casa, 'registrarProvision', d.semana, PV.montos, n.trim()); pintarProv(); msg('Semana ' + d.semana + ' registrada. Se reversará en el apartado de ' + d.per + '.'); } catch (x) { fallo(x); }
+  };
+  if ($('#bPvCar')) $('#bPvCar').onclick = async () => {
+    const t = sum(d.filas, f => Number(PV.montos[f.codigo]) || 0);
+    if (!confirm(`¿Generar el cargador SFL de la provisión semana 1 de ${d.per} por $ ${fmt(t)}? Usará el próximo número de asiento.`)) return;
+    try { PV.datos = await call(PV.casa, 'cargadorProvision', 1, PV.montos); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
+  };
+  if ($('#bPvDes')) $('#bPvDes').onclick = async () => {
+    if (!confirm(`¿Deshacer el registro de la semana ${d.semana}? Hágalo solo si también la anula o corrige en SFL.`)) return;
+    try { PV.datos = await call(PV.casa, 'deshacerProvision', d.semana); verProv().catch(fallo); } catch (x) { fallo(x); }
+  };
+  $('#bPvMail').onclick = async () => { try { const r = await call(PV.casa, 'correoProvision'); msg(r.enviado ? 'Correo en cola para Contabilidad (sale en máximo 10 minutos).' : 'No se envió: ' + r.motivo); } catch (x) { fallo(x); } };
+}
+async function lineasProv() {
+  const d = PV.datos, sem = d.semanas.find(x => x.semana === d.semana);
+  const montos = sem && sem.registrada ? Object.fromEntries(d.filas.filter(f => f.registrado).map(f => [f.codigo, f.registrado])) : PV.montos;
+  const r = await call(PV.casa, 'lineasProvision', d.semana, montos);
+  const filas = r.items.flatMap(x => x.lineas.map(l => ({ ...l, rubro: x.codigo })));
+  const totD = sum(filas, l => l.dUSD), totC = sum(filas, l => l.cUSD);
+  modal(`<h2>Líneas para SFL · semana ${d.semana} · ${esc(d.per)}</h2>
+    <p class="muted">Solo dólares. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
+    ${r.errores.length ? `<div class="msg err">${r.errores.map(esc).join('<br>')}</div>` : ''}
+    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta</th><th>Centro de costo</th><th>NIT</th><th class="num">Débito $</th><th class="num">Crédito $</th><th>Referencia</th></tr></thead><tbody>
+    ${filas.map(l => `<tr><td>${esc(l.rubro)}</td><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td>${esc(l.nit)}</td><td class="num">${l.dUSD ? fmt(l.dUSD) : ''}</td><td class="num">${l.cUSD ? fmt(l.cUSD) : ''}</td><td>${esc(l.ref)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><th colspan="4">${filas.length} líneas · ${Math.abs(totD - totC) < 0.005 ? 'cuadra' : 'NO cuadra'}</th><th class="num">${fmt(totD)}</th><th class="num">${fmt(totC)}</th><th></th></tr></tfoot></table></div>
+    <div class="acts"><button class="btn" id="bPvCsv">Descargar (Excel/CSV)</button><button class="btn pri" id="mCerrar">Cerrar</button></div>`);
+  $('#mCerrar').onclick = cerrar;
+  $('#bPvCsv').onclick = () => {
+    const c = v => '"' + String(v ?? '').replace(/"/g, '""') + '"', n = x => x ? String(x.toFixed(2)).replace('.', ',') : '';
+    const txt = '﻿' + ['Rubro;Cuenta;Centro de costo;NIT;Débito $;Crédito $;Fuente;Referencia'].concat(filas.map(l => [c(l.rubro), c(l.cuenta), c(l.cc), c(l.nit), n(l.dUSD), n(l.cUSD), c(l.fuente), c(l.ref)].join(';'))).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = `Provision_semanal_S${d.semana}_${PV.casa}_${d.per}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 }
 function editorCC() {

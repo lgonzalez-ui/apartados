@@ -80,6 +80,7 @@ function normalizar(d: Fila): Fila {
     'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : 'MANUAL',
     'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
     'Instrucciones': String(d['Instrucciones'] ?? '').trim(),
+    'Provisión semanal': ['SI', 'NO'].indexOf(t('Provisión semanal').toUpperCase()) >= 0 ? t('Provisión semanal').toUpperCase() : '',
     'Activo': esSi(d['Activo']) ? 'SI' : 'NO'
   };
   if (!o['Código']) throw new Error('Escriba el código del apartado.');

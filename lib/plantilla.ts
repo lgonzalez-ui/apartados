@@ -58,6 +58,7 @@ const HOJAS: Record<string, { titulo: string; cols: Col[] }> = {
     { k: 'Responsable', w: 20, nota: 'Persona del área responsable (opcional).' },
     { k: 'Plantilla referencia', w: 30, nota: 'Referencia del asiento. {PER} = mes, {USD} = monto en $, {VES} = monto en Bs, {NIT}, {PROVEEDOR}.' },
     { k: 'Instrucciones', w: 34, nota: 'Lo que verá el área al cargar este apartado (opcional).' },
+    { k: 'Provisión semanal', w: 14, nota: 'SI = lleva provisión semanal en dólares. Vacío = automático (solo la cuenta de sistemas 7.1.3.41.1.900).', lista: SI_NO },
     { k: 'Activo', w: 9, nota: 'NO = ya no se usa.', lista: SI_NO },
     { k: 'Observaciones', w: 30, nota: 'Notas internas.' }
   ] },

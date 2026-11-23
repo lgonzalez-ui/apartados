@@ -71,6 +71,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
         try { r.preparar = await d.tx(q => S.prepararMes(q, e.id, 'robot')); } catch (x: any) { r.preparar = 'Error: ' + x.message; }
         try { r.nomina = await d.tx(q => S.liberarNomina(q, e.id, 'robot', false)); } catch (x: any) { r.nomina = 'Error: ' + x.message; await S.bitacora(d.q, e.id, 'robot', 'LIBERACION AUTOMATICA', 'Error: ' + x.message); }
         try { r.recordatorios = await d.tx(q => S.recordatorios(q, e.id, !!body.forzar, url)); } catch (x: any) { r.recordatorios = 'Error: ' + x.message; }
+        try { r.provisionSemanal = await d.tx(async q => (await import('@/lib/provision')).correoSemanal(q, e.id, url)); } catch (x: any) { r.provisionSemanal = 'Error: ' + x.message; }
         res[e.codigo] = r;
       }
       return Response.json({ ok: true, resultado: res });

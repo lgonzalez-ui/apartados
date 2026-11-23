@@ -355,10 +355,12 @@ export async function previaApartado(q: Q, empresaId: number) {
   const res = await procesarCarga(q, ctx);
   let asiento = '';
   if (res.apartados.length && !res.errores.length) { try { asiento = numerosAsiento(ctx, res.apartados, ctx.cfg.SFL_ASIENTO).texto; } catch (e: any) { res.errores.push(e.message); } }
+  const rev = await (await import('./provision')).reversoDelMes(q, ctx);
   return {
+    reversoSemanal: { total: rev.total, n: rev.aps.length },
     faltanTasas: false, per: ctx.per, asiento, sinMonto: res.sinMonto, anulados: res.anulados.length, errores: res.errores, avisos: avisoMes(ctx),
     aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref })),
-    cuadre: resumen(res.apartados),
+    cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)),
     porCuenta: porCuentaGasto(ctx, res.apartados)
   };
 }
@@ -390,7 +392,7 @@ async function tomarNumero(q: Q, empresaId: number): Promise<string> {
 
 interface ApRegistro { idRegistro: string; id: string; clase: string; lineas: Linea[] }
 /** Crea los asientos (uno por número SFL) con sus líneas de cargador. Devuelve [{id, numero, lineas}]. */
-async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION', aps: ApRegistro[], usuario: string, lote: string) {
+async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | 'PROVISION', aps: ApRegistro[], usuario: string, lote: string) {
   const num0 = await tomarNumero(q, ctx.empresaId);
   const nums = numerosAsiento(ctx, aps, num0);
   const hoy = iso(ahoraCaracas());
@@ -420,6 +422,15 @@ async function siguienteSecuencia(q: Q, ctx: Ctx): Promise<number> {
   return r.reduce((m, x) => Math.max(m, parseInt(String(x.id_registro).slice(ctx.prefijoId.length), 10) || 0), 0) + 1;
 }
 
+/** Cargador SFL de la provisión semanal (semana 1): un asiento con un bloque de líneas por rubro. Debe correr en transacción. */
+export async function cargadorProvision(q: Q, ctx: Ctx, items: { codigo: string; lineas: Linea[] }[], usuario: string) {
+  await tomarNumero(q, ctx.empresaId);
+  const lt = lote('PS');
+  const aps: ApRegistro[] = items.map(x => ({ idRegistro: '', id: x.codigo, clase: 'GASTO', lineas: x.lineas }));
+  const { asientos, usados } = await crearAsientos(q, ctx, 'PROVISION', aps, usuario, lt);
+  return { asientos, usados, lote: lt };
+}
+
 function lote(prefijo: string) { const d = ahoraCaracas(); return prefijo + '-' + iso(d).replace(/-/g, '') + '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(''); }
 
 /** Genera el apartado del mes con todo lo cargado (debe correr dentro de una transacción). */
@@ -432,8 +443,11 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   const lt = lote('AP');
   let seq = await siguienteSecuencia(q, ctx);
   res.apartados.forEach(ap => { ap.idRegistro = ctx.prefijoId + String(seq++).padStart(4, '0'); });
-  const { asientos, usados } = await crearAsientos(q, ctx, 'APARTADO', res.apartados as ApRegistro[], usuario, lt);
+  // Reverso de la provisión semanal registrada en SFL este mes: va en el mismo cargador (no usa otro número de asiento).
+  const rev = await (await import('./provision')).reversoDelMes(q, ctx);
+  const { asientos, usados } = await crearAsientos(q, ctx, 'APARTADO', (res.apartados as ApRegistro[]).concat(rev.aps as ApRegistro[]), usuario, lt);
   const asientoDe = (clase: string) => asientos.find(a => a.numero === numerosDe(ctx, asientos, clase))?.id ?? asientos[0].id;
+  if (rev.ids.length) await q('UPDATE provisiones_semanales SET reversada = true, reverso_asiento_id = $2 WHERE id = ANY($1::int[])', [rev.ids, asientoDe('GASTO')]);
   for (const ap of res.apartados) {
     const [a] = await q(`INSERT INTO apartados (empresa_id, id_registro, area, periodo, codigo, referencia, moneda, clase, tasa, total_ves, total_usd, responsable, asiento_id, lote)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
@@ -458,7 +472,7 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   const nLineas = asientos.reduce((s, a) => s + a.lineas, 0);
   await bitacora(q, empresaId, usuario, 'APARTADO', lt + ' · asiento ' + usados.join(', ') + ' · ' + res.apartados.length + ' apartados · ' + nLineas + ' líneas');
   await encolarCargador(q, ctx, 'APARTADO', asientos, res.apartados, usuario, []);
-  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.', asientos, cuadre: resumen(res.apartados) };
+  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.' + (rev.ids.length ? ` Incluye el reverso de la provisión semanal: $ ${rev.total.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''), asientos, cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)) };
 }
 function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
   if (!esSi(ctx.cfg.SEPARAR_INGRESOS) || asientos.length === 1) return asientos[0].numero;
