@@ -47,6 +47,8 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   lineasProvision: { fn: (q, id, a, [semana, montos]) => P.lineasSemana(q, id, a, Number(semana), montos) },
   registrarProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento) },
   cargadorProvision: { tx: true, fn: (q, id, a, [semana, montos]) => P.registrarSemana(q, id, a, Number(semana), montos, '', true) },
+  anularProvision: { tx: true, fn: (q, id, a, [semana, ref]) => P.anularSemana(q, id, a, Number(semana), String(ref || '')) },
+  compensar: { tx: true, fn: (q, id, a, [ids, nota]) => S.compensar(q, id, a, Array.isArray(ids) ? ids : [ids], String(nota || '')) },
   deshacerProvision: { tx: true, fn: (q, id, a, [semana]) => P.deshacerSemana(q, id, a, Number(semana)) },
   correoProvision: { tx: true, fn: (q, id, a) => { if (!a.conta) throw new Error('Solo Contabilidad.'); return P.correoSemanal(q, id, process.env.NEXTAUTH_URL || '', true); } },
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },

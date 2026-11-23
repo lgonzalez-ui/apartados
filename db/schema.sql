@@ -258,3 +258,6 @@ CREATE TABLE IF NOT EXISTS provisiones_semanales (
   UNIQUE (empresa_id, periodo, semana, codigo)
 );
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS asiento_id int;
+ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_en timestamptz;
+ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_por text NOT NULL DEFAULT '';
+ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulacion_ref text NOT NULL DEFAULT '';

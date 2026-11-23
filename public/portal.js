@@ -435,7 +435,7 @@ function pintarVig() {
     <p class="muted">Marque lo que ya tiene factura o se pagó y pulse <b>Generar liberación</b>: cada casa sale con su propio cargador SFL y su número de asiento. Se revierte el monto original en Bs y en $.</p>
     <div class="tw"><table><thead><tr><th>Liberar</th>${multi ? '<th>Casa</th>' : ''}<th>ID Registro</th><th>Área</th><th>Mes</th><th>Apartado</th><th>Cuenta</th><th class="num">$</th><th class="num">Bs</th><th>Factura</th><th>Observaciones</th></tr></thead><tbody>`;
   fs.forEach((f, i) => {
-    h += `<tr class="${f.liberar ? 'marc' : ''}" data-i="${i}"><td><input type="checkbox" class="cbLib" ${f.liberar ? 'checked' : ''}></td>
+    h += `<tr class="${f.liberar ? 'marc' : ''}" data-i="${i}"><td>${f.compensa ? (empsConta().indexOf(f.emp) >= 0 ? '<button class="btn sm bComp" title="La patente no se libera: se cierra con el pago en la cuenta de pasivo. No genera cargador.">Compensado con pago</button>' : '<span class="muted">Se compensa con el pago</span>') : `<input type="checkbox" class="cbLib" ${f.liberar ? 'checked' : ''}>`}</td>
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td>
       <td>${esc(f.apartado)}<br><span class="muted">${esc(f.ref)}</span>${f.marcadoPor ? `<br><span class="muted">Marcó: ${esc(f.marcadoPor)}</span>` : ''}</td>
       <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
@@ -447,7 +447,12 @@ function pintarVig() {
   const v = $('#v-vig'); v.innerHTML = h;
   v.querySelectorAll('tbody tr[data-i]').forEach(tr => {
     const f = fs[+tr.dataset.i];
-    tr.querySelector('.cbLib').onchange = e => marcar(f.emp, f.id, { liberar: e.target.checked });
+    if (tr.querySelector('.cbLib')) tr.querySelector('.cbLib').onchange = e => marcar(f.emp, f.id, { liberar: e.target.checked });
+    if (tr.querySelector('.bComp')) tr.querySelector('.bComp').onclick = async () => {
+      const nota = prompt(`${f.apartado} ${f.per} ($ ${fmt(f.usd)} · Bs ${fmt(f.ves)}) no se libera: se cierra porque el pago se compensó en la cuenta de pasivo.\n\nEscriba el N° de asiento o referencia del pago (opcional) y pulse Aceptar:`, '');
+      if (nota === null) return;
+      try { const r = await call(f.emp, 'compensar', [f.id], nota); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
+    };
     tr.querySelector('.sFac').onchange = e => marcar(f.emp, f.id, { factura: e.target.value }, true);
     tr.querySelector('.iObs').onchange = e => marcar(f.emp, f.id, { obs: e.target.value }, true);
   });
@@ -575,6 +580,7 @@ async function previaApartado() {
     if (p.errores.length) h += `<div class="msg err">Corrija antes de generar:\n• ${p.errores.map(esc).join('\n• ')}</div>`;
     if (p.avisos.length) h += `<div class="msg info">${p.avisos.map(esc).join('<br>')}</div>`;
     if (p.sinMonto.length) h += `<div class="msg info">Sin monto (quedan pendientes): ${p.sinMonto.map(esc).join(', ')}</div>`;
+    if (p.provSinAnular && p.provSinAnular.length) h += `<div class="msg err">Antes de subir el apartado final, anule en SFL la provisión semanal y márquela en «Provisión semanal»: ${p.provSinAnular.map(x => 'S' + x.semana + ' ' + esc(x.asiento) + ' ($ ' + fmt(x.usd) + ')').join(', ')}.</div>`;
     if (p.reversoSemanal && p.reversoSemanal.n) h += `<div class="msg info">Este cargador incluye el reverso de la provisión semanal registrada en ${esc(p.per)}: ${p.reversoSemanal.n} rubro(s) por $ ${fmt(p.reversoSemanal.total)} (solo dólares).</div>`;
     if (p.aps.length) h += `<div class="tw"><table><thead><tr><th>Área</th><th>Apartado</th><th>Moneda</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
       ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span></td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
@@ -608,7 +614,7 @@ async function verCarg() {
   const fs = rs.filter(x => x.r).flatMap(x => x.r.map(a => Object.assign({ emp: x.emp }, a))).sort((a, b) => b.t - a.t);
   $('#v-carg').innerHTML = `<h2>Cargadores SFL</h2><p class="muted">Del más reciente al más antiguo. Cada archivo se arma al momento con las líneas guardadas del asiento.</p>
     <div class="tw"><table><thead><tr><th>Fecha</th><th>Casa</th><th>Asiento</th><th>Tipo</th><th>Mes</th><th class="num">Líneas</th><th class="num">Débitos $</th><th class="num">Débitos Bs</th><th>Generado por</th><th></th></tr></thead><tbody>
-    ${fs.map(a => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(a.t))}</td><td>${tag(a.emp)}</td><td><b>${esc(a.numero)}</b></td><td>${esc(a.tipo)}</td><td>${esc(a.per)}</td>
+    ${fs.map(a => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(a.t))}</td><td>${tag(a.emp)}</td><td><b>${esc(a.numero)}</b></td><td>${esc(a.tipo)}${a.anulado ? ' <span class="pill p-red" title="' + esc(a.anulacion) + '">Anulado en SFL</span>' : ''}</td><td>${esc(a.per)}</td>
       <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
     </tbody></table></div>`;
 }
@@ -779,7 +785,7 @@ function editorItem() {
       <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
       <div class="kv"><label>Provisión semanal</label><select data-k="Provisión semanal">${[['', 'Automática (solo cuenta 7.1.3.41.1.900)'], ['SI', 'Sí, lleva provisión semanal'], ['NO', 'No']].map(([v, t]) => `<option value="${v}" ${String(d['Provisión semanal'] || '').toUpperCase() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA'], ['Manual (se marca a mano)', 'Automática a fin de mes'])}</div>
+      <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA', 'COMPENSA CON PAGO'], ['Manual (se marca a mano)', 'Automática a fin de mes', 'No se libera: se compensa con el pago (patente)'])}</div>
       <div class="kv"><label>NIT del proveedor</label>${inp('NIT', 'ej. J500836759')}</div>
       <div class="kv"><label>Responsable</label>${inp('Responsable')}</div>
       <div class="kv kv-ancho"><label>Referencia del asiento</label><div>${inp('Plantilla referencia', 'ej. FOSPUCA {PER} ${USD}')}<div class="muted">{PER} = mes · {USD} = monto en $ · {VES} = monto en Bs · {NIT} · {PROVEEDOR}</div></div></div>
@@ -894,9 +900,9 @@ function pintarProv() {
   const d = PV.datos, v = $('#v-prov'), sem = d.semanas.find(x => x.semana === d.semana), reg = sem && sem.registrada;
   const tot = sum(d.filas, f => Number(PV.montos[f.codigo]) || 0);
   v.innerHTML = `<div class="sec"><h2>${tag(PV.casa)} Provisión semanal · ${esc(d.per)}</h2>
-    <p class="muted">Solo en dólares. El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. <b>Semana 1:</b> la herramienta genera el cargador SFL. <b>Semanas 2 a 4:</b> haga los cambios a mano en SFL y luego márquela como registrada.${d.conReverso ? ' Al generar el apartado del mes, el mismo cargador la reversa.' : ''}</p>
-    <div class="row tabs-area">${d.semanas.map(x => `<button class="${x.semana === d.semana ? 'on' : ''}" data-sem="${x.semana}">Semana ${x.semana}${x.registrada ? (x.reversada ? ' · reversada' : ' · registrada') : ''}</button>`).join('')}</div>
-    ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · $ ${fmt(sem.total)} · por ${esc(sem.por)}${sem.reversada ? ' · ya se reversó en el apartado del mes' : ''}</div>` : ''}
+    <p class="muted">Solo en dólares. El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
+    <div class="row tabs-area">${d.semanas.map(x => `<button class="${x.semana === d.semana ? 'on' : ''}" data-sem="${x.semana}">Semana ${x.semana}${x.registrada ? (x.anulado ? ' · anulada' : x.asientoId ? ' · cargador' : ' · registrada') : ''}</button>`).join('')}</div>
+    ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · $ ${fmt(sem.total)} · por ${esc(sem.por)}${sem.anulado ? ' · <b>anulado en SFL</b>' + (sem.anulacionRef ? ' (' + esc(sem.anulacionRef) + ')' : '') + ' por ' + esc(sem.anuladoPor) : sem.asientoId ? ' · <b>pendiente por anular en SFL</b>' : ''}</div>` : ''}
     ${d.conReverso && d.reversoPendiente ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: $ ${fmt(d.reversoPendiente)}</div>` : ''}
     <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th class="num">Apartado ${esc(d.perAnt)} $</th><th class="num">Semana ${d.semana} $</th><th class="num">Acumulado registrado $</th><th>Semanas</th></tr></thead><tbody>
     ${d.filas.map(f => `<tr><td><b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td class="num">${fmt(f.base)}</td>
@@ -905,7 +911,7 @@ function pintarProv() {
     </tbody><tfoot><tr><th colspan="3">${d.filas.length} rubros</th><th class="num" id="pvTot">${fmt(reg ? sem.total : tot)}</th><th></th><th></th></tr></tfoot></table></div>
     <div class="row" style="margin-top:14px">
       <button class="btn" id="bPvLin">Ver líneas para SFL</button>
-      ${reg ? (sem.reversada || sem.asientoId ? '' : '<button class="btn danger" id="bPvDes">Deshacer registro</button>') : d.semana === 1 ? '<button class="btn pri" id="bPvCar">Generar cargador SFL</button><button class="btn" id="bPvReg">Ya la tipié a mano: marcar registrada</button>' : '<button class="btn pri" id="bPvReg">Marcar como registrada en SFL</button>'}
+      ${reg ? (sem.asientoId && !sem.anulado ? '<button class="btn pri" id="bPvAnu">Anulado en SFL</button>' : sem.reversada ? '' : '<button class="btn" id="bPvDes">Volver a generar esta semana</button>') : '<button class="btn pri" id="bPvCar">Generar cargador SFL</button>'}
       <span style="flex:1"></span><button class="btn" id="bPvMail" title="Envía ahora a Contabilidad el correo de la semana (el robot lo envía solo los lunes)">Enviar correo de la semana</button></div></div>`;
   v.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { PV.semana = +b.dataset.sem; verProv().catch(fallo); });
   v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = fmt(sum(d.filas, f => Number(PV.montos[f.codigo]) || 0)); });
@@ -917,11 +923,16 @@ function pintarProv() {
   };
   if ($('#bPvCar')) $('#bPvCar').onclick = async () => {
     const t = sum(d.filas, f => Number(PV.montos[f.codigo]) || 0);
-    if (!confirm(`¿Generar el cargador SFL de la provisión semana 1 de ${d.per} por $ ${fmt(t)}? Usará el próximo número de asiento.`)) return;
-    try { PV.datos = await call(PV.casa, 'cargadorProvision', 1, PV.montos); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
+    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por $ ${fmt(t)}? Usará el próximo número de asiento.`)) return;
+    try { PV.datos = await call(PV.casa, 'cargadorProvision', d.semana, PV.montos); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
+  };
+  if ($('#bPvAnu')) $('#bPvAnu').onclick = async () => {
+    const r = prompt(`¿Ya anuló en SFL el asiento ${sem.asiento} (provisión semana ${d.semana})?\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
+    if (r === null) return;
+    try { PV.datos = await call(PV.casa, 'anularProvision', d.semana, r); pintarProv(); msg('Semana ' + d.semana + ' marcada como anulada en SFL.'); } catch (x) { fallo(x); }
   };
   if ($('#bPvDes')) $('#bPvDes').onclick = async () => {
-    if (!confirm(`¿Deshacer el registro de la semana ${d.semana}? Hágalo solo si también la anula o corrige en SFL.`)) return;
+    if (!confirm(`¿Volver a generar la semana ${d.semana}? Se borra el registro de la herramienta (el asiento anulado sigue en Cargadores SFL) y podrá generar un cargador nuevo.`)) return;
     try { PV.datos = await call(PV.casa, 'deshacerProvision', d.semana); verProv().catch(fallo); } catch (x) { fallo(x); }
   };
   $('#bPvMail').onclick = async () => { try { const r = await call(PV.casa, 'correoProvision'); msg(r.enviado ? 'Correo en cola para Contabilidad (sale en máximo 10 minutos).' : 'No se envió: ' + r.motivo); } catch (x) { fallo(x); } };

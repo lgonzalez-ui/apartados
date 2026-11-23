@@ -63,6 +63,11 @@ export function obligatorioEnMes(it: Record<string, any> | undefined, fecha: Dat
     return isNaN(n) ? MESES.indexOf(x.substring(0, 3)) === m - 1 : n === m;
   });
 }
+/** La PATENTE no se libera: se compensa con el pago en la cuenta de pasivo. «Liberación» = COMPENSA CON PAGO, o automático si el código dice PATENTE. */
+export function compensaConPago(it: Record<string, any> | undefined, codigo = ''): boolean {
+  const l = String(it?.['Liberación'] || '').toUpperCase();
+  return l.indexOf('COMPENS') >= 0 || /PATENTE/i.test(String(codigo || it?.['Código'] || ''));
+}
 export function liberacionAutomatica(it: Record<string, any> | undefined): boolean { return String(it?.['Liberación'] || '').toUpperCase().indexOf('AUTOM') >= 0; }
 
 /** ¿Toca hoy? FIN = último día · FIN-2 = dos días antes · 25 = día 25 (separados por coma) */

@@ -8,8 +8,7 @@ import {
 } from './motor';
 import {
   num, esSi, listaCorreos, etiquetaFecha, fechaISO, ahoraCaracas, iso, obligatorioEnMes, liberacionAutomatica,
-  tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa
-} from './util';
+  tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa, compensaConPago } from './util';
 
 export const AREAS = [
   { area: 'FIJOS', porCC: false, nit: false },
@@ -355,9 +354,10 @@ export async function previaApartado(q: Q, empresaId: number) {
   const res = await procesarCarga(q, ctx);
   let asiento = '';
   if (res.apartados.length && !res.errores.length) { try { asiento = numerosAsiento(ctx, res.apartados, ctx.cfg.SFL_ASIENTO).texto; } catch (e: any) { res.errores.push(e.message); } }
-  const rev = await (await import('./provision')).reversoDelMes(q, ctx);
+  const P = await import('./provision');
+  const rev = await P.reversoDelMes(q, ctx);
   return {
-    reversoSemanal: { total: rev.total, n: rev.aps.length },
+    reversoSemanal: { total: rev.total, n: rev.aps.length }, provSinAnular: await P.sinAnular(q, ctx),
     faltanTasas: false, per: ctx.per, asiento, sinMonto: res.sinMonto, anulados: res.anulados.length, errores: res.errores, avisos: avisoMes(ctx),
     aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref })),
     cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)),
@@ -498,7 +498,7 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
         gastos: (typeof r.gastos === 'string' ? JSON.parse(r.gastos) : r.gastos || []).map((g: any) => ({ cuenta: g.cuenta, nombre: ctx.cuentas[g.cuenta] || '', usd: num(g.usd), ves: num(g.ves) })),
         cuentaCatalogo: String(it?.['Cuenta gasto/ingreso'] ?? '').trim(),
         factura: r.estatus_factura, liberar: !!r.liberar, marcadoPor: r.marcado_por, obs: r.observaciones, clase: r.clase,
-        auto: liberacionAutomatica(it), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
+        auto: liberacionAutomatica(it), compensa: compensaConPago(it, r.codigo), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
     })
   };
 }
@@ -506,8 +506,9 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
 export async function marcar(q: Q, empresaId: number, a: Acceso, cambios: { id: string; liberar?: boolean; factura?: string; obs?: string }[], quien?: string) {
   const errores: string[] = []; let n = 0;
   for (const x of cambios || []) {
-    const [r] = await q("SELECT id, area, liberar, referencia FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, x.id]);
+    const [r] = await q("SELECT id, area, liberar, referencia, codigo FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, x.id]);
     if (!r) { errores.push(x.id + ': ya no está vigente.'); continue; }
+    if (x.liberar && compensaConPago((await contexto(q, empresaId)).cat[r.codigo], r.codigo)) { errores.push(x.id + ' (' + r.codigo + '): no se libera, se compensa con el pago. Use «Compensado con pago».'); continue; }
     if (!a.conta && a.areas.indexOf(r.area) < 0) { errores.push(x.id + ': es de otra área.'); continue; }
     if (x.liberar !== undefined && !!x.liberar !== !!r.liberar) {
       await q('UPDATE apartados SET liberar = $2, marcado_por = $3, fecha_marca = $4 WHERE id = $1',
@@ -520,10 +521,27 @@ export async function marcar(q: Q, empresaId: number, a: Acceso, cambios: { id: 
   return { actualizados: n, errores, datos: await vigentes(q, empresaId, a) };
 }
 
+/** Cierra apartados que no se liberan (patente): se compensaron con el pago en la cuenta de pasivo. No genera cargador. */
+export async function compensar(q: Q, empresaId: number, a: Acceso, ids: string[], nota: string) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const hechos: string[] = [];
+  for (const id of ids || []) {
+    const [r] = await q("SELECT id, codigo, observaciones FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, id]);
+    if (!r) throw new Error(id + ': ya no está vigente.');
+    if (!compensaConPago(ctx.cat[r.codigo], r.codigo)) throw new Error(id + ' (' + r.codigo + '): este apartado se libera; no se compensa con el pago.');
+    const obs = [String(r.observaciones || '').trim(), 'Compensado con pago' + (nota ? ': ' + String(nota).trim() : '')].filter(Boolean).join(' · ');
+    await q("UPDATE apartados SET estado = 'COMPENSADO', liberar = false, lib_periodo = $2, lib_fecha = now(), lib_por = $3, observaciones = $4 WHERE id = $1", [r.id, ctx.per, a.email, obs]);
+    hechos.push(id + ' ' + r.codigo);
+  }
+  await bitacora(q, empresaId, a.email, 'COMPENSADO CON PAGO', hechos.join(', ') + (nota ? ' · ' + nota : ''));
+  return { mensaje: hechos.length + ' apartado(s) cerrado(s) por compensación con el pago. No se generó cargador.', datos: await vigentes(q, empresaId, a) };
+}
+
 export async function marcarFijos(q: Q, empresaId: number, a: Acceso) {
   exigirConta(a);
   const v = await vigentes(q, empresaId, a);
-  const ids = v.filas.filter(f => f.per === v.perAnt && f.fijo && !f.liberar).map(f => ({ id: f.id, liberar: true }));
+  const ids = v.filas.filter(f => f.per === v.perAnt && f.fijo && !f.liberar && !f.compensa).map(f => ({ id: f.id, liberar: true }));
   const r = await marcar(q, empresaId, a, ids, a.email + ' (fijos)');
   return { ...r, mensaje: ids.length ? 'Se marcaron ' + ids.length + ' apartados fijos de ' + v.perAnt + '.' : 'No hay fijos de ' + v.perAnt + ' por marcar.' };
 }
@@ -534,7 +552,7 @@ async function prepararLiberacion(q: Q, ctx: Ctx, f: FiltroLib) {
   const filas = await q("SELECT * FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' ORDER BY id", [ctx.empresaId]);
   const elegidos = filas.filter(r =>
     (!f.soloMarcados || r.liberar) && (!f.areas || f.areas.indexOf(r.area) >= 0) && (!f.ids || f.ids.indexOf(r.id_registro) >= 0) &&
-    (!f.automaticos || liberacionAutomatica(ctx.cat[r.codigo])) && (!f.excluirPer || r.periodo !== f.excluirPer));
+    (!f.automaticos || liberacionAutomatica(ctx.cat[r.codigo])) && (!f.excluirPer || r.periodo !== f.excluirPer) && !compensaConPago(ctx.cat[r.codigo], r.codigo));
   const errores: string[] = [], aps: (ApRegistro & { dbId: number; r: any; totalVES: number; totalUSD: number })[] = [];
   for (const r of elegidos) {
     const ls = await q('SELECT * FROM lineas WHERE apartado_id = $1 ORDER BY n', [r.id]);
@@ -608,12 +626,12 @@ export async function guardarConfig(q: Q, empresaId: number, a: Acceso, v: { asi
 }
 
 export async function listaAsientos(q: Q, empresaId: number, a: Acceso) {
-  const filas = await q(`SELECT s.id, s.numero, s.tipo, s.periodo, s.fecha, s.creado_por, s.creado_en, COUNT(l.id) AS lineas,
+  const filas = await q(`SELECT s.id, s.numero, s.tipo, s.periodo, s.fecha, s.creado_por, s.creado_en, s.anulado_en, s.anulacion_ref, COUNT(l.id) AS lineas,
       COALESCE(SUM(l.d_ves),0) AS dves, COALESCE(SUM(l.d_usd),0) AS dusd
     FROM asientos s LEFT JOIN asiento_lineas l ON l.asiento_id = s.id WHERE s.empresa_id = $1 GROUP BY s.id ORDER BY s.creado_en DESC, s.id DESC LIMIT 100`, [empresaId]);
   return filas.filter(f => a.conta || f.tipo === 'LIBERACION').map(f => ({
     id: f.id, numero: f.numero, tipo: f.tipo, per: f.periodo, fecha: fechaTexto(f.fecha), por: f.creado_por, t: new Date(f.creado_en).getTime(),
-    lineas: num(f.lineas), ves: num(f.dves), usd: num(f.dusd)
+    lineas: num(f.lineas), ves: num(f.dves), usd: num(f.dusd), anulado: !!f.anulado_en, anulacion: f.anulacion_ref || ''
   }));
 }
 
