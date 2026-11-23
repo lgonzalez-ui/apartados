@@ -54,10 +54,11 @@ const HOJAS: Record<string, { titulo: string; cols: Col[] }> = {
     { k: 'Monto fijo', w: 14, nota: 'Si siempre es el mismo monto, en la moneda del apartado. Vacío si cambia.', fmt: '#,##0.00' },
     { k: 'Recurrente (fijo)', w: 12, nota: 'SI = se coloca solo cada mes al «Preparar el mes».', lista: SI_NO },
     { k: 'Obligatorio', w: 16, nota: 'NO, SI, MESES IMPARES o MESES PARES. Los obligatorios no se pueden quitar de la carga.', lista: ['NO', 'SI', 'MESES IMPARES', 'MESES PARES'] },
-    { k: 'Liberación', w: 14, nota: 'MANUAL = se marca para liberar. AUTOMÁTICA = se libera solo a fin de mes (nómina, seguros).', lista: ['MANUAL', 'AUTOMÁTICA'] },
+    { k: 'Liberación', w: 14, nota: 'MANUAL = se marca para liberar. AUTOMÁTICA = se libera solo a fin de mes (nómina, seguros). COMPENSA CON PAGO = no se libera, se cierra con el pago en el pasivo (patente).', lista: ['MANUAL', 'AUTOMÁTICA', 'COMPENSA CON PAGO'] },
     { k: 'Responsable', w: 20, nota: 'Persona del área responsable (opcional).' },
     { k: 'Plantilla referencia', w: 30, nota: 'Referencia del asiento. {PER} = mes, {USD} = monto en $, {VES} = monto en Bs, {NIT}, {PROVEEDOR}.' },
     { k: 'Instrucciones', w: 34, nota: 'Lo que verá el área al cargar este apartado (opcional).' },
+    { k: 'Provisión semanal', w: 14, nota: 'SI = lleva provisión semanal en dólares. Vacío = automático (solo la cuenta de sistemas 7.1.3.41.1.900).', lista: SI_NO },
     { k: 'Activo', w: 9, nota: 'NO = ya no se usa.', lista: SI_NO },
     { k: 'Observaciones', w: 30, nota: 'Notas internas.' }
   ] },

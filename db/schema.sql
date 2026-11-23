@@ -240,3 +240,24 @@ CREATE TABLE IF NOT EXISTS administradores (
   agregado_por text NOT NULL DEFAULT '',
   agregado_en  timestamptz NOT NULL DEFAULT now()
 );
+
+-- Provisión semanal (solo dólares, se transcribe a mano en SFL; se reversa en el apartado del mes)
+CREATE TABLE IF NOT EXISTS provisiones_semanales (
+  id serial PRIMARY KEY,
+  empresa_id int NOT NULL REFERENCES empresas(id),
+  periodo text NOT NULL,
+  semana int NOT NULL,
+  codigo text NOT NULL,
+  monto_usd numeric(18,2) NOT NULL,
+  lineas jsonb NOT NULL,
+  asiento_sfl text NOT NULL DEFAULT '',
+  registrada_por text NOT NULL DEFAULT '',
+  registrada_en timestamptz NOT NULL DEFAULT now(),
+  reversada boolean NOT NULL DEFAULT false,
+  reverso_asiento_id int,
+  UNIQUE (empresa_id, periodo, semana, codigo)
+);
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS asiento_id int;
+ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_en timestamptz;
+ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_por text NOT NULL DEFAULT '';
+ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulacion_ref text NOT NULL DEFAULT '';

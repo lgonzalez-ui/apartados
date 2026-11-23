@@ -21,8 +21,9 @@ export async function cargadorXlsx(asiento: any, lineas: any[]): Promise<Buffer>
   const c = wb.addWorksheet('CARGADO');
   c.addRow(SFL_LINEAS);
   c.getRow(1).font = { bold: true };
-  const vacio = (v: unknown) => (num(v) ? num(v) : null);    // SFL quiere celdas en blanco, no ceros
-  lineas.forEach(l => c.addRow([asiento.numero, l.consecutivo, l.nit, l.cc, l.cuenta, l.fuente, l.referencia, vacio(l.d_ves), vacio(l.d_usd), vacio(l.c_ves), vacio(l.c_usd)]));
+  // Del lado que se usa (débito o crédito) van las dos monedas, con 0 en la que falte; el otro lado queda en blanco.
+  const lado = (ves: unknown, usd: unknown) => (num(ves) || num(usd) ? [num(ves), num(usd)] : [null, null]);
+  lineas.forEach(l => c.addRow([asiento.numero, l.consecutivo, l.nit, l.cc, l.cuenta, l.fuente, l.referencia, ...lado(l.d_ves, l.d_usd), ...lado(l.c_ves, l.c_usd)]));
   for (let col = 8; col <= 11; col++) c.getColumn(col).numFmt = '#,##0.00';
   [14, 12, 14, 16, 18, 18, 48, 16, 14, 16, 14].forEach((w, i) => { c.getColumn(i + 1).width = w; });
   return Buffer.from(await wb.xlsx.writeBuffer());

@@ -9,6 +9,7 @@ import { usuarioActual } from '@/lib/auth';
 import * as S from '@/lib/servicio';
 import * as A from '@/lib/ajustes';
 import * as C from '@/lib/catalogo';
+import * as P from '@/lib/provision';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -42,6 +43,14 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   guardarCuenta: { tx: true, fn: (q, id, a, [cuenta, nombre, nueva]) => C.guardarCuenta(q, id, a, cuenta, nombre, !!nueva) },
   eliminarCuenta: { tx: true, fn: (q, id, a, [cuenta]) => C.eliminarCuenta(q, id, a, cuenta) },
   completarCentros: { tx: true, fn: (q, id, a, [area]) => S.completarCentros(q, id, a, area) },
+  provision: { fn: (q, id, a, [semana]) => P.provisionSemanal(q, id, a, Number(semana) || undefined) },
+  lineasProvision: { fn: (q, id, a, [semana, montos]) => P.lineasSemana(q, id, a, Number(semana), montos) },
+  registrarProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento) },
+  cargadorProvision: { tx: true, fn: (q, id, a, [semana, montos]) => P.registrarSemana(q, id, a, Number(semana), montos, '', true) },
+  anularProvision: { tx: true, fn: (q, id, a, [semana, ref]) => P.anularSemana(q, id, a, Number(semana), String(ref || '')) },
+  compensar: { tx: true, fn: (q, id, a, [ids, nota]) => S.compensar(q, id, a, Array.isArray(ids) ? ids : [ids], String(nota || '')) },
+  deshacerProvision: { tx: true, fn: (q, id, a, [semana]) => P.deshacerSemana(q, id, a, Number(semana)) },
+  correoProvision: { tx: true, fn: (q, id, a) => { if (!a.conta) throw new Error('Solo Contabilidad.'); return P.correoSemanal(q, id, process.env.NEXTAUTH_URL || '', true); } },
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
   // Configuración de la casa (solo administradores)

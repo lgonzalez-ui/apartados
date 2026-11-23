@@ -8,8 +8,7 @@ import {
 } from './motor';
 import {
   num, esSi, listaCorreos, etiquetaFecha, fechaISO, ahoraCaracas, iso, obligatorioEnMes, liberacionAutomatica,
-  tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa
-} from './util';
+  tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa, compensaConPago } from './util';
 
 export const AREAS = [
   { area: 'FIJOS', porCC: false, nit: false },
@@ -227,7 +226,9 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
   (await q('SELECT DISTINCT codigo FROM historial_cargas WHERE empresa_id = $1 AND periodo = $2', [empresaId, perAnt]))
     .forEach(r => { anterior[r.codigo] = anterior[r.codigo] || { usd: 0, ves: 0 }; });
   const AREAS_FIJAS = ['FIJOS', 'FIJOS OPERACIONAL'];
-  let total = 0; const detalle: string[] = [];
+  let total = 0; const detalle: string[] = [], omitidos: { area: string; codigo: string; motivo: string; tipo: string }[] = [];
+  const genMes: Record<string, string> = {};
+  (await q('SELECT codigo, id_registro FROM apartados WHERE empresa_id = $1 AND periodo = $2', [empresaId, per])).forEach(r => { genMes[r.codigo] = r.id_registro; });
   for (const tab of AREAS) {
     const ya: Record<string, boolean> = {};
     (await q('SELECT codigo FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, tab.area])).forEach(r => { ya[r.codigo] = true; });
@@ -235,8 +236,14 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
     let orden = num(mx.m) + 1, n = 0;
     for (const cod of Object.keys(ctx.cat).sort()) {
       const it = ctx.cat[cod];
-      if (areaDe(it) !== tab.area || !esSi(it['Activo']) || ya[cod] || hechos[cod]) continue;
+      if (areaDe(it) !== tab.area) continue;
       const fijo = esSi(it['Recurrente (fijo)']), oblig = obligatorioEnMes(it, hoyD);
+      // Fijos/obligatorios que NO se colocan: se informa el motivo para que Contabilidad lo vea.
+      if (!esSi(it['Activo']) || ya[cod] || hechos[cod]) {
+        if ((fijo || oblig) && !ya[cod]) omitidos.push({ area: tab.area, codigo: cod, tipo: !esSi(it['Activo']) ? 'otro' : 'hecho', motivo: !esSi(it['Activo']) ? 'está inactivo en el catálogo'
+          : genMes[cod] ? `ya se generó en el apartado de ${per} (${genMes[cod]})` : `ya se procesó en ${per} (está en el historial: se generó o se anuló)` });
+        continue;
+      }
       const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
       if (!fijo && !oblig && !delMesAnterior) continue;
       const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
@@ -251,7 +258,16 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
     if (n) { total += n; detalle.push(tab.area + ': ' + n); }
   }
   if (total) await bitacora(q, empresaId, usuario, 'PREPARAR MES', per + ' · ' + detalle.join(' · '));
-  return { total, detalle, per };
+  // Se apartaron el mes anterior en un área de fijos, pero su código ya no está (o está escrito distinto) en el catálogo.
+  for (const r of await q('SELECT DISTINCT codigo, area FROM apartados WHERE empresa_id = $1 AND periodo = $2', [empresaId, perAnt])) {
+    if (!ctx.cat[r.codigo] && AREAS_FIJAS.indexOf(String(r.area).toUpperCase()) >= 0) omitidos.push({ area: r.area, codigo: r.codigo, tipo: 'catalogo', motivo: `se apartó en ${perAnt} pero ese código no está en el catálogo (si se repite, créelo en Distribuciones)` });
+  }
+  // Fijos cuyo «Área» no es una pestaña de carga: nunca aparecerían.
+  for (const cod of Object.keys(ctx.cat)) {
+    const it = ctx.cat[cod];
+    if (esSi(it['Recurrente (fijo)']) && esSi(it['Activo']) && !AREAS.some(t => t.area === areaDe(it))) omitidos.push({ area: areaDe(it), codigo: cod, tipo: 'otro', motivo: 'su área no existe en «Cargar apartados»' });
+  }
+  return { total, detalle, per, omitidos };
 }
 /** Centros de costo con los que se coloca un apartado por centro: todos los que participan, más los que se usaron la última vez. */
 async function centrosPara(q: Q, ctx: Ctx, empresaId: number, cod: string): Promise<string[]> {
@@ -355,10 +371,13 @@ export async function previaApartado(q: Q, empresaId: number) {
   const res = await procesarCarga(q, ctx);
   let asiento = '';
   if (res.apartados.length && !res.errores.length) { try { asiento = numerosAsiento(ctx, res.apartados, ctx.cfg.SFL_ASIENTO).texto; } catch (e: any) { res.errores.push(e.message); } }
+  const P = await import('./provision');
+  const rev = await P.reversoDelMes(q, ctx);
   return {
+    reversoSemanal: { total: rev.total, n: rev.aps.length }, provSinAnular: await P.sinAnular(q, ctx),
     faltanTasas: false, per: ctx.per, asiento, sinMonto: res.sinMonto, anulados: res.anulados.length, errores: res.errores, avisos: avisoMes(ctx),
     aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref })),
-    cuadre: resumen(res.apartados),
+    cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)),
     porCuenta: porCuentaGasto(ctx, res.apartados)
   };
 }
@@ -390,7 +409,7 @@ async function tomarNumero(q: Q, empresaId: number): Promise<string> {
 
 interface ApRegistro { idRegistro: string; id: string; clase: string; lineas: Linea[] }
 /** Crea los asientos (uno por número SFL) con sus líneas de cargador. Devuelve [{id, numero, lineas}]. */
-async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION', aps: ApRegistro[], usuario: string, lote: string) {
+async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | 'PROVISION', aps: ApRegistro[], usuario: string, lote: string) {
   const num0 = await tomarNumero(q, ctx.empresaId);
   const nums = numerosAsiento(ctx, aps, num0);
   const hoy = iso(ahoraCaracas());
@@ -420,6 +439,15 @@ async function siguienteSecuencia(q: Q, ctx: Ctx): Promise<number> {
   return r.reduce((m, x) => Math.max(m, parseInt(String(x.id_registro).slice(ctx.prefijoId.length), 10) || 0), 0) + 1;
 }
 
+/** Cargador SFL de la provisión semanal (semana 1): un asiento con un bloque de líneas por rubro. Debe correr en transacción. */
+export async function cargadorProvision(q: Q, ctx: Ctx, items: { codigo: string; lineas: Linea[] }[], usuario: string) {
+  await tomarNumero(q, ctx.empresaId);
+  const lt = lote('PS');
+  const aps: ApRegistro[] = items.map(x => ({ idRegistro: '', id: x.codigo, clase: 'GASTO', lineas: x.lineas }));
+  const { asientos, usados } = await crearAsientos(q, ctx, 'PROVISION', aps, usuario, lt);
+  return { asientos, usados, lote: lt };
+}
+
 function lote(prefijo: string) { const d = ahoraCaracas(); return prefijo + '-' + iso(d).replace(/-/g, '') + '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(''); }
 
 /** Genera el apartado del mes con todo lo cargado (debe correr dentro de una transacción). */
@@ -432,8 +460,11 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   const lt = lote('AP');
   let seq = await siguienteSecuencia(q, ctx);
   res.apartados.forEach(ap => { ap.idRegistro = ctx.prefijoId + String(seq++).padStart(4, '0'); });
-  const { asientos, usados } = await crearAsientos(q, ctx, 'APARTADO', res.apartados as ApRegistro[], usuario, lt);
+  // Reverso de la provisión semanal registrada en SFL este mes: va en el mismo cargador (no usa otro número de asiento).
+  const rev = await (await import('./provision')).reversoDelMes(q, ctx);
+  const { asientos, usados } = await crearAsientos(q, ctx, 'APARTADO', (res.apartados as ApRegistro[]).concat(rev.aps as ApRegistro[]), usuario, lt);
   const asientoDe = (clase: string) => asientos.find(a => a.numero === numerosDe(ctx, asientos, clase))?.id ?? asientos[0].id;
+  if (rev.ids.length) await q('UPDATE provisiones_semanales SET reversada = true, reverso_asiento_id = $2 WHERE id = ANY($1::int[])', [rev.ids, asientoDe('GASTO')]);
   for (const ap of res.apartados) {
     const [a] = await q(`INSERT INTO apartados (empresa_id, id_registro, area, periodo, codigo, referencia, moneda, clase, tasa, total_ves, total_usd, responsable, asiento_id, lote)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
@@ -458,7 +489,7 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   const nLineas = asientos.reduce((s, a) => s + a.lineas, 0);
   await bitacora(q, empresaId, usuario, 'APARTADO', lt + ' · asiento ' + usados.join(', ') + ' · ' + res.apartados.length + ' apartados · ' + nLineas + ' líneas');
   await encolarCargador(q, ctx, 'APARTADO', asientos, res.apartados, usuario, []);
-  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.', asientos, cuadre: resumen(res.apartados) };
+  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.' + (rev.ids.length ? ` Incluye el reverso de la provisión semanal: $ ${rev.total.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''), asientos, cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)) };
 }
 function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
   if (!esSi(ctx.cfg.SEPARAR_INGRESOS) || asientos.length === 1) return asientos[0].numero;
@@ -484,7 +515,7 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
         gastos: (typeof r.gastos === 'string' ? JSON.parse(r.gastos) : r.gastos || []).map((g: any) => ({ cuenta: g.cuenta, nombre: ctx.cuentas[g.cuenta] || '', usd: num(g.usd), ves: num(g.ves) })),
         cuentaCatalogo: String(it?.['Cuenta gasto/ingreso'] ?? '').trim(),
         factura: r.estatus_factura, liberar: !!r.liberar, marcadoPor: r.marcado_por, obs: r.observaciones, clase: r.clase,
-        auto: liberacionAutomatica(it), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
+        auto: liberacionAutomatica(it), compensa: compensaConPago(it, r.codigo), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
     })
   };
 }
@@ -492,8 +523,9 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
 export async function marcar(q: Q, empresaId: number, a: Acceso, cambios: { id: string; liberar?: boolean; factura?: string; obs?: string }[], quien?: string) {
   const errores: string[] = []; let n = 0;
   for (const x of cambios || []) {
-    const [r] = await q("SELECT id, area, liberar, referencia FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, x.id]);
+    const [r] = await q("SELECT id, area, liberar, referencia, codigo FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, x.id]);
     if (!r) { errores.push(x.id + ': ya no está vigente.'); continue; }
+    if (x.liberar && compensaConPago((await contexto(q, empresaId)).cat[r.codigo], r.codigo)) { errores.push(x.id + ' (' + r.codigo + '): no se libera, se compensa con el pago. Use «Compensado con pago».'); continue; }
     if (!a.conta && a.areas.indexOf(r.area) < 0) { errores.push(x.id + ': es de otra área.'); continue; }
     if (x.liberar !== undefined && !!x.liberar !== !!r.liberar) {
       await q('UPDATE apartados SET liberar = $2, marcado_por = $3, fecha_marca = $4 WHERE id = $1',
@@ -506,10 +538,27 @@ export async function marcar(q: Q, empresaId: number, a: Acceso, cambios: { id: 
   return { actualizados: n, errores, datos: await vigentes(q, empresaId, a) };
 }
 
+/** Cierra apartados que no se liberan (patente): se compensaron con el pago en la cuenta de pasivo. No genera cargador. */
+export async function compensar(q: Q, empresaId: number, a: Acceso, ids: string[], nota: string) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const hechos: string[] = [];
+  for (const id of ids || []) {
+    const [r] = await q("SELECT id, codigo, observaciones FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, id]);
+    if (!r) throw new Error(id + ': ya no está vigente.');
+    if (!compensaConPago(ctx.cat[r.codigo], r.codigo)) throw new Error(id + ' (' + r.codigo + '): este apartado se libera; no se compensa con el pago.');
+    const obs = [String(r.observaciones || '').trim(), 'Compensado con pago' + (nota ? ': ' + String(nota).trim() : '')].filter(Boolean).join(' · ');
+    await q("UPDATE apartados SET estado = 'COMPENSADO', liberar = false, lib_periodo = $2, lib_fecha = now(), lib_por = $3, observaciones = $4 WHERE id = $1", [r.id, ctx.per, a.email, obs]);
+    hechos.push(id + ' ' + r.codigo);
+  }
+  await bitacora(q, empresaId, a.email, 'COMPENSADO CON PAGO', hechos.join(', ') + (nota ? ' · ' + nota : ''));
+  return { mensaje: hechos.length + ' apartado(s) cerrado(s) por compensación con el pago. No se generó cargador.', datos: await vigentes(q, empresaId, a) };
+}
+
 export async function marcarFijos(q: Q, empresaId: number, a: Acceso) {
   exigirConta(a);
   const v = await vigentes(q, empresaId, a);
-  const ids = v.filas.filter(f => f.per === v.perAnt && f.fijo && !f.liberar).map(f => ({ id: f.id, liberar: true }));
+  const ids = v.filas.filter(f => f.per === v.perAnt && f.fijo && !f.liberar && !f.compensa).map(f => ({ id: f.id, liberar: true }));
   const r = await marcar(q, empresaId, a, ids, a.email + ' (fijos)');
   return { ...r, mensaje: ids.length ? 'Se marcaron ' + ids.length + ' apartados fijos de ' + v.perAnt + '.' : 'No hay fijos de ' + v.perAnt + ' por marcar.' };
 }
@@ -520,7 +569,7 @@ async function prepararLiberacion(q: Q, ctx: Ctx, f: FiltroLib) {
   const filas = await q("SELECT * FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' ORDER BY id", [ctx.empresaId]);
   const elegidos = filas.filter(r =>
     (!f.soloMarcados || r.liberar) && (!f.areas || f.areas.indexOf(r.area) >= 0) && (!f.ids || f.ids.indexOf(r.id_registro) >= 0) &&
-    (!f.automaticos || liberacionAutomatica(ctx.cat[r.codigo])) && (!f.excluirPer || r.periodo !== f.excluirPer));
+    (!f.automaticos || liberacionAutomatica(ctx.cat[r.codigo])) && (!f.excluirPer || r.periodo !== f.excluirPer) && !compensaConPago(ctx.cat[r.codigo], r.codigo));
   const errores: string[] = [], aps: (ApRegistro & { dbId: number; r: any; totalVES: number; totalUSD: number })[] = [];
   for (const r of elegidos) {
     const ls = await q('SELECT * FROM lineas WHERE apartado_id = $1 ORDER BY n', [r.id]);
@@ -594,12 +643,12 @@ export async function guardarConfig(q: Q, empresaId: number, a: Acceso, v: { asi
 }
 
 export async function listaAsientos(q: Q, empresaId: number, a: Acceso) {
-  const filas = await q(`SELECT s.id, s.numero, s.tipo, s.periodo, s.fecha, s.creado_por, s.creado_en, COUNT(l.id) AS lineas,
+  const filas = await q(`SELECT s.id, s.numero, s.tipo, s.periodo, s.fecha, s.creado_por, s.creado_en, s.anulado_en, s.anulacion_ref, COUNT(l.id) AS lineas,
       COALESCE(SUM(l.d_ves),0) AS dves, COALESCE(SUM(l.d_usd),0) AS dusd
     FROM asientos s LEFT JOIN asiento_lineas l ON l.asiento_id = s.id WHERE s.empresa_id = $1 GROUP BY s.id ORDER BY s.creado_en DESC, s.id DESC LIMIT 100`, [empresaId]);
   return filas.filter(f => a.conta || f.tipo === 'LIBERACION').map(f => ({
     id: f.id, numero: f.numero, tipo: f.tipo, per: f.periodo, fecha: fechaTexto(f.fecha), por: f.creado_por, t: new Date(f.creado_en).getTime(),
-    lineas: num(f.lineas), ves: num(f.dves), usd: num(f.dusd)
+    lineas: num(f.lineas), ves: num(f.dves), usd: num(f.dusd), anulado: !!f.anulado_en, anulacion: f.anulacion_ref || ''
   }));
 }
 

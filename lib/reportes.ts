@@ -32,7 +32,7 @@ async function datosCasa(q: Q, id: number): Promise<Casa> {
   const vig = await q(`SELECT a.*, c.cuenta AS cta, s.numero AS asiento_num FROM apartados a ${CUENTA}
     LEFT JOIN asientos s ON s.id = a.asiento_id WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE'`, [id]);
   const lib = await q(`SELECT a.*, c.cuenta AS cta, s.numero AS lib_num FROM apartados a ${CUENTA}
-    LEFT JOIN asientos s ON s.id = a.lib_asiento_id WHERE a.empresa_id = $1 AND a.estado = 'LIBERADO' AND a.lib_periodo = $2`, [id, ctx.per]);
+    LEFT JOIN asientos s ON s.id = a.lib_asiento_id WHERE a.empresa_id = $1 AND a.estado IN ('LIBERADO', 'COMPENSADO') AND a.lib_periodo = $2`, [id, ctx.per]);
   const nuevos = await q(`SELECT a.*, c.cuenta AS cta, s.numero AS asiento_num FROM apartados a ${CUENTA}
     JOIN asientos s ON s.id = a.asiento_id WHERE a.empresa_id = $1 AND s.tipo = 'APARTADO' AND s.periodo = $2`, [id, ctx.per]);
   // Cuentas: las de apartados (2.1.2.09.*) del plan de cuentas + cualquier otra que tenga movimiento.

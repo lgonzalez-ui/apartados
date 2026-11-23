@@ -77,9 +77,10 @@ function normalizar(d: Fila): Fila {
     'Regla distribución': REGLAS[regla] || '', 'Código distribución': regla === 2 || regla === 3 ? t('Código distribución').toUpperCase() : '',
     'CC único': regla === 1 ? t('CC único') : '', '% Logística': regla === 3 ? logPct(d['% Logística']) : '',
     'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
-    'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : 'MANUAL',
+    'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : t('Liberación').toUpperCase().indexOf('COMPENS') >= 0 ? 'COMPENSA CON PAGO' : 'MANUAL',
     'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
     'Instrucciones': String(d['Instrucciones'] ?? '').trim(),
+    'Provisión semanal': ['SI', 'NO'].indexOf(t('Provisión semanal').toUpperCase()) >= 0 ? t('Provisión semanal').toUpperCase() : '',
     'Activo': esSi(d['Activo']) ? 'SI' : 'NO'
   };
   if (!o['Código']) throw new Error('Escriba el código del apartado.');
