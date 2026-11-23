@@ -1,11 +1,15 @@
 /*
  * Apartados contables · tema basado en los Design System de Febeca, Beval, Sillaca y Prisma:
- * superficies blancas y grises, texto negro, Myriad Pro, un solo color de acento por filial
+ * superficies blancas y grises, texto negro, Source Sans 3 (en lugar de Myriad Pro), un solo color de acento por filial
  * (botón principal, navegación activa y foco). Los colores de estado son sobrios y solo van en texto y borde.
  */
-@font-face { font-family: "Myriad Pro"; src: url("/fonts/MyriadPro-Regular.otf") format("opentype"); font-weight: 400; font-style: normal; font-display: swap; }
-@font-face { font-family: "Myriad Pro"; src: url("/fonts/MyriadPro-Semibold.otf") format("opentype"); font-weight: 600; font-style: normal; font-display: swap; }
-@font-face { font-family: "Myriad Pro"; src: url("/fonts/MyriadPro-Bold.otf") format("opentype"); font-weight: 700; font-style: normal; font-display: swap; }
+/* Source Sans 3 (Adobe, licencia libre SIL OFL): misma familia de diseño que Myriad Pro, la tipografía de marca. */
+@font-face { font-family: "Source Sans 3"; src: url("/fonts/SourceSans3-latin-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Source Sans 3"; src: url("/fonts/SourceSans3-latinext-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Source Sans 3"; src: url("/fonts/SourceSans3-latin-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Source Sans 3"; src: url("/fonts/SourceSans3-latinext-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
+@font-face { font-family: "Source Sans 3"; src: url("/fonts/SourceSans3-latin-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+@font-face { font-family: "Source Sans 3"; src: url("/fonts/SourceSans3-latinext-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF; }
 
 :root {
   /* Grises y superficies (iguales en las cuatro filiales) */
@@ -21,7 +25,7 @@
   --bg: var(--gray-50); --card: var(--white); --red: var(--status-bad); --red-bg: #fdf3f3; --green: var(--status-good); --green-bg: #f3f8f3; --blue-bg: var(--acento-suave);
   --radius: 8px; --shadow-card: 0 1px 3px rgba(0,0,0,.08); --shadow-dialog: 0 8px 24px rgba(0,0,0,.12);
   --t-fast: 150ms ease;
-  --font: "Myriad Pro", "Source Sans 3", "Segoe UI", Arial, sans-serif;
+  --font: "Source Sans 3", "Segoe UI", Arial, sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; }

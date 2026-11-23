@@ -476,7 +476,7 @@ async function liberar(emps) {
 
 /* ================= CONTABILIDAD ================= */
 const ACC = [
-  { t: 'Preparar el mes', d: 'Coloca en cada área los fijos y obligatorios del mes (no duplica).', op: 'prepararMes',
+  { t: 'Preparar el mes', d: 'Coloca en cada área los fijos y obligatorios del mes, y en FIJOS los que se apartaron el mes anterior (no duplica).', op: 'prepararMes',
     res: r => r.total ? `Se colocaron ${r.total} apartados para ${r.per}: ${r.detalle.join(' · ')}` : `Ya estaban los fijos y obligatorios de ${r.per}.` },
   { t: 'Revisar y generar apartado', d: 'Revisa lo cargado por las áreas, muestra el detalle por casa y genera un cargador SFL por casa.', especial: () => previaApartado(), cls: 'warn' },
   { t: 'Liberar nómina ahora', d: 'Libera bono, utilidades y seguros (liberación automática) de meses anteriores.', op: 'liberarNomina', seq: true,
