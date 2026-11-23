@@ -219,6 +219,14 @@ function validar(ctx: Ctx, tab: { nit: boolean; porCC: boolean }, v: CambioCarga
 export async function prepararMes(q: Q, empresaId: number, usuario: string) {
   const ctx = await contexto(q, empresaId);
   const hoyD = ahoraCaracas(), per = etiquetaFecha(hoyD), hechos = await gestionadosDelMes(q, empresaId, per);
+  // Áreas de gastos fijos: además de los marcados «se repite cada mes», se colocan los que se apartaron el mes anterior.
+  const perAnt = etiquetaFecha(new Date(hoyD.getFullYear(), hoyD.getMonth() - 1, 1));
+  const anterior: Record<string, { usd: number; ves: number }> = {};
+  (await q('SELECT codigo, SUM(total_usd) usd, SUM(total_ves) ves FROM apartados WHERE empresa_id = $1 AND periodo = $2 GROUP BY codigo', [empresaId, perAnt]))
+    .forEach(r => { anterior[r.codigo] = { usd: num(r.usd), ves: num(r.ves) }; });
+  (await q('SELECT DISTINCT codigo FROM historial_cargas WHERE empresa_id = $1 AND periodo = $2', [empresaId, perAnt]))
+    .forEach(r => { anterior[r.codigo] = anterior[r.codigo] || { usd: 0, ves: 0 }; });
+  const AREAS_FIJAS = ['FIJOS', 'FIJOS OPERACIONAL'];
   let total = 0; const detalle: string[] = [];
   for (const tab of AREAS) {
     const ya: Record<string, boolean> = {};
@@ -229,8 +237,10 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       const it = ctx.cat[cod];
       if (areaDe(it) !== tab.area || !esSi(it['Activo']) || ya[cod] || hechos[cod]) continue;
       const fijo = esSi(it['Recurrente (fijo)']), oblig = obligatorioEnMes(it, hoyD);
-      if (!fijo && !oblig) continue;
-      const obs = oblig ? 'Obligatorio del mes' : 'Fijo del mes';
+      const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
+      if (!fijo && !oblig && !delMesAnterior) continue;
+      const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
+      const obs = oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}: escriba el monto de ${per}`;
       const ccs = tab.porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
       for (const cc of ccs) {
         await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, monto, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,

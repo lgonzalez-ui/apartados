@@ -216,3 +216,9 @@ details.porcta { margin-top: 12px; } details.porcta summary { cursor: pointer; }
   .dist-wrap { grid-template-columns: 1fr; } .cfgkv { grid-template-columns: 1fr; }
   .rgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Columnas ajustables y observaciones legibles */
+.tw thead th { position: sticky; }
+.rz { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
+.rz:hover, .rz:active { background: var(--gray-300); }
+textarea.obs { min-width: 240px; min-height: 36px; resize: vertical; line-height: 1.35; font-size: 13px; }

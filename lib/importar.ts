@@ -76,11 +76,15 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
   conteo.config = Object.keys(cfg).length;
 
   // ---- Maestros (se reemplazan)
+  // Cada maestro se reemplaza SOLO si su pestaña viene en el archivo (así se puede importar una pestaña suelta).
+  const hay = (h: string) => Array.isArray(libro[h]) && (libro[h] as unknown[]).length > 0;
   const cat = tabla(libro, 'CATALOGO').filter(r => texto(r['Código']));
-  await q('DELETE FROM catalogo WHERE empresa_id = $1', [id]);
+  if (hay('CATALOGO')) await q('DELETE FROM catalogo WHERE empresa_id = $1', [id]);
   for (const r of cat) {
     const datos: Record<string, unknown> = {};
     Object.keys(r).forEach(k => { datos[k] = r[k] instanceof Date ? iso(r[k]) : r[k]; });
+    // % Logística: acepta 75 o 75% (se guarda como 0,75)
+    if (datos['% Logística'] !== '' && datos['% Logística'] !== undefined && num(datos['% Logística']) > 1) datos['% Logística'] = num(datos['% Logística']) / 100;
     await q(`INSERT INTO catalogo (empresa_id, codigo, area, activo, datos) VALUES ($1,$2,$3,$4,$5)
       ON CONFLICT (empresa_id, codigo) DO UPDATE SET area = EXCLUDED.area, activo = EXCLUDED.activo, datos = EXCLUDED.datos`,
       [id, texto(r['Código']), (texto(r['Área']) || 'FIJOS').toUpperCase(), esSi(r['Activo']), JSON.stringify(datos)]);
@@ -88,31 +92,33 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
   conteo.catalogo = cat.length;
 
   const ccs = tabla(libro, 'CENTROS_COSTO').filter(r => texto(r['Centro de Costo']));
-  await q('DELETE FROM centros_costo WHERE empresa_id = $1', [id]);
+  if (hay('CENTROS_COSTO')) await q('DELETE FROM centros_costo WHERE empresa_id = $1', [id]);
   let oc = 0;
   for (const r of ccs) await q(`INSERT INTO centros_costo (empresa_id, cc, descripcion, colaboradores, es_logistica, participa, orden) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
     [id, texto(r['Centro de Costo']), texto(r['Nombre'] ?? r['Descripción']), num(r['N° Colaboradores']), esSi(r['Es Logística']), esSi(r['Participa en distribución']), oc++]);
   conteo.centros_costo = ccs.length;
 
   const dist = tabla(libro, 'DISTRIBUCIONES').filter(r => texto(r['Código']) && texto(r['Centro de Costo']));
-  await q('DELETE FROM distribuciones WHERE empresa_id = $1', [id]);
+  if (hay('DISTRIBUCIONES')) await q('DELETE FROM distribuciones WHERE empresa_id = $1', [id]);
+  // %: acepta 25 o 25% (se guarda como 0,25). Si un código suma más de 1,5 se toma como escrito en números enteros.
+  const sumaCod: Record<string, number> = {}; dist.forEach(r => { sumaCod[texto(r['Código'])] = (sumaCod[texto(r['Código'])] || 0) + num(r['%']); });
   let orden = 0;
   for (const r of dist) await q(`INSERT INTO distribuciones (empresa_id, codigo, cc, pct, orden) VALUES ($1,$2,$3,$4,$5)
-    ON CONFLICT (empresa_id, codigo, cc) DO UPDATE SET pct = distribuciones.pct + EXCLUDED.pct`, [id, texto(r['Código']), texto(r['Centro de Costo']), num(r['%']), orden++]);
+    ON CONFLICT (empresa_id, codigo, cc) DO UPDATE SET pct = distribuciones.pct + EXCLUDED.pct`, [id, texto(r['Código']), texto(r['Centro de Costo']), sumaCod[texto(r['Código'])] > 1.5 ? num(r['%']) / 100 : num(r['%']), orden++]);
   conteo.distribuciones = dist.length;
 
   const ctas = tabla(libro, 'PLAN_CUENTAS').filter(r => texto(r['Cuenta']));
-  await q('DELETE FROM plan_cuentas WHERE empresa_id = $1', [id]);
+  if (hay('PLAN_CUENTAS')) await q('DELETE FROM plan_cuentas WHERE empresa_id = $1', [id]);
   for (const r of ctas) await q(`INSERT INTO plan_cuentas (empresa_id, cuenta, descripcion) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [id, texto(r['Cuenta']), texto(r['Descripción'])]);
   conteo.plan_cuentas = ctas.length;
 
   const ter = tabla(libro, 'TERCEROS').filter(r => texto(r['NIT']));
-  await q('DELETE FROM terceros WHERE empresa_id = $1', [id]);
+  if (hay('TERCEROS')) await q('DELETE FROM terceros WHERE empresa_id = $1', [id]);
   for (const r of ter) await q(`INSERT INTO terceros (empresa_id, nit, razon_social) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, [id, texto(r['NIT']).toUpperCase(), texto(r['Razón Social'])]);
   conteo.terceros = ter.length;
 
   const resp = tabla(libro, 'RESPONSABLES').filter(r => texto(r['Área']));
-  await q('DELETE FROM responsables WHERE empresa_id = $1', [id]);
+  if (hay('RESPONSABLES')) await q('DELETE FROM responsables WHERE empresa_id = $1', [id]);
   for (const r of resp) await q(`INSERT INTO responsables (empresa_id, area, responsable, correos, usuarios, dias, enviar) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
     [id, texto(r['Área']).toUpperCase(), texto(r['Responsable']), texto(r['Correos recordatorio']), texto(r['Usuarios del área']), texto(r['Días de recordatorio']), esSi(r['Enviar recordatorio'])]);
   conteo.responsables = resp.length;

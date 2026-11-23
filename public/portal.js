@@ -16,6 +16,30 @@ async function unwrap(p) {
   catch (e) { if (/sesión venció|Unauthorized/i.test(e.message)) { location.href = '/entrar'; } throw e; }
   finally { cargando(-1); }
 }
+/* ---------- Columnas con ancho ajustable: arrastre el borde derecho del título. Se recuerda en este navegador. ---------- */
+const clavesAncho = th => { const t = th.closest('table'), sec = th.closest('section'); return 'ancho:' + (sec ? sec.id : 'x') + ':' + (t.dataset.tabla || '') + ':' + [...th.parentNode.children].indexOf(th); };
+function anchosGuardados() { try { return JSON.parse(localStorage.getItem('apartados.anchos') || '{}'); } catch { return {}; } }
+function prepararColumnas(raiz) {
+  const g = anchosGuardados();
+  raiz.querySelectorAll('.tw table thead th').forEach(th => {
+    if (th.querySelector('.rz')) return;
+    const h = document.createElement('span'); h.className = 'rz'; h.title = 'Arrastre para cambiar el ancho'; th.appendChild(h);
+    const w = g[clavesAncho(th)]; if (w) { th.style.width = w + 'px'; th.style.minWidth = w + 'px'; }
+  });
+}
+document.addEventListener('mousedown', e => {
+  const h = e.target.closest && e.target.closest('.rz'); if (!h) return;
+  e.preventDefault(); const th = h.parentNode, x0 = e.clientX, w0 = th.getBoundingClientRect().width;
+  const mover = ev => { const w = Math.max(50, Math.round(w0 + ev.clientX - x0)); th.style.width = w + 'px'; th.style.minWidth = w + 'px'; };
+  const soltar = () => { document.removeEventListener('mousemove', mover); document.removeEventListener('mouseup', soltar);
+    try { const g = anchosGuardados(); g[clavesAncho(th)] = Math.round(th.getBoundingClientRect().width); localStorage.setItem('apartados.anchos', JSON.stringify(g)); } catch { } };
+  document.addEventListener('mousemove', mover); document.addEventListener('mouseup', soltar);
+});
+document.addEventListener('dblclick', e => { const h = e.target.closest && e.target.closest('.rz'); if (!h) return; const th = h.parentNode; th.style.width = ''; th.style.minWidth = '';
+  try { const g = anchosGuardados(); delete g[clavesAncho(th)]; localStorage.setItem('apartados.anchos', JSON.stringify(g)); } catch { } });
+new MutationObserver(() => { const m = document.querySelector('main'); if (m) prepararColumnas(m); }).observe(document.documentElement, { childList: true, subtree: true });
+document.addEventListener('input', e => { if (e.target.matches && e.target.matches('textarea.obs')) { e.target.style.height = 'auto'; e.target.style.height = e.target.scrollHeight + 2 + 'px'; } });
+
 /** Operaciones que solo leen: si la conexión falla se pueden repetir sin riesgo. */
 const SOLO_LECTURA = ['inicio', 'carga', 'vigentes', 'previaApartado', 'previaLiberacion', 'asientos', 'distribuciones', 'catalogo', 'simularItem', 'cuentas', 'bandeja', 'parametros', 'responsables'];
 const esFallaRed = e => /failed to fetch|fetch failed|networkerror|load failed|unexpected response|server action|network/i.test(String(e && e.message || e));
@@ -153,7 +177,12 @@ function pantallaInstalar(sinTablas) {
   ligarImportar();
 }
 function formImportar() {
-  return `<form id="fImp" class="card" style="background:#fafbfc">
+  const casa = S.emp && empsConta().indexOf(S.emp) >= 0 ? S.emp : '';
+  return `<div class="card" style="margin-bottom:12px"><h3>1. Descargue la plantilla</h3>
+    <p class="muted" style="margin:0 0 10px">Excel con instrucciones, listas desplegables y notas en cada columna. Se llena y se vuelve a importar aquí abajo.</p>
+    <div class="row" style="margin:0">${casa ? `<a class="btn pri" href="/api/plantilla?casa=${encodeURIComponent(casa)}">Descargar datos actuales de ${esc(casa)}</a>` : ''}<a class="btn" href="/api/plantilla">Descargar plantilla en blanco (casa nueva)</a></div>
+    <p class="muted" style="margin:10px 0 0">La casa que se actualiza es la que dice <b>EMPRESA</b> en la hoja CONFIG del archivo, no la elegida en el portal. Cada pestaña que traiga el archivo reemplaza esos datos; si no quiere tocar una, bórrela del archivo.</p></div>
+  <form id="fImp" class="card" style="background:#fafbfc"><h3>2. Importe el archivo</h3>
     <input type="file" id="iArch" accept=".xlsx" required>
     <label style="display:block;margin:10px 0" class="muted"><input type="checkbox" id="iMov"> Incluir movimientos (vigentes, sus líneas, liberados, historial y lo que esté cargado en las pestañas). Úselo solo al arrancar: reemplaza los de esa casa.</label>
     <button class="btn pri" type="submit">Importar libro</button><div id="impRes" style="margin-top:10px"></div></form>`;
@@ -269,6 +298,7 @@ function pintarCarga() {
       else if (c === 'estado') r += `<td><select data-k="${k}" data-c="${c}">${['PENDIENTE', 'ANULADO'].map(o => `<option ${String(v || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''} ${o === 'ANULADO' && lock ? 'disabled' : ''}>${o}</option>`).join('')}</select></td>`;
       else if (c === 'cc') { const ci = (d.ccsInfo || []).find(x => x.cc === v); r += `<td><input list="dlCC" value="${esc(v)}" data-k="${k}" data-c="${c}">${ci && ci.nombre ? `<div class="muted" style="font-size:12px">${esc(ci.nombre)}</div>` : ''}</td>`; }
       else if (c === 'nit') r += `<td><input list="dlNit" value="${esc(v)}" data-k="${k}" data-c="${c}" placeholder="J-00000000-0"></td>`;
+      else if (c === 'observaciones') r += `<td><textarea class="obs" rows="2" data-k="${k}" data-c="${c}" title="${esc(v)}">${esc(v)}</textarea></td>`;
       else r += `<td><input value="${esc(v)}" data-k="${k}" data-c="${c}"></td>`;
     });
     return r + `<td class="muted">${esc(op.moneda || '')}</td><td>${lock ? '' : `<button class="btn sm" title="Quitar" data-quitar="${k}">✕</button>`}</td></tr>`;
@@ -288,7 +318,7 @@ function pintarCarga() {
   if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 3}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
   h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${d.porCC && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
-  v.querySelectorAll('input[data-k],select[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
+  v.querySelectorAll('input[data-k],select[data-k],textarea[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
   v.querySelectorAll('[data-quitar]').forEach(b => b.onclick = () => quitar(b.dataset.quitar));
   v.querySelectorAll('[data-emp]').forEach(b => b.onclick = () => cambiarCarga(b.dataset.emp, null));
   v.querySelectorAll('[data-area]').forEach(b => b.onclick = () => cambiarCarga(null, b.dataset.area));
@@ -476,7 +506,7 @@ async function liberar(emps) {
 
 /* ================= CONTABILIDAD ================= */
 const ACC = [
-  { t: 'Preparar el mes', d: 'Coloca en cada área los fijos y obligatorios del mes (no duplica).', op: 'prepararMes',
+  { t: 'Preparar el mes', d: 'Coloca en cada área los fijos y obligatorios del mes, y en FIJOS los que se apartaron el mes anterior (no duplica).', op: 'prepararMes',
     res: r => r.total ? `Se colocaron ${r.total} apartados para ${r.per}: ${r.detalle.join(' · ')}` : `Ya estaban los fijos y obligatorios de ${r.per}.` },
   { t: 'Revisar y generar apartado', d: 'Revisa lo cargado por las áreas, muestra el detalle por casa y genera un cargador SFL por casa.', especial: () => previaApartado(), cls: 'warn' },
   { t: 'Liberar nómina ahora', d: 'Libera bono, utilidades y seguros (liberación automática) de meses anteriores.', op: 'liberarNomina', seq: true,
