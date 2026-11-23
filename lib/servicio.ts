@@ -226,7 +226,9 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
   (await q('SELECT DISTINCT codigo FROM historial_cargas WHERE empresa_id = $1 AND periodo = $2', [empresaId, perAnt]))
     .forEach(r => { anterior[r.codigo] = anterior[r.codigo] || { usd: 0, ves: 0 }; });
   const AREAS_FIJAS = ['FIJOS', 'FIJOS OPERACIONAL'];
-  let total = 0; const detalle: string[] = [];
+  let total = 0; const detalle: string[] = [], omitidos: { area: string; codigo: string; motivo: string; tipo: string }[] = [];
+  const genMes: Record<string, string> = {};
+  (await q('SELECT codigo, id_registro FROM apartados WHERE empresa_id = $1 AND periodo = $2', [empresaId, per])).forEach(r => { genMes[r.codigo] = r.id_registro; });
   for (const tab of AREAS) {
     const ya: Record<string, boolean> = {};
     (await q('SELECT codigo FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, tab.area])).forEach(r => { ya[r.codigo] = true; });
@@ -234,8 +236,14 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
     let orden = num(mx.m) + 1, n = 0;
     for (const cod of Object.keys(ctx.cat).sort()) {
       const it = ctx.cat[cod];
-      if (areaDe(it) !== tab.area || !esSi(it['Activo']) || ya[cod] || hechos[cod]) continue;
+      if (areaDe(it) !== tab.area) continue;
       const fijo = esSi(it['Recurrente (fijo)']), oblig = obligatorioEnMes(it, hoyD);
+      // Fijos/obligatorios que NO se colocan: se informa el motivo para que Contabilidad lo vea.
+      if (!esSi(it['Activo']) || ya[cod] || hechos[cod]) {
+        if ((fijo || oblig) && !ya[cod]) omitidos.push({ area: tab.area, codigo: cod, tipo: !esSi(it['Activo']) ? 'otro' : 'hecho', motivo: !esSi(it['Activo']) ? 'está inactivo en el catálogo'
+          : genMes[cod] ? `ya se generó en el apartado de ${per} (${genMes[cod]})` : `ya se procesó en ${per} (está en el historial: se generó o se anuló)` });
+        continue;
+      }
       const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
       if (!fijo && !oblig && !delMesAnterior) continue;
       const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
@@ -250,7 +258,16 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
     if (n) { total += n; detalle.push(tab.area + ': ' + n); }
   }
   if (total) await bitacora(q, empresaId, usuario, 'PREPARAR MES', per + ' · ' + detalle.join(' · '));
-  return { total, detalle, per };
+  // Se apartaron el mes anterior en un área de fijos, pero su código ya no está (o está escrito distinto) en el catálogo.
+  for (const r of await q('SELECT DISTINCT codigo, area FROM apartados WHERE empresa_id = $1 AND periodo = $2', [empresaId, perAnt])) {
+    if (!ctx.cat[r.codigo] && AREAS_FIJAS.indexOf(String(r.area).toUpperCase()) >= 0) omitidos.push({ area: r.area, codigo: r.codigo, tipo: 'catalogo', motivo: `se apartó en ${perAnt} pero ese código no está en el catálogo (si se repite, créelo en Distribuciones)` });
+  }
+  // Fijos cuyo «Área» no es una pestaña de carga: nunca aparecerían.
+  for (const cod of Object.keys(ctx.cat)) {
+    const it = ctx.cat[cod];
+    if (esSi(it['Recurrente (fijo)']) && esSi(it['Activo']) && !AREAS.some(t => t.area === areaDe(it))) omitidos.push({ area: areaDe(it), codigo: cod, tipo: 'otro', motivo: 'su área no existe en «Cargar apartados»' });
+  }
+  return { total, detalle, per, omitidos };
 }
 /** Centros de costo con los que se coloca un apartado por centro: todos los que participan, más los que se usaron la última vez. */
 async function centrosPara(q: Q, ctx: Ctx, empresaId: number, cod: string): Promise<string[]> {

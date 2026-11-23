@@ -523,6 +523,11 @@ const ACC = [
     res: r => r.enviados.length ? r.enviados.join(' · ') + '. El robot lo envía en máximo 10 minutos; mire la bandeja abajo.' : 'No hay áreas configuradas.', luego: () => verBandeja() }
 ];
 const contaEmps = () => S.contaEmp ? [S.contaEmp] : empsConta();
+function omitidosHtml(r) {
+  const om = (r && r.omitidos) || []; if (!om.length) return '';
+  const g = (t, titulo, abierto) => { const xs = om.filter(o => o.tipo === t); return xs.length ? `<details ${abierto ? 'open' : ''} style="margin-top:6px"><summary><b>${titulo}</b> (${xs.length})</summary><div class="muted" style="margin-top:4px">${xs.map(o => esc(o.codigo + ' · ' + o.area + ' · ' + o.motivo)).join('<br>')}</div></details>` : ''; };
+  return `<div class="msg info" style="margin-top:8px">${g('otro', 'Revisar en el catálogo', true)}${g('hecho', 'Fijos que no se colocaron porque ya se procesaron este mes', true)}${g('catalogo', 'Se apartaron el mes anterior pero no están en el catálogo (si se repiten, créelos)', false)}</div>`;
+}
 async function verConta() {
   const ec = empsConta();
   if (ec.indexOf(S.contaEmp) < 0) S.contaEmp = '';
@@ -544,7 +549,7 @@ async function accion(i) {
   if (a.especial) return a.especial();
   if (a.conf && !confirm(a.conf + (emps.length > 1 ? '\nCasas: ' + emps.join(', ') : ''))) return;
   const rs = a.seq ? await callSeq(a.op, emps) : await callAll(a.op, emps);
-  $('#contaRes').innerHTML = `<div class="card"><h3>${esc(a.t)}</h3>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)}</h3>${x.err ? `<div class="msg err">${esc(x.err)}</div>` : `<div>${esc(a.res(x.r))}</div>${asientosHtml(x.r)}`}</div>`).join('')}</div>`;
+  $('#contaRes').innerHTML = `<div class="card"><h3>${esc(a.t)}</h3>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)}</h3>${x.err ? `<div class="msg err">${esc(x.err)}</div>` : `<div>${esc(a.res(x.r))}</div>${omitidosHtml(x.r)}${asientosHtml(x.r)}`}</div>`).join('')}</div>`;
   if (a.luego || a.op === 'recordatorios') verBandeja().catch(fallo);
 }
 const hace = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t).getTime()) / 60000); return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} día(s)`; };
