@@ -499,9 +499,10 @@ function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
 /* ================================================================ vigentes y liberación */
 export async function vigentes(q: Q, empresaId: number, a: Acceso) {
   const ctx = await contexto(q, empresaId);
-  // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la línea de contrapartida.
+  // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la contrapartida, que es la línea de balance de mayor monto.
+  // (Ej.: SEG CCS debita una parte a 1.1.4.01.1.015 prepagado y acredita el total a 2.1.2.09.6.900: la cuenta del apartado es la segunda.)
   const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos FROM apartados a
-    LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' ORDER BY l.n LIMIT 1) c ON true
+    LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' GROUP BY l.cuenta ORDER BY ABS(SUM(l.d_ves - l.c_ves)) + ABS(SUM(l.d_usd - l.c_usd)) DESC, MIN(l.n) LIMIT 1) c ON true
     LEFT JOIN plan_cuentas pc ON pc.empresa_id = a.empresa_id AND pc.cuenta = c.cuenta
     LEFT JOIN LATERAL (SELECT json_agg(json_build_object('cuenta', g.cuenta, 'usd', g.usd, 'ves', g.ves)) AS gastos FROM (
       SELECT l.cuenta, ABS(SUM(l.d_usd - l.c_usd)) usd, ABS(SUM(l.d_ves - l.c_ves)) ves FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.' GROUP BY l.cuenta) g) gs ON true
@@ -553,6 +554,23 @@ export async function compensar(q: Q, empresaId: number, a: Acceso, ids: string[
   }
   await bitacora(q, empresaId, a.email, 'COMPENSADO CON PAGO', hechos.join(', ') + (nota ? ' · ' + nota : ''));
   return { mensaje: hechos.length + ' apartado(s) cerrado(s) por compensación con el pago. No se generó cargador.', datos: await vigentes(q, empresaId, a) };
+}
+
+/** Un cargador se anuló en SFL: se marca aquí. Si es de liberación, sus apartados vuelven a vigentes; si es de compensación no aplica. */
+export async function anularCargador(q: Q, empresaId: number, a: Acceso, asientoId: number, ref: string) {
+  exigirConta(a);
+  const [s] = await q('SELECT id, numero, tipo, anulado_en FROM asientos WHERE empresa_id = $1 AND id = $2', [empresaId, asientoId]);
+  if (!s) throw new Error('Ese cargador no existe.');
+  if (s.anulado_en) throw new Error('El cargador ' + s.numero + ' ya está marcado como anulado.');
+  if (s.tipo === 'APARTADO') throw new Error('El cargador ' + s.numero + ' es de un apartado del mes. Para anular un apartado escríbame: se hace con cuidado porque deja sin registro lo cargado por las áreas.');
+  await q('UPDATE asientos SET anulado_en = now(), anulado_por = $2, anulacion_ref = $3 WHERE id = $1', [s.id, a.email, String(ref || '').trim()]);
+  let devueltos: string[] = [];
+  if (s.tipo === 'LIBERACION') {
+    devueltos = (await q(`UPDATE apartados SET estado = 'VIGENTE', lib_asiento_id = NULL, lib_periodo = '', lib_fecha = NULL, lib_por = '', liberar = false, marcado_por = '', fecha_marca = NULL
+      WHERE empresa_id = $1 AND lib_asiento_id = $2 AND estado = 'LIBERADO' RETURNING id_registro, codigo`, [empresaId, s.id])).map(r => r.id_registro + ' ' + r.codigo);
+  }
+  await bitacora(q, empresaId, a.email, 'ANULADO EN SFL', s.tipo + ' ' + s.numero + (ref ? ' · ' + ref : '') + (devueltos.length ? ' · vuelven a vigentes: ' + devueltos.join(', ') : ''));
+  return { mensaje: `Cargador ${s.numero} marcado como anulado en SFL.` + (devueltos.length ? ` Volvieron a vigentes: ${devueltos.join(', ')}.` : ''), devueltos };
 }
 
 export async function marcarFijos(q: Q, empresaId: number, a: Acceso) {

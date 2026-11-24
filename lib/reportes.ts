@@ -22,7 +22,7 @@ function mesAbs(et: string): number | null {
 }
 
 // Cuenta de balance del apartado = su línea de contrapartida (pasivo 2.x, o activo 1.x en los de ingreso).
-const CUENTA = `LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' ORDER BY l.n LIMIT 1) c ON true`;
+const CUENTA = `LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' GROUP BY l.cuenta ORDER BY ABS(SUM(l.d_ves - l.c_ves)) + ABS(SUM(l.d_usd - l.c_usd)) DESC, MIN(l.n) LIMIT 1) c ON true`;
 
 interface Casa { id: number; codigo: string; per: string; vig: any[]; lib: any[]; nuevos: any[]; cuentas: { cuenta: string; nombre: string; gestionada: boolean }[]; gastos: any[]; nombres: Map<string, string> }
 

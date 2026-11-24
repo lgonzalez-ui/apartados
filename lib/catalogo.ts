@@ -62,6 +62,7 @@ export async function leerCatalogo(q: Q, empresaId: number, a: Acceso) {
     distribuciones: [...Object.keys(HC), ...Object.keys(ctx.dist).sort()].map(c => ({ codigo: c, nombre: HC[c] ? 'Según ' + HC[c] : 'Distribución ' + c })),
     ccs: ccs.map(c => ({ cc: c.cc, nombre: c.descripcion, logistica: !!c.es_logistica })),
     cuentas: Object.keys(ctx.cuentas).sort().map(c => ({ cuenta: c, nombre: ctx.cuentas[c] })),
+    terceros: Object.keys(ctx.terceros).sort().map(n => ({ nit: n, nombre: ctx.terceros[n] })),
     ejemploTasa: { corp: ctx.tasaCorp, bcv: ctx.tasaBcv }
   };
 }
@@ -72,7 +73,7 @@ function normalizar(d: Fila): Fila {
   const regla = parseInt(t('Regla distribución').charAt(0), 10);
   const o: Fila = {
     'Código': t('Código').toUpperCase(), 'Área': t('Área').toUpperCase(), 'Tipo': t('Tipo').toUpperCase() || 'GASTO',
-    'Moneda': t('Moneda').toUpperCase(), 'Tasa': t('Tasa').toUpperCase(), 'NIT': t('NIT').toUpperCase(),
+    'Moneda': t('Moneda').toUpperCase(), 'Tasa': t('Tasa').toUpperCase(), 'NIT': limpiarRif(t('NIT')),
     'Cuenta gasto/ingreso': t('Cuenta gasto/ingreso'), 'Cuenta contrapartida': t('Cuenta contrapartida'),
     'Regla distribución': REGLAS[regla] || '', 'Código distribución': regla === 2 || regla === 3 ? t('Código distribución').toUpperCase() : '',
     'CC único': regla === 1 ? t('CC único') : '', '% Logística': regla === 3 ? logPct(d['% Logística']) : '',
@@ -161,7 +162,47 @@ export async function eliminarItem(q: Q, empresaId: number, a: Acceso, codigo: s
 }
 
 /* ================================================================ plan de cuentas */
-const FMT_CUENTA = /^\d\.\d\.\d\.\d{2}\.\d\.\d{3}$/;   // formato SFL: 7.1.3.04.1.900
+const FMT_CUENTA = /^\d\.\d\.\d\.\d{2}\.\d\.\d{3}$/;
+
+/* ---------- Proveedores (RIF / NIT) ---------- */
+export const limpiarRif = (x: unknown) => String(x ?? '').toUpperCase().replace(/[\s.\-]/g, '');
+const FMT_RIF = /^([JVEGPC]\d{5,10}|ND)$/;   // J402566263, V12345678, E3101456382…
+
+export async function leerTerceros(q: Q, empresaId: number, a: Acceso) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const uso: Record<string, string[]> = {};
+  Object.keys(ctx.cat).forEach(c => { const n = limpiarRif(ctx.cat[c]['NIT']); if (n) (uso[n] = uso[n] || []).push(c); });
+  const mov = new Set((await q("SELECT DISTINCT l.nit FROM lineas l JOIN apartados a ON a.id = l.apartado_id WHERE a.empresa_id = $1 AND l.nit <> ''", [empresaId])).map(r => limpiarRif(r.nit)));
+  const sinCrear = Object.keys(uso).filter(n => !ctx.terceros[n]).sort();
+  return {
+    terceros: Object.keys(ctx.terceros).sort((x, y) => ctx.terceros[x].localeCompare(ctx.terceros[y])).map(n => ({ nit: n, nombre: ctx.terceros[n], apartados: uso[n] || [], conMovimientos: mov.has(n) })),
+    sinCrear: sinCrear.map(n => ({ nit: n, apartados: uso[n] }))
+  };
+}
+
+export async function guardarTercero(q: Q, empresaId: number, a: Acceso, nit: string, nombre: string, nuevo: boolean) {
+  exigirConta(a);
+  nit = limpiarRif(nit); nombre = String(nombre || '').trim().toUpperCase();
+  if (!FMT_RIF.test(nit)) throw new Error('El RIF debe empezar por J, V, E, G, P o C seguido solo de números, ej. J402566263 (sin guiones).');
+  if (!nombre) throw new Error('Escriba el nombre o razón social.');
+  const [ya] = await q('SELECT razon_social FROM terceros WHERE empresa_id = $1 AND nit = $2', [empresaId, nit]);
+  if (nuevo && ya) throw new Error('El RIF ' + nit + ' ya existe (' + ya.razon_social + ').');
+  await q('INSERT INTO terceros (empresa_id, nit, razon_social) VALUES ($1,$2,$3) ON CONFLICT (empresa_id, nit) DO UPDATE SET razon_social = EXCLUDED.razon_social', [empresaId, nit, nombre]);
+  await bitacora(q, empresaId, a.email, 'PROVEEDORES', (ya ? 'Cambió ' : 'Nuevo ') + nit + ': ' + (ya ? ya.razon_social + ' → ' : '') + nombre);
+  return leerTerceros(q, empresaId, a);
+}
+
+export async function eliminarTercero(q: Q, empresaId: number, a: Acceso, nit: string) {
+  exigirConta(a);
+  const l = (await leerTerceros(q, empresaId, a)).terceros.find(x => x.nit === limpiarRif(nit));
+  if (!l) throw new Error('El RIF ' + nit + ' no existe.');
+  if (l.apartados.length) throw new Error('No se puede eliminar: lo usan ' + l.apartados.join(', ') + '.');
+  if (l.conMovimientos) throw new Error('No se puede eliminar: hay apartados registrados con este RIF.');
+  await q('DELETE FROM terceros WHERE empresa_id = $1 AND nit = $2', [empresaId, l.nit]);
+  await bitacora(q, empresaId, a.email, 'PROVEEDORES', 'Eliminó ' + l.nit + ' ' + l.nombre);
+  return leerTerceros(q, empresaId, a);
+}   // formato SFL: 7.1.3.04.1.900
 
 export async function leerCuentas(q: Q, empresaId: number, a: Acceso) {
   exigirConta(a);

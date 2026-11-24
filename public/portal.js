@@ -620,8 +620,13 @@ async function verCarg() {
   $('#v-carg').innerHTML = `<h2>Cargadores SFL</h2><p class="muted">Del más reciente al más antiguo. Cada archivo se arma al momento con las líneas guardadas del asiento.</p>
     <div class="tw"><table><thead><tr><th>Fecha</th><th>Casa</th><th>Asiento</th><th>Tipo</th><th>Mes</th><th class="num">Líneas</th><th class="num">Débitos $</th><th class="num">Débitos Bs</th><th>Generado por</th><th></th></tr></thead><tbody>
     ${fs.map(a => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(a.t))}</td><td>${tag(a.emp)}</td><td><b>${esc(a.numero)}</b></td><td>${esc(a.tipo)}${a.anulado ? ' <span class="pill p-red" title="' + esc(a.anulacion) + '">Anulado en SFL</span>' : ''}</td><td>${esc(a.per)}</td>
-      <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
+      <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${a.tipo === 'LIBERACION' && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
     </tbody></table></div>`;
+  $('#v-carg').querySelectorAll('[data-anul]').forEach(b => b.onclick = async () => {
+    const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
+    if (ref === null) return;
+    try { const r = await call(b.dataset.anemp, 'anularCargador', +b.dataset.anul, ref); msg(r.mensaje); await verCarg(); } catch (x) { fallo(x); }
+  });
 }
 
 /* ================= DISTRIBUCIONES POR CENTRO DE COSTO ================= */
@@ -635,6 +640,7 @@ async function verDist() {
   D.datos = await call(D.emp, 'distribuciones'); D.ed = null; D.ccEd = null; D.catEd = null;
   if (D.sub === 'cat') { D.cat = await call(D.emp, 'catalogo'); if (D.catSel) abrirItem(D.catSel); }
   if (D.sub === 'ctas') { D.ctas = await call(D.emp, 'cuentas'); D.ctaEd = null; }
+  if (D.sub === 'rif') { D.rifs = await call(D.emp, 'terceros'); D.rifEd = null; }
   if (!D.datos.distribuciones.find(x => x.codigo === D.sel)) D.sel = D.datos.distribuciones.length ? D.datos.distribuciones[0].codigo : '';
   if (D.sel) abrirDist(D.sel); else pintarDist();
 }
@@ -648,7 +654,7 @@ function pintarDist() {
   const d = D.datos, ccNom = {}; d.ccs.forEach(c => ccNom[c.cc] = c.descripcion);
   let h = (ec.length > 1 ? `<div class="row tabs-area emps">${ec.map(e => `<button class="${e === D.emp ? 'on' : ''}" data-de="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
     `<h2>${tag(D.emp)} Distribuciones por centro de costo</h2>
-    <div class="row tabs-area"><button class="${D.sub === 'cat' ? 'on' : ''}" data-sub="cat">Apartados y su reparto</button><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button><button class="${D.sub === 'ctas' ? 'on' : ''}" data-sub="ctas">Plan de cuentas</button></div>`;
+    <div class="row tabs-area"><button class="${D.sub === 'cat' ? 'on' : ''}" data-sub="cat">Apartados y su reparto</button><button class="${D.sub === 'pct' ? 'on' : ''}" data-sub="pct">Porcentajes por distribución</button><button class="${D.sub === 'cc' ? 'on' : ''}" data-sub="cc">Colaboradores por centro de costo</button><button class="${D.sub === 'ctas' ? 'on' : ''}" data-sub="ctas">Plan de cuentas</button><button class="${D.sub === 'rif' ? 'on' : ''}" data-sub="rif">Proveedores (RIF)</button></div>`;
   if (D.sub === 'pct') {
     h += `<p class="muted">Cada distribución reparte un apartado entre centros de costo. Los cambios se aplican a los apartados que se generen desde ahora; los ya registrados no cambian.</p>
       ${d.sinDefinir.length ? `<div class="msg err">El catálogo usa distribuciones que no existen: ${d.sinDefinir.map(esc).join(', ')}. Créelas con «+ Nueva distribución».</div>` : ''}
@@ -660,18 +666,19 @@ function pintarDist() {
       <div class="card" id="distEd">${D.ed ? editorDist(ccNom) : '<div class="empty">Elija una distribución de la lista o cree una nueva.</div>'}</div></div>`;
   } else if (D.sub === 'cat') h += vistaCat();
   else if (D.sub === 'ctas') h += vistaCtas();
+  else if (D.sub === 'rif') h += vistaRif();
   else h += editorCC();
   $('#v-dist').innerHTML = h;
   $('#v-dist').querySelectorAll('[data-de]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.emp = b.dataset.de; D.sel = ''; verDist().catch(fallo); });
   $('#v-dist').querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.sub = b.dataset.sub; D.ccEd = null; D.catEd = null;
-    if (D.sub === 'cat' || D.sub === 'ctas') { verDist().catch(fallo); return; } if (D.sel) abrirDist(D.sel); else pintarDist(); });
+    if (D.sub === 'cat' || D.sub === 'ctas' || D.sub === 'rif') { verDist().catch(fallo); return; } if (D.sel) abrirDist(D.sel); else pintarDist(); });
   $('#v-dist').querySelectorAll('[data-cod]').forEach(b => b.onclick = () => { if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirDist(b.dataset.cod); });
   if ($('#bNuevaDist')) $('#bNuevaDist').onclick = () => {
     if (distSucio() && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
     D.sel = ''; D.ed = { codigo: '', anterior: '', filas: [{ cc: '', pct: '' }], usos: [], nuevo: true, sucio: true }; pintarDist();
     const i = $('#dCod'); if (i) i.focus();
   };
-  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC(); else if (D.sub === 'cat') ligarCat(); else if (D.sub === 'ctas') ligarCtas();
+  if (D.sub === 'pct' && D.ed) ligarEditorDist(); else if (D.sub === 'cc') ligarCC(); else if (D.sub === 'cat') ligarCat(); else if (D.sub === 'ctas') ligarCtas(); else if (D.sub === 'rif') ligarRif();
 }
 function editorDist(ccNom) {
   const e = D.ed, tot = e.filas.reduce((s, f) => s + (Number(f.pct) || 0), 0), ok = Math.abs(tot - 100) < 0.005;
@@ -779,6 +786,7 @@ function editorItem() {
     <h4>Cuentas</h4>
     <div class="kvs"><div class="kv"><label>Cuenta de ${String(d['Tipo']).toUpperCase() === 'INGRESO' ? 'ingreso' : 'gasto'}</label><div>${cta('Cuenta gasto/ingreso')}</div></div>
       <div class="kv"><label>Cuenta del apartado (contrapartida)</label><div>${cta('Cuenta contrapartida')}</div></div></div>
+    <datalist id="dlRif">${(c.terceros || []).map(x => `<option value="${esc(x.nit)}">${esc(x.nombre)}</option>`).join('')}</datalist>
     <datalist id="dlCtas">${c.cuentas.map(x => `<option value="${esc(x.cuenta)}">${esc(x.nombre)}</option>`).join('')}</datalist>
     <h4>Datos del apartado</h4>
     <div class="kvs">
@@ -791,7 +799,7 @@ function editorItem() {
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
       <div class="kv"><label>Provisión semanal</label><select data-k="Provisión semanal">${[['', 'Automática (solo cuenta 7.1.3.41.1.900)'], ['SI', 'Sí, lleva provisión semanal'], ['NO', 'No']].map(([v, t]) => `<option value="${v}" ${String(d['Provisión semanal'] || '').toUpperCase() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA', 'COMPENSA CON PAGO'], ['Manual (se marca a mano)', 'Automática a fin de mes', 'No se libera: se compensa con el pago (patente)'])}</div>
-      <div class="kv"><label>NIT del proveedor</label>${inp('NIT', 'ej. J500836759')}</div>
+      <div class="kv"><label>RIF del proveedor</label><div><input data-k="NIT" list="dlRif" value="${esc(d['NIT'] || '')}" placeholder="Escriba RIF o nombre y elija"><div class="muted cta-nom" data-rifnom>${esc(nomRif(c, d['NIT']))}</div></div></div>
       <div class="kv"><label>Responsable</label>${inp('Responsable')}</div>
       <div class="kv kv-ancho"><label>Referencia del asiento</label><div>${inp('Plantilla referencia', 'ej. FOSPUCA {PER} ${USD}')}<div class="muted">{PER} = mes · {USD} = monto en $ · {VES} = monto en Bs · {NIT} · {PROVEEDOR}</div></div></div>
       <div class="kv kv-ancho"><label>Instrucciones para el área</label><div><textarea data-k="Instrucciones" rows="2" placeholder="Lo que verá el área al cargar este apartado (opcional)">${esc(d['Instrucciones'] || '')}</textarea></div></div>
@@ -830,6 +838,7 @@ function ligarCat() {
     const k = x.dataset.k;
     x.oninput = x.onchange = () => {
       e.datos[k] = x.type === 'checkbox' ? (x.checked ? 'SI' : 'NO') : x.value; marcar();
+      if (k === 'NIT') { const r = v.querySelector('[data-rifnom]'); if (r) r.textContent = nomRif(D.cat, x.value); }
       const nom = v.querySelector(`[data-nom="${k}"]`); if (nom) nom.textContent = (D.cat.cuentas.find(c => c.cuenta === x.value.trim()) || {}).nombre || (x.value ? 'No existe: créela en «Plan de cuentas»' : '');
       if (k === 'Tipo' || k === 'Moneda') { repintar(); }
       clearTimeout(window._ts); window._ts = setTimeout(simular, 350);
@@ -859,6 +868,41 @@ async function simular() {
   if (!D.catEd) return;
   try { D.catPrev = await callSilencioso(D.emp, 'simularItem', D.catEd.datos); } catch (x) { D.catPrev = { ok: false, error: x.message }; }
   const box = $('#catPrev'); if (box) box.innerHTML = previaItem();
+}
+/* ---------- Proveedores (RIF) ---------- */
+const rifLimpio = x => String(x || '').toUpperCase().replace(/[\s.\-]/g, '');
+function nomRif(c, nit) { const n = rifLimpio(nit); if (!n) return ''; const t = ((c && c.terceros) || []).find(x => x.nit === n); return t ? t.nombre : 'No existe: créelo en «Proveedores (RIF)»'; }
+function vistaRif() {
+  const d = D.rifs || { terceros: [], sinCrear: [] }, q = (D.rifQ || '').toUpperCase(), e = D.rifEd;
+  const ls = d.terceros.filter(t => !q || (t.nit + ' ' + t.nombre + ' ' + t.apartados.join(' ')).toUpperCase().indexOf(q) >= 0);
+  return `<p class="muted">Proveedores con su RIF. El RIF va en cada línea del cargador SFL y el nombre se puede usar en la referencia con {PROVEEDOR}. Escríbalo sin guiones, ej. J402566263.</p>
+    ${d.sinCrear.length ? `<div class="msg err">Hay apartados con un RIF que no está creado aquí: ${d.sinCrear.map(x => `<a href="#" data-rifnew="${esc(x.nit)}">${esc(x.nit)}</a> (${esc(x.apartados.join(', '))})`).join(' · ')}. Pulse el RIF para crearlo.</div>` : ''}
+    <div class="row"><input id="rifQ" placeholder="Buscar RIF, nombre o apartado…" value="${esc(D.rifQ || '')}" style="min-width:280px"><span class="muted">${ls.length} de ${d.terceros.length}</span><span style="flex:1"></span><button class="btn pri" id="bNuevoRif">+ Nuevo proveedor</button></div>
+    ${e ? `<div class="card" style="margin:10px 0"><h3 style="margin-top:0">${e.nuevo ? 'Nuevo proveedor' : 'Cambiar nombre de ' + esc(e.nit)}</h3>
+      <div class="kvs"><div class="kv"><label>RIF</label><input id="rifNit" value="${esc(e.nit)}" placeholder="ej. J402566263" ${e.nuevo ? '' : 'disabled'} style="text-transform:uppercase"></div>
+      <div class="kv"><label>Nombre o razón social</label><input id="rifNom" value="${esc(e.nombre)}" placeholder="ej. THE FOREST SOLUTIONS C.A." style="text-transform:uppercase"></div></div>
+      <div class="acts" style="margin-top:10px"><span style="flex:1"></span><button class="btn" id="bRifCanc">Cancelar</button><button class="btn pri" id="bRifOk">Guardar</button></div></div>` : ''}
+    <div class="tw"><table><thead><tr><th>RIF</th><th>Nombre</th><th>Lo usan en el catálogo</th><th></th></tr></thead><tbody>
+    ${ls.map(t => `<tr><td style="white-space:nowrap"><b>${esc(t.nit)}</b></td><td>${esc(t.nombre)}</td><td class="muted">${t.apartados.length ? esc(t.apartados.slice(0, 4).join(', ')) + (t.apartados.length > 4 ? ` y ${t.apartados.length - 4} más` : '') : (t.conMovimientos ? 'con movimientos' : '—')}</td>
+      <td style="white-space:nowrap"><button class="btn sm" data-rifed="${esc(t.nit)}">Cambiar nombre</button> ${t.apartados.length || t.conMovimientos ? '' : `<button class="btn sm danger" data-rifdel="${esc(t.nit)}">Eliminar</button>`}</td></tr>`).join('') || '<tr><td colspan="4" class="empty">Sin resultados.</td></tr>'}
+    </tbody></table></div>`;
+}
+function ligarRif() {
+  const v = $('#v-dist'), rep = () => { const y = window.scrollY; pintarDist(); window.scrollTo(0, y); };
+  $('#rifQ').oninput = e => { D.rifQ = e.target.value; clearTimeout(window._tq); window._tq = setTimeout(() => { rep(); const i = $('#rifQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+  $('#bNuevoRif').onclick = () => { D.rifEd = { nit: '', nombre: '', nuevo: true }; rep(); $('#rifNit').focus(); };
+  v.querySelectorAll('[data-rifnew]').forEach(b => b.onclick = ev => { ev.preventDefault(); D.rifEd = { nit: b.dataset.rifnew, nombre: '', nuevo: true }; rep(); $('#rifNom').focus(); });
+  v.querySelectorAll('[data-rifed]').forEach(b => b.onclick = () => { const t = D.rifs.terceros.find(x => x.nit === b.dataset.rifed); D.rifEd = { nit: t.nit, nombre: t.nombre, nuevo: false }; rep(); $('#rifNom').focus(); });
+  v.querySelectorAll('[data-rifdel]').forEach(b => b.onclick = async () => {
+    if (!confirm('¿Eliminar el proveedor ' + b.dataset.rifdel + ' de ' + D.emp + '?')) return;
+    try { D.rifs = await call(D.emp, 'eliminarTercero', b.dataset.rifdel); rep(); msg('Proveedor eliminado.'); } catch (x) { fallo(x); }
+  });
+  if (!D.rifEd) return;
+  $('#bRifCanc').onclick = () => { D.rifEd = null; rep(); };
+  $('#bRifOk').onclick = async () => {
+    const e = D.rifEd, nit = rifLimpio($('#rifNit').value), nombre = ($('#rifNom').value || '').trim();
+    try { D.rifs = await call(D.emp, 'guardarTercero', nit, nombre, e.nuevo); D.rifEd = null; D.rifQ = nit; rep(); msg('Proveedor ' + nit + ' guardado.'); } catch (x) { fallo(x); }
+  };
 }
 /* ---------- Plan de cuentas ---------- */
 function vistaCtas() {
