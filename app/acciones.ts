@@ -10,6 +10,7 @@ import * as S from '@/lib/servicio';
 import * as A from '@/lib/ajustes';
 import * as C from '@/lib/catalogo';
 import * as P from '@/lib/provision';
+import * as R from '@/lib/recuperacion';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -51,6 +52,9 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   registrarProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento) },
   cargadorProvision: { tx: true, fn: (q, id, a, [semana, montos]) => P.registrarSemana(q, id, a, Number(semana), montos, '', true) },
   anularProvision: { tx: true, fn: (q, id, a, [semana, ref]) => P.anularSemana(q, id, a, Number(semana), String(ref || '')) },
+  recupDatos: { tx: true, fn: (q, id, a, [per]) => R.datos(q, id, a, per ? String(per) : undefined) },
+  recupPrevia: { fn: (q, id, a, [tipo, per, filas, puntuales]) => R.previa(q, id, a, tipo === 'EST' ? 'EST' : 'REAL', String(per), filas || [], puntuales || []) },
+  recupGenerar: { tx: true, fn: (q, id, a, [tipo, per, filas, puntuales]) => R.generar(q, id, a, tipo === 'EST' ? 'EST' : 'REAL', String(per), filas || [], puntuales || []) },
   anularCargador: { tx: true, fn: (q, id, a, [asientoId, ref]) => S.anularCargador(q, id, a, Number(asientoId), String(ref || '')) },
   compensar: { tx: true, fn: (q, id, a, [ids, nota]) => S.compensar(q, id, a, Array.isArray(ids) ? ids : [ids], String(nota || '')) },
   deshacerProvision: { tx: true, fn: (q, id, a, [semana]) => P.deshacerSemana(q, id, a, Number(semana)) },

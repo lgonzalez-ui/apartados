@@ -62,13 +62,26 @@ export const PARAMETROS: { clave: string; etiqueta: string; ayuda: string; tipo:
   { clave: 'DIA_LIBERACION_AUTOMATICA', etiqueta: 'Día de liberación automática (nómina)', ayuda: 'FIN = último día del mes; FIN-2 = dos días antes; 25 = día 25.', tipo: 'texto', grupo: 'Automatizaciones' },
   { clave: 'LIBERAR_AUTOMATICO_CORREO', etiqueta: 'Liberar al recibir aviso de pago', ayuda: 'SI = genera la liberación sola. NO = solo marca ☑ y avisa a Contabilidad.', tipo: 'sino', grupo: 'Automatizaciones' },
   { clave: 'CORREO_DIAS', etiqueta: 'Días de correo a revisar', ayuda: 'Hacia atrás.', tipo: 'numero', grupo: 'Automatizaciones' },
+  { clave: 'RECUP_PORCENTAJES', etiqueta: 'Porcentaje de cada casa', ayuda: 'Para la recuperación de estimados. Ej. FEBECA=60;BEVAL=20;SILLACA=20', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_EXCEPCIONES', etiqueta: 'Cuentas que van 100 % a una casa', ayuda: 'Ej. 7.1.3.38=FEBECA (vigilancia).', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_TIPOS', etiqueta: 'TIPO de la data que se recupera', ayuda: 'Columna TIPO de «DATOS OF.01». Ej. E,G', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_EST_EXCLUIR', etiqueta: 'Cuentas de estimados que no se recuperan', ayuda: 'Inicio de la cuenta. Ej. 7.1.1. (personal)', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_CASAS', etiqueta: 'Casas a las que se recupera', ayuda: 'CASA|RIF|nombre en la referencia de PRISMA, separadas por ;', tipo: 'texto_largo', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_CASA_SEPARADAS', etiqueta: 'Cuentas que se separan en las casas', ayuda: 'Grupo de 4 niveles (ej. 7.1.3.41). Las demás van a la cuenta «resto».', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_CASA_RESTO', etiqueta: 'Cuenta del resto en las casas', ayuda: 'Ej. 7.1.3.37.1.900', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_CASA_PERSONAL', etiqueta: 'Cuenta de personal en las casas', ayuda: 'Ej. 7.1.1.09.1.900', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_CASA_CONTRA', etiqueta: 'Cuenta por pagar en las casas', ayuda: 'Ej. 2.1.2.09.4.002', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_CTA_COBRAR', etiqueta: 'Cuenta por cobrar en PRISMA', ayuda: 'Ej. 1.1.4.01.3.004', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_REF_REAL', etiqueta: 'Referencia en las casas (real)', ayuda: '{PER} = mes', tipo: 'texto', grupo: 'Recuperación PRISMA' },
+  { clave: 'RECUP_REF_EST', etiqueta: 'Referencia en las casas (estimados)', ayuda: '{PER} = mes', tipo: 'texto', grupo: 'Recuperación PRISMA' },
   { clave: 'CORREO_BUSQUEDA_EXTRA', etiqueta: 'Filtro extra de Gmail', ayuda: 'Opcional, ej. subject:(pago OR cancelado).', tipo: 'texto', grupo: 'Automatizaciones' }
 ];
 
 export async function leerParametros(q: Q, empresaId: number) {
   const v: Record<string, string> = {};
   (await q('SELECT clave, valor FROM config WHERE empresa_id = $1', [empresaId])).forEach(r => { v[r.clave] = r.valor; });
-  return PARAMETROS.map(p => ({ ...p, valor: p.tipo === 'mes' ? String(v[p.clave] || '').slice(0, 7) : (v[p.clave] ?? '') }));
+  const prisma = 'RECUP_CASAS' in v;
+  return PARAMETROS.filter(p => prisma || p.grupo !== 'Recuperación PRISMA').map(p => ({ ...p, valor: p.tipo === 'mes' ? String(v[p.clave] || '').slice(0, 7) : (v[p.clave] ?? '') }));
 }
 export async function guardarParametros(q: Q, empresaId: number, quien: string, valores: Record<string, string>) {
   const cambios: string[] = [];

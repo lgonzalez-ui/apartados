@@ -402,14 +402,14 @@ function avisoMes(ctx: Ctx): string[] {
 }
 
 /** Bloquea el número de asiento de la casa durante la transacción (evita dos asientos con el mismo número). */
-async function tomarNumero(q: Q, empresaId: number): Promise<string> {
+export async function tomarNumero(q: Q, empresaId: number): Promise<string> {
   const r = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'SFL_ASIENTO' FOR UPDATE", [empresaId]);
   return r[0]?.valor || '';
 }
 
-interface ApRegistro { idRegistro: string; id: string; clase: string; lineas: Linea[] }
+export interface ApRegistro { idRegistro: string; id: string; clase: string; lineas: Linea[] }
 /** Crea los asientos (uno por número SFL) con sus líneas de cargador. Devuelve [{id, numero, lineas}]. */
-async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | 'PROVISION', aps: ApRegistro[], usuario: string, lote: string) {
+export async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | 'PROVISION' | 'RECUPERACION', aps: ApRegistro[], usuario: string, lote: string) {
   const num0 = await tomarNumero(q, ctx.empresaId);
   const nums = numerosAsiento(ctx, aps, num0);
   const hoy = iso(ahoraCaracas());
@@ -434,7 +434,7 @@ async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | '
   return { asientos: Object.values(asientos), usados: nums.usados };
 }
 
-async function siguienteSecuencia(q: Q, ctx: Ctx): Promise<number> {
+export async function siguienteSecuencia(q: Q, ctx: Ctx): Promise<number> {
   const r = await q('SELECT id_registro FROM apartados WHERE empresa_id = $1 AND id_registro LIKE $2', [ctx.empresaId, ctx.prefijoId + '%']);
   return r.reduce((m, x) => Math.max(m, parseInt(String(x.id_registro).slice(ctx.prefijoId.length), 10) || 0), 0) + 1;
 }
@@ -448,7 +448,7 @@ export async function cargadorProvision(q: Q, ctx: Ctx, items: { codigo: string;
   return { asientos, usados, lote: lt };
 }
 
-function lote(prefijo: string) { const d = ahoraCaracas(); return prefijo + '-' + iso(d).replace(/-/g, '') + '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(''); }
+export function lote(prefijo: string) { const d = ahoraCaracas(); return prefijo + '-' + iso(d).replace(/-/g, '') + '-' + [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, '0')).join(''); }
 
 /** Genera el apartado del mes con todo lo cargado (debe correr dentro de una transacción). */
 export async function generarApartado(q: Q, empresaId: number, usuario: string) {
@@ -512,7 +512,7 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
     WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY a.id`, [empresaId, ofs.length > 0]);
   // Gasto de cada apartado por oficina (solo si la casa tiene OFICINAS en su configuración, ej. PRISMA: 01 recuperación, 99 propios).
   const porOfi = (r: any) => {
-    if (!ofs.length) return undefined;
+    if (!ofs.length || r.clase !== 'GASTO') return undefined;
     const m = new Map<string, { ofi: string; usd: number; ves: number }>();
     (typeof r.ofis === 'string' ? JSON.parse(r.ofis) : r.ofis || []).forEach((o: any) => { const k = oficinaDe(o.cc, ofs); const x = m.get(k) || { ofi: k, usd: 0, ves: 0 }; x.usd += num(o.usd); x.ves += num(o.ves); m.set(k, x); });
     return [...m.values()].sort((x, y) => x.ofi.localeCompare(y.ofi));
@@ -573,14 +573,19 @@ export async function anularCargador(q: Q, empresaId: number, a: Acceso, asiento
   if (!s) throw new Error('Ese cargador no existe.');
   if (s.anulado_en) throw new Error('El cargador ' + s.numero + ' ya está marcado como anulado.');
   if (s.tipo === 'APARTADO') throw new Error('El cargador ' + s.numero + ' es de un apartado del mes. Para anular un apartado escríbame: se hace con cuidado porque deja sin registro lo cargado por las áreas.');
+  if (s.tipo === 'RECUPERACION') {
+    const lib = await q("SELECT id_registro FROM apartados WHERE asiento_id = $1 AND estado <> 'VIGENTE' AND estado <> 'ANULADO'", [s.id]);
+    if (lib.length) throw new Error('No se puede anular: ya se liberaron ' + lib.map(r => r.id_registro).join(', ') + '. Anule primero esa liberación.');
+  }
   await q('UPDATE asientos SET anulado_en = now(), anulado_por = $2, anulacion_ref = $3 WHERE id = $1', [s.id, a.email, String(ref || '').trim()]);
   let devueltos: string[] = [];
+  if (s.tipo === 'RECUPERACION') devueltos = (await q("UPDATE apartados SET estado = 'ANULADO' WHERE empresa_id = $1 AND asiento_id = $2 RETURNING id_registro || ' ' || codigo AS x", [empresaId, s.id])).map(r => 'anulado ' + r.x);
   if (s.tipo === 'LIBERACION') {
     devueltos = (await q(`UPDATE apartados SET estado = 'VIGENTE', lib_asiento_id = NULL, lib_periodo = '', lib_fecha = NULL, lib_por = '', liberar = false, marcado_por = '', fecha_marca = NULL
       WHERE empresa_id = $1 AND lib_asiento_id = $2 AND estado = 'LIBERADO' RETURNING id_registro, codigo`, [empresaId, s.id])).map(r => r.id_registro + ' ' + r.codigo);
   }
   await bitacora(q, empresaId, a.email, 'ANULADO EN SFL', s.tipo + ' ' + s.numero + (ref ? ' · ' + ref : '') + (devueltos.length ? ' · vuelven a vigentes: ' + devueltos.join(', ') : ''));
-  return { mensaje: `Cargador ${s.numero} marcado como anulado en SFL.` + (devueltos.length ? ` Volvieron a vigentes: ${devueltos.join(', ')}.` : ''), devueltos };
+  return { mensaje: `Cargador ${s.numero} marcado como anulado en SFL.` + (devueltos.length ? (s.tipo === 'RECUPERACION' ? ` Apartados anulados: ${devueltos.map(x => x.replace(/^anulado /, '')).join(', ')}. Anule también los de las otras casas de la misma recuperación.` : ` Volvieron a vigentes: ${devueltos.join(', ')}.`) : ''), devueltos };
 }
 
 export async function marcarFijos(q: Q, empresaId: number, a: Acceso) {
