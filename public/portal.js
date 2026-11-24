@@ -185,7 +185,10 @@ function formImportar() {
     <p class="muted" style="margin:10px 0 0">La casa que se actualiza es la que dice <b>EMPRESA</b> en la hoja CONFIG del archivo, no la elegida en el portal. Cada pestaña que traiga el archivo reemplaza esos datos; si no quiere tocar una, bórrela del archivo.</p></div>
   <form id="fImp" class="card" style="background:#fafbfc"><h3>2. Importe el archivo</h3>
     <input type="file" id="iArch" accept=".xlsx" required>
-    <label style="display:block;margin:10px 0" class="muted"><input type="checkbox" id="iMov"> Incluir movimientos (vigentes, sus líneas, liberados, historial y lo que esté cargado en las pestañas). Úselo solo al arrancar: reemplaza los de esa casa.</label>
+    <div style="margin:10px 0" class="muted">
+      <label style="display:block;margin:4px 0"><input type="radio" name="iModo" value="maestros" checked> <b>Solo maestros</b>: catálogo, centros, distribuciones, cuentas, RIF y responsables. Cada pestaña que traiga reemplaza la de la casa.</label>
+      <label style="display:block;margin:4px 0"><input type="radio" name="iModo" value="agregar"> <b>Agregar sin borrar</b>: suma los apartados vigentes del archivo a los que ya hay y completa el catálogo (solo cambia las columnas que vengan llenas). No borra nada.</label>
+      <label style="display:block;margin:4px 0"><input type="radio" name="iModo" value="completa" id="iMov"> <b>Carga inicial completa</b>: reemplaza TODOS los vigentes, liberados, cargas e historial de esa casa. Úsela solo al arrancar una casa.</label></div>
     <button class="btn pri" type="submit">Importar libro</button><div id="impRes" style="margin-top:10px"></div></form>`;
 }
 function ligarImportar() {
@@ -194,7 +197,7 @@ function ligarImportar() {
     e.preventDefault();
     const arch = $('#iArch').files[0]; if (!arch) return;
     if ($('#iMov').checked && !confirm('Se reemplazarán los vigentes, liberados y cargas de la casa del archivo. ¿Continuar?')) return;
-    const fd = new FormData(); fd.append('archivo', arch); fd.append('movimientos', $('#iMov').checked ? 'si' : 'no');
+    const fd = new FormData(); fd.append('archivo', arch); fd.append('movimientos', $('#iMov').checked ? 'si' : 'no'); fd.append('modo', (document.querySelector('[name=iModo]:checked') || {}).value || 'maestros');
     cargando(1);
     try {
       const r = await fetch('/api/importar', { method: 'POST', body: fd }).then(x => x.json());
@@ -394,10 +397,25 @@ function saldosCuenta(fs, multi) {
     x.n++; x.usd += f.usd || 0; x.ves += f.ves || 0; x.mon.add(f.moneda === 'VES' ? 'Bs' : '$'); g.set(k, x); });
   const filas = [...g.values()].sort((a, b) => a.emp.localeCompare(b.emp) || a.cuenta.localeCompare(b.cuenta));
   if (!filas.length) return '';
-  const abierto = S.saldosAbierto !== false, modo = S.saldosModo || 'pas';
+  const hayOfi = fs.some(f => f.ofis && f.ofis.length);
+  const abierto = S.saldosAbierto !== false, modo = S.saldosModo === 'ofi' && !hayOfi ? 'pas' : (S.saldosModo || 'pas');
   const ec = empsConta(), casasRep = (F.emp ? [F.emp] : [...new Set(fs.map(f => f.emp))]).filter(e => ec.indexOf(e) >= 0);
   const rep = casasRep.length ? `<a class="btn sm pri" style="float:right" href="/api/reportes/cuadre?casas=${encodeURIComponent(casasRep.join(','))}" title="Excel con el saldo por cuenta, columnas para el saldo del mayor, movimiento del mes, antigüedad y detalle">Descargar cuadre (Excel)</a>` : '';
-  const tabs = `<div class="row tabs-area" style="margin:6px 0"><button class="${modo === 'pas' ? 'on' : ''}" data-smodo="pas">Por cuenta del apartado</button><button class="${modo === 'gas' ? 'on' : ''}" data-smodo="gas">Por cuenta de gasto/ingreso</button></div>`;
+  const tabs = `<div class="row tabs-area" style="margin:6px 0"><button class="${modo === 'pas' ? 'on' : ''}" data-smodo="pas">Por cuenta del apartado</button><button class="${modo === 'gas' ? 'on' : ''}" data-smodo="gas">Por cuenta de gasto/ingreso</button>${hayOfi ? `<button class="${modo === 'ofi' ? 'on' : ''}" data-smodo="ofi">Por oficina</button>` : ''}</div>`;
+  if (modo === 'ofi') {
+    const om = new Map(), ap = [];
+    fs.filter(f => f.ofis && f.ofis.length).forEach(f => { f.ofis.forEach(o => { const k = f.emp + '|' + o.ofi; const x = om.get(k) || { emp: f.emp, ofi: o.ofi, ids: new Set(), usd: 0, ves: 0 }; x.ids.add(f.id); x.usd += o.usd; x.ves += o.ves; om.set(k, x); }); ap.push(f); });
+    const of = [...om.values()].sort((a, b) => a.emp.localeCompare(b.emp) || a.ofi.localeCompare(b.ofi)), nombres = [...new Set(of.map(x => x.ofi))];
+    const celda = (f, o, k) => { const x = f.ofis.find(y => y.ofi === o); return x && x[k] ? fmt(x[k]) : ''; };
+    return `<details class="saldos card" ${abierto ? 'open' : ''}><summary>${rep}<b>Saldo vigente por oficina</b> <span class="muted">· gasto de los apartados según los 2 primeros dígitos del centro de costo</span></summary>${tabs}
+      <div class="tw"><table><thead><tr>${multi ? '<th>Casa</th>' : ''}<th>Oficina</th><th class="num">Apartados</th><th class="num">Gasto $</th><th class="num">Gasto Bs</th></tr></thead><tbody>
+      ${of.map(x => `<tr>${multi ? `<td>${tag(x.emp)}</td>` : ''}<td><b>${esc(x.ofi)}</b></td><td class="num">${x.ids.size}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <details style="margin-top:8px"><summary class="muted">Ver cada apartado por oficina (${ap.length})</summary><div class="tw"><table><thead><tr><th>ID</th><th>Apartado</th><th>Mes</th>${nombres.map(o => `<th class="num">${esc(o)} $</th>`).join('')}${nombres.map(o => `<th class="num">${esc(o)} Bs</th>`).join('')}</tr></thead><tbody>
+      ${ap.map(f => `<tr><td>${esc(f.id)}</td><td>${esc(f.apartado)}</td><td>${esc(f.per)}</td>${nombres.map(o => `<td class="num">${celda(f, o, 'usd')}</td>`).join('')}${nombres.map(o => `<td class="num">${celda(f, o, 'ves')}</td>`).join('')}</tr>`).join('')}
+      </tbody></table></div></details>
+      <p class="muted" style="margin:6px 0 0">No incluye la cuenta del apartado ni los prepagados (cuentas 1.x y 2.x).</p></details>`;
+  }
   if (modo === 'gas') {
     const gm = new Map();
     fs.forEach(f => (f.gastos || []).forEach(g => { const k = f.emp + '|' + g.cuenta; const x = gm.get(k) || { emp: f.emp, cuenta: g.cuenta, nombre: g.nombre, ids: new Set(), usd: 0, ves: 0, malos: new Set() };

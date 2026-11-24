@@ -8,7 +8,7 @@
  */
 import type { Q } from './db';
 import { contexto } from './servicio';
-import { MESES, num, ahoraCaracas } from './util';
+import { MESES, num, ahoraCaracas, leerOficinas, oficinaDe } from './util';
 
 const NAVY = 'FF1F3A5F', AMARILLO = 'FFFFF4D6', GRIS = 'FFF2F4F7', VERDE = 'FFE6F4EA', ROJO = 'FFFDE7E9';
 const FMT = '#,##0.00;[Red]-#,##0.00;"-"';
@@ -24,7 +24,7 @@ function mesAbs(et: string): number | null {
 // Cuenta de balance del apartado = su línea de contrapartida (pasivo 2.x, o activo 1.x en los de ingreso).
 const CUENTA = `LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' GROUP BY l.cuenta ORDER BY ABS(SUM(l.d_ves - l.c_ves)) + ABS(SUM(l.d_usd - l.c_usd)) DESC, MIN(l.n) LIMIT 1) c ON true`;
 
-interface Casa { id: number; codigo: string; per: string; vig: any[]; lib: any[]; nuevos: any[]; cuentas: { cuenta: string; nombre: string; gestionada: boolean }[]; gastos: any[]; nombres: Map<string, string> }
+interface Casa { id: number; codigo: string; per: string; vig: any[]; lib: any[]; nuevos: any[]; cuentas: { cuenta: string; nombre: string; gestionada: boolean }[]; gastos: any[]; nombres: Map<string, string>; ofs: { pre: string; nombre: string }[] }
 
 async function datosCasa(q: Q, id: number): Promise<Casa> {
   const ctx = await contexto(q, id);
@@ -47,7 +47,9 @@ async function datosCasa(q: Q, id: number): Promise<Casa> {
     FROM apartados a ${CUENTA} JOIN lineas l ON l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.'
     WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY l.cuenta, a.id_registro, l.n`, [id]);
   gastos.forEach(g => { g.cta = g.cta || '(sin cuenta)'; g.esperada = String(ctx.cat[g.codigo]?.['Cuenta gasto/ingreso'] ?? '').trim(); });
-  return { id, codigo: ctx.empresa, per: ctx.per, vig, lib, nuevos, cuentas, gastos, nombres };
+  const ofs = leerOficinas(ctx.cfg.OFICINAS);
+  gastos.forEach(g => { g.ofi = ofs.length ? oficinaDe(g.cc, ofs) : ''; });
+  return { id, codigo: ctx.empresa, per: ctx.per, vig, lib, nuevos, cuentas, gastos, nombres, ofs };
 }
 
 export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promise<{ buf: Buffer; nombre: string }> {
@@ -186,17 +188,41 @@ export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promi
   /* ---------------- Detalle de líneas de gasto (control por apartado) */
   const wd = wb.addWorksheet('Gasto por apartado', { views: [{ state: 'frozen', ySplit: 4 }] });
   titulo(wd, 'Líneas de gasto/ingreso de cada apartado vigente', 'Filtre la columna «¿Cuenta correcta?» en «No» para ver lo que está en una cuenta distinta a la del catálogo.');
-  encabezado(wd, 4, ['Casa', 'ID Registro', 'Apartado', 'Área', 'Mes', 'Centro de costo', 'Cuenta de gasto/ingreso', 'Nombre', 'Cuenta según catálogo', '¿Cuenta correcta?', 'Cuenta del apartado', '$', 'Bs']);
+  encabezado(wd, 4, ['Casa', 'ID Registro', 'Apartado', 'Área', 'Mes', 'Centro de costo', 'Cuenta de gasto/ingreso', 'Nombre', 'Cuenta según catálogo', '¿Cuenta correcta?', 'Cuenta del apartado', '$', 'Bs', 'Oficina']);
   let fd = 5;
   for (const c of casas) for (const g of c.gastos) {
     wd.getRow(fd++).values = [c.codigo, g.id_registro, g.codigo, g.area, g.periodo, g.cc, g.cuenta, c.nombres.get(g.cuenta) || '', g.esperada || '(no está en el catálogo)',
-      !g.esperada ? 'Sin catálogo' : g.esperada === g.cuenta ? 'Sí' : 'No', g.cta, Math.abs(num(g.usd)), Math.abs(num(g.ves))];
+      !g.esperada ? 'Sin catálogo' : g.esperada === g.cuenta ? 'Sí' : 'No', g.cta, Math.abs(num(g.usd)), Math.abs(num(g.ves)), g.ofi];
   }
-  wd.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(fd - 1, 5), column: 13 } };
-  [9, 15, 28, 16, 9, 15, 18, 32, 20, 12, 16, 15, 18].forEach((w, i) => { wd.getColumn(i + 1).width = w; });
+  wd.autoFilter = { from: { row: 4, column: 1 }, to: { row: Math.max(fd - 1, 5), column: 14 } };
+  [9, 15, 28, 16, 9, 15, 18, 32, 20, 12, 16, 15, 18, 24].forEach((w, i) => { wd.getColumn(i + 1).width = w; });
   [12, 13].forEach(i => { wd.getColumn(i).numFmt = FMT; });
   wd.addConditionalFormatting({ ref: `J5:J${Math.max(fd, 5)}`, rules: [
     { type: 'cellIs', operator: 'equal', formulae: ['"No"'], priority: 1, style: { fill: { type: 'pattern', pattern: 'solid', bgColor: { argb: ROJO } }, font: { color: { argb: 'FFB3261E' }, bold: true } } }] } as any);
+
+  /* ---------------- Por oficina (casas con OFICINAS en su configuración, ej. PRISMA) */
+  const conOfi = casas.filter(c => c.ofs.length);
+  if (conOfi.length) {
+    const wo = wb.addWorksheet('Por oficina', { views: [{ state: 'frozen', ySplit: 4 }] });
+    titulo(wo, 'Gasto vigente por oficina', 'Según los 2 primeros dígitos del centro de costo (ej. PRISMA: 01 = recuperación de gastos, 99 = gastos propios). No incluye la cuenta del apartado ni prepagados.');
+    const nombresOfi = [...new Set(conOfi.flatMap(c => c.gastos.map(g => g.ofi)))].sort();
+    encabezado(wo, 4, ['Casa', 'ID Registro', 'Apartado', 'Mes', 'Cuenta del apartado', ...nombresOfi.map(o => o + ' $'), 'Total $', ...nombresOfi.map(o => o + ' Bs'), 'Total Bs']);
+    let fo = 5;
+    for (const c of conOfi) {
+      const porAp = new Map<string, any>();
+      c.gastos.forEach(g => { const x = porAp.get(g.id_registro) || { g, usd: {}, ves: {} }; x.usd[g.ofi] = (x.usd[g.ofi] || 0) + num(g.usd); x.ves[g.ofi] = (x.ves[g.ofi] || 0) + num(g.ves); porAp.set(g.id_registro, x); });
+      const ini = fo;
+      for (const [idr, x] of [...porAp.entries()].sort()) {
+        const us = nombresOfi.map(o => Math.abs(x.usd[o] || 0)), vs = nombresOfi.map(o => Math.abs(x.ves[o] || 0));
+        wo.getRow(fo++).values = [c.codigo, idr, x.g.codigo, x.g.periodo, x.g.cta, ...us, us.reduce((a, b) => a + b, 0), ...vs, vs.reduce((a, b) => a + b, 0)];
+      }
+      const tot = wo.getRow(fo++); tot.values = [c.codigo, 'TOTAL'];
+      for (let k = 6; k <= 5 + 2 * (nombresOfi.length + 1); k++) { const L = wo.getColumn(k).letter; tot.getCell(k).value = { formula: `SUM(${L}${ini}:${L}${fo - 2})` } as any; }
+      tot.font = { bold: true }; tot.eachCell((cl: any) => { cl.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: GRIS } }; });
+    }
+    [9, 15, 32, 9, 16].forEach((w, i) => { wo.getColumn(i + 1).width = w; });
+    for (let k = 6; k <= 5 + 2 * (nombresOfi.length + 1); k++) { wo.getColumn(k).width = 18; wo.getColumn(k).numFmt = FMT; }
+  }
 
   /* ---------------- Liberados del mes */
   const wl = wb.addWorksheet('Liberados del mes', { views: [{ state: 'frozen', ySplit: 4 }] });

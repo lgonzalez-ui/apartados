@@ -3,6 +3,8 @@
  *  - Maestros: CONFIG, CATALOGO, CENTROS_COSTO, DISTRIBUCIONES, PLAN_CUENTAS, TERCEROS, RESPONSABLES.
  *  - Movimientos (opcional, para el arranque): pestañas CARGA_*, APARTADOS_VIGENTES + LINEAS_VIGENTES,
  *    LIBERADOS e HISTORICO_CARGAS.
+ *  - Modo «agregar»: no borra nada. Los maestros se completan (en el CATALOGO solo cambian las columnas que vengan llenas)
+ *    y los APARTADOS_VIGENTES se suman a los que ya hay (un ID Registro que ya existe se salta).
  */
 import type { Q } from './db';
 import { prefijoEmpresa, esSi, num, iso, etiquetaFecha } from './util';
@@ -54,7 +56,8 @@ export function tabla(libro: Libro, nombre: string): Record<string, any>[] {
 
 export interface ResultadoImport { empresa: string; empresaId: number; conteo: Record<string, number>; avisos: string[] }
 
-export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos: boolean; usuario: string }): Promise<ResultadoImport> {
+export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos: boolean; usuario: string; agregar?: boolean }): Promise<ResultadoImport> {
+  const agregar = !!opciones.agregar;
   const cfgFilas = (libro.CONFIG || []).slice(1) as unknown[][];
   const cfg: Record<string, unknown> = {};
   cfgFilas.forEach(r => { const k = texto(valor(r[0])).toUpperCase(); if (k && /^[A-Z0-9_]+$/.test(k)) cfg[k] = valor(r[1]); });
@@ -66,8 +69,8 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
     ON CONFLICT (codigo) DO UPDATE SET codigo = EXCLUDED.codigo RETURNING id`, [empresa, prefijoEmpresa(empresa)]);
   const id = e.id as number;
 
-  // ---- CONFIG
-  for (const [k, v] of Object.entries(cfg)) {
+  // ---- CONFIG (en modo agregar solo se usa EMPRESA: no se cambia la configuración de la casa)
+  for (const [k, v] of Object.entries(agregar ? {} : cfg)) {
     if (k === 'ETIQUETA_PERIODO') continue;
     let s = texto(v);
     if (k === 'PERIODO') { const d = aFecha(v); s = d ? iso(new Date(d.getFullYear(), d.getMonth(), 1)) : s; }
@@ -77,12 +80,23 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
 
   // ---- Maestros (se reemplazan)
   // Cada maestro se reemplaza SOLO si su pestaña viene en el archivo (así se puede importar una pestaña suelta).
-  const hay = (h: string) => Array.isArray(libro[h]) && (libro[h] as unknown[]).length > 0;
+  const hay = (h: string) => !agregar && Array.isArray(libro[h]) && (libro[h] as unknown[]).length > 0;
   const cat = tabla(libro, 'CATALOGO').filter(r => texto(r['Código']));
   if (hay('CATALOGO')) await q('DELETE FROM catalogo WHERE empresa_id = $1', [id]);
   for (const r of cat) {
     const datos: Record<string, unknown> = {};
-    Object.keys(r).forEach(k => { datos[k] = r[k] instanceof Date ? iso(r[k]) : r[k]; });
+    Object.keys(r).forEach(k => { const v = r[k] instanceof Date ? iso(r[k]) : r[k]; if (!agregar || (v !== '' && v !== null && v !== undefined)) datos[k] = v; });
+    if (agregar) {
+      const [ya] = await q('SELECT area, activo, datos FROM catalogo WHERE empresa_id = $1 AND codigo = $2', [id, texto(r['Código'])]);
+      if (ya) {
+        const viejo = typeof ya.datos === 'string' ? JSON.parse(ya.datos) : ya.datos || {};
+        const nuevo = { ...viejo, ...datos };
+        if (nuevo['% Logística'] !== '' && nuevo['% Logística'] !== undefined && num(nuevo['% Logística']) > 1) nuevo['% Logística'] = num(nuevo['% Logística']) / 100;
+        await q('UPDATE catalogo SET area = $3, activo = $4, datos = $5 WHERE empresa_id = $1 AND codigo = $2',
+          [id, texto(r['Código']), (texto(nuevo['Área']) || ya.area).toUpperCase(), datos['Activo'] !== undefined ? esSi(datos['Activo']) : ya.activo, JSON.stringify(nuevo)]);
+        continue;
+      }
+    }
     // % Logística: acepta 75 o 75% (se guarda como 0,75)
     if (datos['% Logística'] !== '' && datos['% Logística'] !== undefined && num(datos['% Logística']) > 1) datos['% Logística'] = num(datos['% Logística']) / 100;
     await q(`INSERT INTO catalogo (empresa_id, codigo, area, activo, datos) VALUES ($1,$2,$3,$4,$5)
@@ -104,7 +118,7 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
   const sumaCod: Record<string, number> = {}; dist.forEach(r => { sumaCod[texto(r['Código'])] = (sumaCod[texto(r['Código'])] || 0) + num(r['%']); });
   let orden = 0;
   for (const r of dist) await q(`INSERT INTO distribuciones (empresa_id, codigo, cc, pct, orden) VALUES ($1,$2,$3,$4,$5)
-    ON CONFLICT (empresa_id, codigo, cc) DO UPDATE SET pct = distribuciones.pct + EXCLUDED.pct`, [id, texto(r['Código']), texto(r['Centro de Costo']), sumaCod[texto(r['Código'])] > 1.5 ? num(r['%']) / 100 : num(r['%']), orden++]);
+    ON CONFLICT (empresa_id, codigo, cc) DO UPDATE SET pct = ${agregar ? 'EXCLUDED.pct' : 'distribuciones.pct + EXCLUDED.pct'}`, [id, texto(r['Código']), texto(r['Centro de Costo']), sumaCod[texto(r['Código'])] > 1.5 ? num(r['%']) / 100 : num(r['%']), orden++]);
   conteo.distribuciones = dist.length;
 
   const ctas = tabla(libro, 'PLAN_CUENTAS').filter(r => texto(r['Cuenta']));
@@ -119,24 +133,26 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
 
   const resp = tabla(libro, 'RESPONSABLES').filter(r => texto(r['Área']));
   if (hay('RESPONSABLES')) await q('DELETE FROM responsables WHERE empresa_id = $1', [id]);
-  for (const r of resp) await q(`INSERT INTO responsables (empresa_id, area, responsable, correos, usuarios, dias, enviar) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+  if (!agregar) for (const r of resp) await q(`INSERT INTO responsables (empresa_id, area, responsable, correos, usuarios, dias, enviar) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
     [id, texto(r['Área']).toUpperCase(), texto(r['Responsable']), texto(r['Correos recordatorio']), texto(r['Usuarios del área']), texto(r['Días de recordatorio']), esSi(r['Enviar recordatorio'])]);
   conteo.responsables = resp.length;
 
-  if (!opciones.movimientos) {
+  if (!opciones.movimientos && !agregar) {
     await q(`INSERT INTO bitacora (empresa_id, usuario, accion, detalle) VALUES ($1,$2,'IMPORTACION',$3)`, [id, opciones.usuario, 'Maestros: ' + Object.entries(conteo).map(([k, v]) => k.replace('_', ' ') + ' ' + v).join(' · ')]);
     return { empresa, empresaId: id, conteo, avisos };
   }
 
-  // ---- Movimientos (arranque): se reemplazan los de esta casa
-  await q('DELETE FROM cargas WHERE empresa_id = $1', [id]);
-  await q('DELETE FROM historial_cargas WHERE empresa_id = $1', [id]);
-  await q('UPDATE apartados SET asiento_id = NULL, lib_asiento_id = NULL WHERE empresa_id = $1', [id]);
-  await q('DELETE FROM apartados WHERE empresa_id = $1', [id]);
-  await q('DELETE FROM asientos WHERE empresa_id = $1', [id]);
+  // ---- Movimientos (arranque): se reemplazan los de esta casa. En modo agregar no se borra nada.
+  if (!agregar) {
+    await q('DELETE FROM cargas WHERE empresa_id = $1', [id]);
+    await q('DELETE FROM historial_cargas WHERE empresa_id = $1', [id]);
+    await q('UPDATE apartados SET asiento_id = NULL, lib_asiento_id = NULL WHERE empresa_id = $1', [id]);
+    await q('DELETE FROM apartados WHERE empresa_id = $1', [id]);
+    await q('DELETE FROM asientos WHERE empresa_id = $1', [id]);
+  }
 
   let nCargas = 0;
-  for (const [hoja, area] of Object.entries(HOJAS_CARGA)) {
+  if (!agregar) for (const [hoja, area] of Object.entries(HOJAS_CARGA)) {
     let i = 0;
     for (const r of tabla(libro, hoja)) {
       const cod = texto(r['Apartado']);
@@ -158,6 +174,11 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
   for (const r of tabla(libro, 'APARTADOS_VIGENTES')) {
     const idr = texto(r['ID Registro']);
     if (!idr) continue;
+    if (agregar) {
+      const [ya] = await q(`SELECT id_registro FROM apartados WHERE empresa_id = $1 AND (id_registro = $2 OR (periodo = $3 AND codigo = $4 AND referencia = $5 AND estado = 'VIGENTE'))`,
+        [id, idr, per(r['Período']), texto(r['Apartado']), texto(r['Referencia'])]);
+      if (ya) { avisos.push(`${idr} ${texto(r['Referencia'])}: ya estaba (${ya.id_registro}); no se agregó.`); continue; }
+    }
     const [a] = await q(`INSERT INTO apartados (empresa_id, id_registro, area, periodo, codigo, referencia, moneda, clase, tasa, total_ves, total_usd, responsable,
         estatus_factura, observaciones, liberar, marcado_por, fecha_marca, estado, lote, creado_en)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'VIGENTE',$18,$19) RETURNING id`,
@@ -186,7 +207,7 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
     nLib++;
   }
   let nHist = 0;
-  for (const r of tabla(libro, 'HISTORICO_CARGAS')) {
+  if (!agregar) for (const r of tabla(libro, 'HISTORICO_CARGAS')) {
     if (!texto(r['Apartado'])) continue;
     await q(`INSERT INTO historial_cargas (empresa_id, periodo, area, codigo, cc, monto, ref_manual, cuenta_manual, observaciones, id_registro, usuario, fecha)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
