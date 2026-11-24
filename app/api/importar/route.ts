@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     const form = await req.formData();
     const f = form.get('archivo');
     if (!f || typeof f === 'string') throw new Error('Adjunte el archivo .xlsx del libro.');
-    const movimientos = form.get('movimientos') === 'si';
+    const movimientos = form.get('movimientos') === 'si', agregar = form.get('modo') === 'agregar';
     const libro = await leerXlsx(await (f as File).arrayBuffer());
     const d = await db();
     const cfg = (libro.CONFIG || []).find(r => String(r[0] || '').trim().toUpperCase() === 'EMPRESA');
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
       const a = await S.acceso(d.q, e.id, email);
       S.exigirConta(a);
     }
-    const r = await d.tx(q => importarLibro(q, libro, { movimientos, usuario: email }));
+    const r = await d.tx(q => importarLibro(q, libro, { movimientos: movimientos && !agregar, agregar, usuario: email }));
     return Response.json({ ok: true, r });
   } catch (e: any) {
     return Response.json({ ok: false, error: e?.message || String(e) });

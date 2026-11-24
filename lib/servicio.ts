@@ -8,7 +8,7 @@ import {
 } from './motor';
 import {
   num, esSi, listaCorreos, etiquetaFecha, fechaISO, ahoraCaracas, iso, obligatorioEnMes, liberacionAutomatica,
-  tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa, compensaConPago } from './util';
+  tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa, compensaConPago, leerOficinas, oficinaDe } from './util';
 
 export const AREAS = [
   { area: 'FIJOS', porCC: false, nit: false },
@@ -501,12 +501,22 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
   const ctx = await contexto(q, empresaId);
   // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la contrapartida, que es la línea de balance de mayor monto.
   // (Ej.: SEG CCS debita una parte a 1.1.4.01.1.015 prepagado y acredita el total a 2.1.2.09.6.900: la cuenta del apartado es la segunda.)
-  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos FROM apartados a
+  const ofs = leerOficinas(ctx.cfg.OFICINAS);
+  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos, oc.ofis FROM apartados a
     LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' GROUP BY l.cuenta ORDER BY ABS(SUM(l.d_ves - l.c_ves)) + ABS(SUM(l.d_usd - l.c_usd)) DESC, MIN(l.n) LIMIT 1) c ON true
     LEFT JOIN plan_cuentas pc ON pc.empresa_id = a.empresa_id AND pc.cuenta = c.cuenta
     LEFT JOIN LATERAL (SELECT json_agg(json_build_object('cuenta', g.cuenta, 'usd', g.usd, 'ves', g.ves)) AS gastos FROM (
       SELECT l.cuenta, ABS(SUM(l.d_usd - l.c_usd)) usd, ABS(SUM(l.d_ves - l.c_ves)) ves FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.' GROUP BY l.cuenta) g) gs ON true
-    WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY a.id`, [empresaId]);
+    LEFT JOIN LATERAL (SELECT json_agg(json_build_object('cc', o.cc, 'usd', o.usd, 'ves', o.ves)) AS ofis FROM (
+      SELECT l.cc, ABS(SUM(l.d_usd - l.c_usd)) usd, ABS(SUM(l.d_ves - l.c_ves)) ves FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.' GROUP BY l.cc) o) oc ON $2
+    WHERE a.empresa_id = $1 AND a.estado = 'VIGENTE' ORDER BY a.id`, [empresaId, ofs.length > 0]);
+  // Gasto de cada apartado por oficina (solo si la casa tiene OFICINAS en su configuración, ej. PRISMA: 01 recuperación, 99 propios).
+  const porOfi = (r: any) => {
+    if (!ofs.length) return undefined;
+    const m = new Map<string, { ofi: string; usd: number; ves: number }>();
+    (typeof r.ofis === 'string' ? JSON.parse(r.ofis) : r.ofis || []).forEach((o: any) => { const k = oficinaDe(o.cc, ofs); const x = m.get(k) || { ofi: k, usd: 0, ves: 0 }; x.usd += num(o.usd); x.ves += num(o.ves); m.set(k, x); });
+    return [...m.values()].sort((x, y) => x.ofi.localeCompare(y.ofi));
+  };
   return {
     conta: a.conta, per: ctx.per, perAnt: ctx.perAnt,
     filas: filas.filter(r => a.conta || a.areas.indexOf(r.area) >= 0).map(r => {
@@ -514,7 +524,7 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
       return { id: r.id_registro, area: r.area, per: r.periodo, apartado: r.codigo, ref: r.referencia, moneda: r.moneda, ves: num(r.total_ves), usd: num(r.total_usd),
         cuenta: r.cta || String(it?.['Cuenta contrapartida'] ?? ''), cuentaNombre: r.cta_nombre || '',
         gastos: (typeof r.gastos === 'string' ? JSON.parse(r.gastos) : r.gastos || []).map((g: any) => ({ cuenta: g.cuenta, nombre: ctx.cuentas[g.cuenta] || '', usd: num(g.usd), ves: num(g.ves) })),
-        cuentaCatalogo: String(it?.['Cuenta gasto/ingreso'] ?? '').trim(),
+        cuentaCatalogo: String(it?.['Cuenta gasto/ingreso'] ?? '').trim(), ofis: porOfi(r),
         factura: r.estatus_factura, liberar: !!r.liberar, marcadoPor: r.marcado_por, obs: r.observaciones, clase: r.clase,
         auto: liberacionAutomatica(it), compensa: compensaConPago(it, r.codigo), fijo: !!(it && esSi(it['Recurrente (fijo)'])) };
     })

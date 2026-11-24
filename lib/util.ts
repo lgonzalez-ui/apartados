@@ -64,6 +64,14 @@ export function obligatorioEnMes(it: Record<string, any> | undefined, fecha: Dat
   });
 }
 /** La PATENTE no se libera: se compensa con el pago en la cuenta de pasivo. «Liberación» = COMPENSA CON PAGO, o automático si el código dice PATENTE. */
+/** Oficinas de una casa según los 2 primeros dígitos del centro de costo. Config OFICINAS = «01=Recuperación de gastos;99=Gastos propios». */
+export function leerOficinas(v: unknown): { pre: string; nombre: string }[] {
+  return String(v || '').split(/[;\n]/).map(x => x.trim()).filter(Boolean).map(x => { const [p, ...n] = x.split('='); return { pre: p.trim(), nombre: n.join('=').trim() || p.trim() }; }).filter(o => o.pre);
+}
+export function oficinaDe(cc: string, ofs: { pre: string; nombre: string }[]): string {
+  const o = ofs.find(x => String(cc || '').startsWith(x.pre));
+  return o ? o.pre + ' ' + o.nombre : (String(cc || '').slice(0, 2) || '—');
+}
 export function compensaConPago(it: Record<string, any> | undefined, codigo = ''): boolean {
   const l = String(it?.['Liberación'] || '').toUpperCase();
   return l.indexOf('COMPENS') >= 0 || /PATENTE/i.test(String(codigo || it?.['Código'] || ''));

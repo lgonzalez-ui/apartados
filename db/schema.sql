@@ -260,7 +260,7 @@ CREATE TABLE IF NOT EXISTS provisiones_semanales (
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS asiento_id int;
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_en timestamptz;
 -- Arreglo de estados escritos a mano en la base (minúsculas o espacios: «vigente », «Liberado»…)
-UPDATE apartados SET estado = UPPER(TRIM(estado)) WHERE estado <> UPPER(TRIM(estado));
+UPDATE apartados SET estado = UPPER(regexp_replace(estado, '[^A-Za-z]', '', 'g')) WHERE estado !~ '^[A-Z]+$';   -- quita espacios, saltos de línea, tabs, espacios duros
 -- Devueltos a VIGENTE a mano después de liberarlos: se limpian los datos de la liberación
 UPDATE apartados SET lib_asiento_id = NULL, lib_periodo = '', lib_fecha = NULL, lib_por = '', liberar = false WHERE estado = 'VIGENTE' AND lib_asiento_id IS NOT NULL;
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_por text NOT NULL DEFAULT '';
