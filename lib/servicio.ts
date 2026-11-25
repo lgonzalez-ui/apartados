@@ -15,8 +15,10 @@ export const AREAS = [
   { area: 'FIJOS OPERACIONAL', porCC: false, nit: false },
   { area: 'INTERESES', porCC: false, nit: false },
   { area: 'PERSONAL', porCC: true, nit: false },
-  { area: 'FLETES', porCC: false, nit: true }
-];
+  { area: 'FLETES', porCC: false, nit: true },
+  // Opcional: solo aparece en las casas que tengan algún apartado de esta área en su catálogo (ej. REBATE en FEBECA y SILLACA).
+  { area: 'REBATE', porCC: false, nit: false, opcional: true }
+] as { area: string; porCC: boolean; nit: boolean; opcional?: boolean }[];
 export const tabDe = (area: string) => {
   const t = AREAS.find(x => x.area === area);
   if (!t) throw new Error('Área desconocida: ' + area);
@@ -81,7 +83,11 @@ export async function acceso(q: Q, empresaId: number, email: string): Promise<Ac
   const conta = (await esAdministrador(q, email)) || listaCorreos(c?.valor).indexOf(email) >= 0;
   const resp = await q('SELECT area, correos, usuarios FROM responsables WHERE empresa_id = $1', [empresaId]);
   const mias = resp.filter(r => listaCorreos(r.usuarios).concat(listaCorreos(r.correos)).indexOf(email) >= 0).map(r => r.area);
-  return { email, conta, areas: conta ? AREAS.map(a => a.area) : AREAS.map(a => a.area).filter(a => mias.indexOf(a) >= 0) };
+  const conCat = (await q('SELECT DISTINCT UPPER(TRIM(area)) AS area FROM catalogo WHERE empresa_id = $1', [empresaId])).map(r => r.area);
+  const [oc] = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'AREAS_OCULTAS'", [empresaId]);
+  const ocultas = String(oc?.valor || '').toUpperCase().split(/[,;]+/).map(x => x.trim()).filter(Boolean);
+  const visibles = AREAS.filter(t => (!t.opcional || conCat.indexOf(t.area) >= 0) && ocultas.indexOf(t.area) < 0).map(t => t.area);
+  return { email, conta, areas: conta ? visibles : visibles.filter(a => mias.indexOf(a) >= 0) };
 }
 export function exigirConta(a: Acceso) { if (!a.conta) throw new Error('Esta acción es solo para Contabilidad.'); }
 export function exigirArea(a: Acceso, area: string) { if (!a.conta && a.areas.indexOf(area) < 0) throw new Error('No tiene acceso al área ' + area + '.'); }
@@ -124,12 +130,27 @@ export async function inicio(q: Q, empresaId: number, a: Acceso) {
       vigentes: v.length, usd: v.reduce((s, x) => s + num(x.total_usd), 0), ves: v.reduce((s, x) => s + num(x.total_ves), 0), marcados: v.filter(x => x.liberar).length
     };
   });
-  const bit = a.conta ? await q('SELECT fecha, usuario, accion, detalle FROM bitacora WHERE empresa_id = $1 ORDER BY fecha DESC LIMIT 12', [empresaId]) : [];
   return {
     empresa: ctx.empresa, per: ctx.per, hoy, conta: a.conta, misAreas: a.areas, tasaCorp: ctx.tasaCorp, tasaBcv: ctx.tasaBcv,
-    asiento: String(ctx.cfg.SFL_ASIENTO || ''), periodoISO: iso(ctx.periodo).slice(0, 7), areas,
-    bitacora: bit.map(b => ({ t: new Date(b.fecha).getTime(), usuario: b.usuario, accion: b.accion, detalle: String(b.detalle).substring(0, 220) }))
+    asiento: String(ctx.cfg.SFL_ASIENTO || ''), periodoISO: iso(ctx.periodo).slice(0, 7), areas
   };
+}
+
+/** Bitácora de cambios de la casa (solo Contabilidad), con filtros: fechas, usuario, acción y texto libre. */
+export async function leerBitacora(q: Q, empresaId: number, a: Acceso, f: { desde?: string; hasta?: string; usuario?: string; accion?: string; texto?: string; limite?: number } = {}) {
+  exigirConta(a);
+  const w = ['empresa_id = $1'], v: unknown[] = [empresaId];
+  const add = (cond: string, val: unknown) => { v.push(val); w.push(cond.replace('?', '$' + v.length)); };
+  if (f.desde) add("fecha >= (?::date AT TIME ZONE 'America/Caracas')", f.desde);
+  if (f.hasta) add("fecha < ((?::date + 1) AT TIME ZONE 'America/Caracas')", f.hasta);
+  if (f.usuario) add('usuario = ?', f.usuario);
+  if (f.accion) add('accion = ?', f.accion);
+  if (f.texto) { v.push('%' + f.texto + '%'); w.push(`(detalle ILIKE $${v.length} OR accion ILIKE $${v.length})`); }
+  const lim = Math.min(Math.max(num(f.limite) || 300, 1), 2000);
+  const filas = await q(`SELECT fecha, usuario, accion, detalle FROM bitacora WHERE ${w.join(' AND ')} ORDER BY fecha DESC, id DESC LIMIT ${lim}`, v);
+  const usuarios = (await q('SELECT DISTINCT usuario FROM bitacora WHERE empresa_id = $1 ORDER BY 1', [empresaId])).map(r => r.usuario);
+  const acciones = (await q('SELECT DISTINCT accion FROM bitacora WHERE empresa_id = $1 ORDER BY 1', [empresaId])).map(r => r.accion);
+  return { filas: filas.map(b => ({ t: new Date(b.fecha).getTime(), usuario: b.usuario, accion: b.accion, detalle: String(b.detalle) })), usuarios, acciones, limite: lim };
 }
 
 /* ================================================================ carga por área */
@@ -144,10 +165,10 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   });
   return {
     area, porCC: tab.porCC, nit: tab.nit, conta: a.conta, opciones,
-    filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
+    filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4, nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
       cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], hoyD) })),
-    ccs: tab.porCC ? ctx.ccs.map(c => c.cc) : [],
-    ccsInfo: tab.porCC ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
+    ccs: ctx.ccs.map(c => c.cc),
+    ccsInfo: (tab.porCC || opciones.some(o => o.regla === 4)) ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
     terceros: tab.nit ? Object.keys(ctx.terceros).sort().map(n => ({ nit: n, nombre: ctx.terceros[n] })) : []
   };
 }
@@ -211,7 +232,7 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
 }
 function validar(ctx: Ctx, tab: { nit: boolean; porCC: boolean }, v: CambioCarga['valores']) {
   if (tab.nit && v.nit && !ctx.terceros[String(v.nit).trim().toUpperCase()]) throw new Error('el NIT ' + v.nit + ' no está registrado en Terceros.');
-  if (tab.porCC && v.cc && !ctx.ccValido[String(v.cc).trim()]) throw new Error('el centro de costo ' + v.cc + ' no existe.');
+  if (v.cc && !ctx.ccValido[String(v.cc).trim()]) throw new Error('el centro de costo ' + v.cc + ' no existe.');
 }
 
 /** Coloca en cada área los fijos y obligatorios del mes que falten (no duplica). */
@@ -248,10 +269,11 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       if (!fijo && !oblig && !delMesAnterior) continue;
       const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
       const obs = oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}: escriba el monto de ${per}`;
-      const ccs = tab.porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
+      const porCC = tab.porCC || reglaDe(it) === 4;   // los de «monto por centro de costo» traen una fila por centro en cualquier área
+      const ccs = porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
       for (const cc of ccs) {
         await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, monto, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [empresaId, tab.area, cod, cc, !tab.porCC && fijo && num(it['Monto fijo']) ? num(it['Monto fijo']) : null, obs, orden++, usuario]);
+          [empresaId, tab.area, cod, cc, !porCC && fijo && num(it['Monto fijo']) ? num(it['Monto fijo']) : null, obs, orden++, usuario]);
         n++;
       }
     }
@@ -280,8 +302,9 @@ async function centrosPara(q: Q, ctx: Ctx, empresaId: number, cod: string): Prom
 export async function completarCentros(q: Q, empresaId: number, a: Acceso, area: string) {
   exigirArea(a, area);
   const ctx = await contexto(q, empresaId), tab = tabDe(area);
-  if (!tab.porCC) throw new Error(area + ' no se carga por centro de costo.');
-  const filas = await q("SELECT codigo, cc FROM cargas WHERE empresa_id = $1 AND area = $2 AND estado <> 'ANULADO'", [empresaId, area]);
+  const filas = (await q("SELECT codigo, cc FROM cargas WHERE empresa_id = $1 AND area = $2 AND estado <> 'ANULADO'", [empresaId, area]))
+    .filter(f => tab.porCC || (ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4));
+  if (!filas.length) throw new Error(area + ': no hay apartados que se carguen por centro de costo.');
   const [mx] = await q('SELECT COALESCE(MAX(orden), 0) AS m FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, area]);
   let orden = num(mx.m) + 1, n = 0;
   for (const cod of [...new Set(filas.map(f => f.codigo))]) {
@@ -311,20 +334,22 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
   for (const tab of AREAS) {
     const filas = todas.filter(r => r.area === tab.area && r.codigo);
     filas.filter(r => r.estado === 'ANULADO').forEach(r => anulados.push(r));
+    // Por centro de costo: toda el área PERSONAL, y en cualquier área los apartados con regla 4 (monto por centro de costo).
+    const esCC = (r: any) => tab.porCC || (!!ctx.cat[r.codigo] && reglaDe(ctx.cat[r.codigo]) === 4);
     let pend = filas.filter(r => r.estado !== 'ANULADO');
-    if (tab.porCC) {
-      const conMonto: Record<string, boolean> = {};
-      const tieneMonto = (r: any) => r.monto !== null && num(r.monto) !== 0;   // los centros en blanco o en 0 no se toman en cuenta
-      pend.forEach(r => { if (tieneMonto(r)) conMonto[r.codigo] = true; });
-      pend = pend.filter(r => { if (!conMonto[r.codigo]) { if (sinMonto.indexOf(r.codigo) < 0) sinMonto.push(r.codigo); return false; } return tieneMonto(r); });
-    } else {
-      pend = pend.filter(r => { if (r.monto === null) { sinMonto.push(r.codigo); return false; } return true; });
-    }
-    const grupos: { id: string; filas: any[] }[] = [];
-    if (tab.porCC) {
-      const porCod: Record<string, { id: string; filas: any[] }> = {};
-      pend.forEach(r => { if (!porCod[r.codigo]) { porCod[r.codigo] = { id: r.codigo, filas: [] }; grupos.push(porCod[r.codigo]); } porCod[r.codigo].filas.push(r); });
-    } else pend.forEach(r => grupos.push({ id: r.codigo, filas: [r] }));
+    const conMonto: Record<string, boolean> = {};
+    const tieneMonto = (r: any) => r.monto !== null && num(r.monto) !== 0;   // los centros en blanco o en 0 no se toman en cuenta
+    pend.forEach(r => { if (esCC(r) && tieneMonto(r)) conMonto[r.codigo] = true; });
+    pend = pend.filter(r => {
+      if (esCC(r)) { if (!conMonto[r.codigo]) { if (sinMonto.indexOf(r.codigo) < 0) sinMonto.push(r.codigo); return false; } return tieneMonto(r); }
+      if (r.monto === null) { sinMonto.push(r.codigo); return false; } return true;
+    });
+    const grupos: { id: string; filas: any[]; cc: boolean }[] = [];
+    const porCod: Record<string, { id: string; filas: any[]; cc: boolean }> = {};
+    pend.forEach(r => {
+      if (!esCC(r)) { grupos.push({ id: r.codigo, filas: [r], cc: false }); return; }
+      if (!porCod[r.codigo]) { porCod[r.codigo] = { id: r.codigo, filas: [], cc: true }; grupos.push(porCod[r.codigo]); } porCod[r.codigo].filas.push(r);
+    });
     for (const g of grupos) {
       try {
         const it = ctx.cat[g.id];
@@ -332,10 +357,9 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
         if (!esSi(it['Activo'])) throw new Error('está inactivo en el catálogo.');
         const r4 = reglaDe(it) === 4;
         if (tab.porCC && !r4) throw new Error('no se carga por centro de costo; va en ' + areaDe(it) + '.');
-        if (!tab.porCC && !r4 && areaDe(it) !== tab.area) throw new Error('es del área ' + areaDe(it) + '.');
-        if (!tab.porCC && r4) throw new Error('se reparte por centro de costo; va en PERSONAL.');
+        if (!tab.porCC && areaDe(it) !== tab.area) throw new Error('es del área ' + areaDe(it) + '.');
         const r0 = g.filas[0];
-        const detalle = tab.porCC ? g.filas.map(r => ({ cc: String(r.cc || '').trim(), cuenta: String(r.cuenta_manual || '').trim(), monto: num(r.monto) })) : null;
+        const detalle = g.cc ? g.filas.map(r => ({ cc: String(r.cc || '').trim(), cuenta: String(r.cuenta_manual || '').trim(), monto: num(r.monto) })) : null;
         let nit = '';
         if (tab.nit) {
           nit = String(r0.nit || '').trim().toUpperCase();

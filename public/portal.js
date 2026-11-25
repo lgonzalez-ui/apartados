@@ -110,7 +110,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, bit: verBit, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -161,6 +161,7 @@ function encabezado() {
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
   $('#navCfg').style.display = S.admin ? '' : 'none';
+  $('#navBit').style.display = empsConta().length ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
   $('#hUser').textContent = S.usuario + (empsConta().length ? ' · Contabilidad' : '');
@@ -242,8 +243,6 @@ async function verInicio() {
       ${dc.map(d => `<tr data-emp="${esc(d.empresa)}"><td>${tag(d.empresa)}</td><td><input type="month" class="cPer" value="${esc(d.periodoISO)}"></td><td><input class="cAsi" value="${esc(d.asiento)}" placeholder="CG00003467"></td>
         <td><input class="cCorp" inputmode="decimal" value="${d.tasaCorp ? fmt(d.tasaCorp, 4) : ''}"></td><td><input class="cBcv" inputmode="decimal" value="${d.tasaBcv ? fmt(d.tasaBcv, 4) : ''}"></td></tr>`).join('')}
       </tbody></table></div><div class="row" style="margin-top:10px">${dc.length > 1 ? '<button class="btn" id="bCopiar">Copiar mes y tasas de la primera fila a todas</button>' : ''}<button class="btn pri" id="bCfg">Guardar datos del mes</button></div></div>`;
-    const bit = dc.flatMap(d => d.bitacora.map(b => Object.assign({ emp: d.empresa }, b))).sort((a, b) => b.t - a.t).slice(0, 14);
-    h += `<div class="sec card"><h3>Últimos movimientos</h3><table><tbody>${bit.map(b => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(b.t))}</td><td>${tag(b.emp)}</td><td><b>${esc(b.accion)}</b> <span class="muted">${esc(b.usuario)}</span><br>${esc(b.detalle)}</td></tr>`).join('') || '<tr><td class="muted">Sin movimientos.</td></tr>'}</tbody></table></div>`;
   }
   $('#v-inicio').innerHTML = h;
   $('#v-inicio').querySelectorAll('[data-carga]').forEach(b => b.onclick = () => { const [e, a] = b.dataset.carga.split('|'); S.cargaEmp = e; S.area = a; ir('carga'); });
@@ -287,10 +286,10 @@ function pintarCarga() {
     <h2>${tag(emp)} ${esc(d.area)}</h2>
     <p class="muted">Escriba el monto de cada apartado. Los marcados <span class="lock">Obligatorio</span> no se pueden quitar.${d.porCC ? ' En esta área cada apartado trae una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.' : ''}${d.nit ? ' El NIT del proveedor es obligatorio.' : ''}</p>
     <datalist id="dlCod">${opts.map(o => `<option value="${esc(o.cod)}">${esc(o.moneda)} · ${esc(o.cuenta)}</option>`).join('')}</datalist>
-    ${d.porCC ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
+    ${(d.ccsInfo || []).length ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
     ${d.nit ? `<datalist id="dlNit">${d.terceros.map(t => `<option value="${esc(t.nit)}">${esc(t.nombre)}</option>`).join('')}</datalist>` : ''}
     <div class="tw"><table><thead><tr><th>Apartado</th>${cols.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>`;
-  const fila = (f, k, nuevo) => {
+  const fila = (f, k, nuevo, cols) => {
     const ch = nuevo ? f : Object.assign({}, f, S.cambios[k] || {});
     const op = opts.find(o => o.cod === ch.codigo) || {};
     const lock = f.obligatorio && !d.conta && !nuevo;
@@ -308,20 +307,29 @@ function pintarCarga() {
     });
     return r + `<td class="muted">${esc(op.moneda || '')}</td><td>${lock ? '' : `<button class="btn sm" title="Quitar" data-quitar="${k}">✕</button>`}</td></tr>`;
   };
-  if (d.porCC) {
-    // Agrupado por apartado: encabezado con instrucciones y subtotal; los centros en el orden de la tabla de centros.
+  // Agrupado por apartado: encabezado con instrucciones y subtotal; los centros en el orden de la tabla de centros.
+  const grupoCC = (filas, cols) => {
     const ordenCC = c => { const i = (d.ccsInfo || []).findIndex(x => x.cc === c); return i < 0 ? 999 : i; };
-    [...new Set(d.filas.map(f => f.codigo))].forEach(cod => {
+    let h = '';
+    [...new Set(filas.map(f => f.codigo))].forEach(cod => {
       const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
       const tot = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
       const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
       h += `<tr class="grupo"><td colspan="${cols.length + 3}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}</span><div class="instr">${esc(instr)}</div></td></tr>`;
-      fs.forEach(f => h += fila(f, 'r' + f.id, false));
+      fs.forEach(f => h += fila(f, 'r' + f.id, false, cols));
     });
-  } else d.filas.forEach(f => h += fila(f, 'r' + f.id, false));
-  S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true));
+    return h;
+  };
+  // En áreas normales, los apartados de «monto por centro de costo» (regla 4) van aparte, con una fila por centro.
+  const filasCC = d.porCC ? [] : d.filas.filter(f => f.r4), filasN = d.porCC ? [] : d.filas.filter(f => !f.r4);
+  if (d.porCC) h += grupoCC(d.filas, cols);
+  else filasN.forEach(f => h += fila(f, 'r' + f.id, false, cols));
+  S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true, cols));
   if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 3}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
-  h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${d.porCC && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
+  h += `</tbody></table></div>`;
+  if (filasCC.length) h += `<h3 style="margin:18px 0 4px">Por centro de costo</h3><p class="muted">Estos apartados traen una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.</p>
+    <div class="tw"><table><thead><tr><th>Apartado</th>${COLS.porCC.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>${grupoCC(filasCC, COLS.porCC)}</tbody></table></div>`;
+  h += `<div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${(d.porCC || filasCC.length) && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
   v.querySelectorAll('input[data-k],select[data-k],textarea[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
   v.querySelectorAll('[data-quitar]').forEach(b => b.onclick = () => quitar(b.dataset.quitar));
@@ -1026,8 +1034,8 @@ async function lineasProv() {
   };
 }
 /* ---------- Recuperación PRISMA: real (desde la data de la oficina 01) y de estimados (desde el apartado de PRISMA) ---------- */
-const RC = { per: '', d: null, filas: null, info: '', puntuales: [], ajustes: { REAL: [], EST: [] }, prev: {} };
-const ajustesUsados = tipo => RC.ajustes[tipo].filter(x => x.usd && x.cuenta && x.cc);
+const RC = { per: '', d: null, filas: null, info: '', puntuales: [], ajustes: { REAL: [], EST: [] }, prev: {}, serv: {} };
+const ajustesUsados = tipo => (RC.ajustes[tipo] || []).filter(x => x.usd && x.cuenta && x.cc);
 const yaGenerada = tipo => RC.d && RC.d.generados.some(g => g.codigo === (tipo === 'REAL' ? 'RECUP PRISMA' : 'RECUP ESTIMADOS PRISMA') && g.estado !== 'ANULADO');
 const notaComp = tipo => yaGenerada(tipo) ? `<div class="msg info">La recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${esc(RC.per)} ya se generó. Lo que agregue aquí (${tipo === 'REAL' ? 'ajustes o gastos puntuales' : 'ajustes'}) sale como <b>complemento</b>: cuatro cargadores pequeños con la referencia «AJUSTE …», sin tocar lo ya generado. Para rehacerla completa, anule sus cargadores en Cargadores SFL.</div>` : '';
 function tablaAjustes(tipo) {
@@ -1048,6 +1056,12 @@ async function verRecup() {
   if (!S.emps.some(e => e.empresa === 'PRISMA' && e.conta)) { v.innerHTML = '<div class="card empty">Esta sección es para Contabilidad de PRISMA.</div>'; return; }
   RC.d = await call('PRISMA', 'recupDatos', RC.per || ''); RC.per = RC.d.per;
   pintarRecup();
+}
+const servUsados = () => Object.entries(RC.serv).map(([casa, x]) => ({ casa, venta: x.venta || '', baseVes: x.baseVes || '' }));
+function tablaServ(p) {
+  return `<div class="tw" style="margin-top:8px"><table><thead><tr><th>Casa</th><th class="num">Venta $</th><th class="num">%</th><th class="num">Prestado $</th><th class="num">Base Bs</th><th class="num">%</th><th class="num">Admin. Bs</th><th class="num">Tasa BCV</th><th class="num">Admin. $</th></tr></thead><tbody>
+    ${(p.calc || []).map(c => `<tr><td>${tag(c.casa)}</td><td class="num">${fmt(c.venta)}</td><td class="num">${fmt(c.pctPrestado, 2)}</td><td class="num"><b>${fmt(c.prestadoUsd)}</b></td><td class="num">${fmt(c.baseVes)}${!c.hayRecup && !c.baseVes ? ' <span class="pill p-amber">sin recuperación</span>' : ''}</td><td class="num">${fmt(c.pctAdmin, 2)}</td><td class="num">${fmt(c.adminVes)}</td><td class="num">${fmt(c.bcv, 4)}</td><td class="num"><b>${fmt(c.adminUsd)}</b></td></tr>`).join('')}
+    </tbody></table></div>`;
 }
 function tablaPrevia(p, tipo) {
   if (!p) return '';
@@ -1093,11 +1107,20 @@ function pintarRecup() {
       <div class="row" style="margin-top:8px"><span style="flex:1"></span><button class="btn" id="rcPrevEst">Ver cálculo</button></div>
       <div id="rcPrevE">${tablaPrevia(RC.prev.EST, 'EST')}</div></div>
 
+    <div class="card sec"><h3>3. Servicios de PRISMA a las casas · ${esc(RC.per)}</h3>
+      <p class="muted"><b>Servicio prestado</b> = venta del mes en $ × el % de cada casa. <b>Servicio administrativo</b> = ${fmt(P.servAdminPct * 100, 2)} % de la recuperación real en Bs (la ya generada en ${esc(RC.per)}), dividido entre la tasa BCV de cierre de la casa. Van a ${esc(P.ctaServPrest)} y ${esc(P.ctaServAdmin)} contra ${esc(P.servContra)}, centro ${esc(P.servCC)}${P.pServCobrar ? `; en PRISMA, ${esc(P.pServCobrar)} (RIF de la casa) contra ${esc(P.pServCtaAdmin)} y ${esc(P.pServCtaPrest)}` : ''}. Genérelo después de la recuperación real.</p>
+      <div class="tw"><table><thead><tr><th>Casa</th><th class="num">Venta del mes $</th><th class="num">% prestado</th><th class="num">Base admin. Bs <span class="muted">(vacío = la recuperación generada)</span></th></tr></thead><tbody>
+      ${P.casas.map(c => { const x = RC.serv[c.codigo] || {}; return `<tr data-sv="${esc(c.codigo)}"><td>${tag(c.codigo)}</td><td class="num"><input class="monto" data-sk="venta" inputmode="decimal" value="${x.venta ? fmt(x.venta) : ''}" placeholder="0,00"></td>
+        <td class="num">${fmt((P.servPrestPct[c.codigo] || 0) * 100, 2)} %</td><td class="num"><input class="monto" data-sk="baseVes" inputmode="decimal" value="${x.baseVes ? fmt(x.baseVes) : ''}" placeholder="automático"></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><span style="flex:1"></span><button class="btn" id="rcPrevServ">Ver cálculo</button></div>
+      <div id="rcPrevS">${RC.prev.SERV ? tablaServ(RC.prev.SERV) + tablaPrevia(RC.prev.SERV, 'SERV') : ''}</div></div>
+
     <div class="card sec"><h3>Generado en ${esc(RC.per)}</h3>
       <div class="tw"><table><thead><tr><th>Casa</th><th>ID</th><th>Apartado</th><th>Referencia</th><th class="num">$</th><th>Estado</th><th>Cargador</th></tr></thead><tbody>
       ${d.generados.map(g => `<tr><td>${tag(g.casa)}</td><td>${esc(g.id)}</td><td>${esc(g.codigo)}</td><td>${esc(g.ref)}</td><td class="num">${fmt(g.usd)}</td><td>${esc(g.estado)}${g.anulado ? ' <span class="pill p-red">anulado en SFL</span>' : ''}</td><td class="links">${g.asientoId ? descarga({ id: g.asientoId, numero: g.asiento }) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nada generado en este mes.</td></tr>'}
       </tbody></table></div></div>`;
-  $('#rcMes').onchange = e => { RC.per = e.target.value; RC.filas = null; RC.info = ''; RC.prev = {}; RC.ajustes = { REAL: [], EST: [] }; verRecup().catch(fallo); };
+  $('#rcMes').onchange = e => { RC.per = e.target.value; RC.filas = null; RC.info = ''; RC.prev = {}; RC.serv = {}; RC.ajustes = { REAL: [], EST: [] }; verRecup().catch(fallo); };
   $('#rcCfg').onclick = ev => { ev.preventDefault(); S.emp = 'PRISMA'; ir('cfg'); };
   $('#rcArch').onchange = e => { const f = e.target.files[0]; if (f) leerDataRecup(f).catch(fallo); };
   $('#rcAddP').onclick = () => { RC.puntuales.push({ casa: P.casas[0] ? P.casas[0].codigo : '', desc: '', cuenta: '', cc: '', usd: '', ves: '' }); pintarRecup(); };
@@ -1116,17 +1139,19 @@ function pintarRecup() {
     previaRecup('REAL').catch(fallo);
   };
   $('#rcPrevEst').onclick = () => previaRecup('EST').catch(fallo);
+  v.querySelectorAll('[data-sv] [data-sk]').forEach(i => i.onchange = () => { const c = i.closest('[data-sv]').dataset.sv; (RC.serv[c] = RC.serv[c] || {})[i.dataset.sk] = i.value.trim() === '' ? '' : parseNum(i.value); RC.prev.SERV = null; $('#rcPrevS').innerHTML = ''; });
+  $('#rcPrevServ').onclick = () => previaRecup('SERV').catch(fallo);
   v.querySelectorAll('[data-rgen]').forEach(b => b.onclick = () => generarRecup(b.dataset.rgen).catch(fallo));
 }
 async function previaRecup(tipo) {
-  RC.prev[tipo] = await call('PRISMA', 'recupPrevia', tipo, RC.per, tipo === 'REAL' ? (RC.filas || []) : [], tipo === 'REAL' ? RC.puntuales.filter(p => p.usd || p.ves) : [], ajustesUsados(tipo), yaGenerada(tipo));
-  pintarRecup(); const el = $(tipo === 'REAL' ? '#rcPrevR' : '#rcPrevE'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  RC.prev[tipo] = await call('PRISMA', 'recupPrevia', tipo, RC.per, tipo === 'REAL' ? (RC.filas || []) : tipo === 'SERV' ? servUsados() : [], tipo === 'REAL' ? RC.puntuales.filter(p => p.usd || p.ves) : [], ajustesUsados(tipo), yaGenerada(tipo));
+  pintarRecup(); const el = $(tipo === 'REAL' ? '#rcPrevR' : tipo === 'SERV' ? '#rcPrevS' : '#rcPrevE'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 async function generarRecup(tipo) {
   const p = RC.prev[tipo]; const n = p.prisma.length + p.casas.length;
-  if (!confirm(`¿Generar la recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${RC.per}? Se crean ${n} cargador(es) (PRISMA y cada casa), cada uno con el próximo número de asiento de su casa.`)) return;
-  const r = await call('PRISMA', 'recupGenerar', tipo, RC.per, tipo === 'REAL' ? (RC.filas || []) : [], tipo === 'REAL' ? RC.puntuales.filter(x => x.usd || x.ves) : [], ajustesUsados(tipo), !!p.complemento);
-  RC.prev[tipo] = null; RC.ajustes[tipo] = []; if (tipo === 'REAL') RC.puntuales = [];
+  if (!confirm(`¿Generar ${tipo === 'SERV' ? 'los servicios de PRISMA' : 'la recuperación ' + (tipo === 'REAL' ? 'real' : 'de estimados')} de ${RC.per}? Se crean ${n} cargador(es) (PRISMA y cada casa), cada uno con el próximo número de asiento de su casa.`)) return;
+  const r = await call('PRISMA', 'recupGenerar', tipo, RC.per, tipo === 'REAL' ? (RC.filas || []) : tipo === 'SERV' ? servUsados() : [], tipo === 'REAL' ? RC.puntuales.filter(x => x.usd || x.ves) : [], ajustesUsados(tipo), !!p.complemento);
+  RC.prev[tipo] = null; if (RC.ajustes[tipo]) RC.ajustes[tipo] = []; if (tipo === 'REAL') RC.puntuales = []; if (tipo === 'SERV') RC.serv = {};
   await verRecup(); msg(r.mensaje);
 }
 function cargarXlsxLib() {
@@ -1256,4 +1281,30 @@ async function verCfg() {
 window.addEventListener('beforeunload', e => { if ((vista === 'carga' && hayCambios()) || (vista === 'dist' && distSucio())) { e.preventDefault(); e.returnValue = ''; } });
 function esperar() { if (window.__rpc) arrancar().catch(fallo); else window.__alListo = () => arrancar().catch(fallo); }
 esperar();
+
+/* ================= BITÁCORA ================= */
+const BT = { f: { desde: '', hasta: '', usuario: '', accion: '', texto: '' } };
+async function verBit() {
+  const emps = empsVista().filter(e => empsConta().indexOf(e) >= 0);
+  const v = $('#v-bit');
+  if (!emps.length) { v.innerHTML = '<div class="card empty">La bitácora es solo para Contabilidad.</div>'; return; }
+  const rs = await callAll('bitacora', emps, BT.f);
+  const filas = rs.filter(x => x.r).flatMap(x => x.r.filas.map(b => Object.assign({ emp: x.emp }, b))).sort((a, b) => b.t - a.t);
+  const usuarios = [...new Set(rs.filter(x => x.r).flatMap(x => x.r.usuarios))].sort(), acciones = [...new Set(rs.filter(x => x.r).flatMap(x => x.r.acciones))].sort();
+  const lim = rs.find(x => x.r) ? rs.find(x => x.r).r.limite : 300, F = BT.f;
+  const sel = (id, lista, val, todos) => `<select id="${id}"><option value="">${todos}</option>${lista.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  v.innerHTML = `<h2>Bitácora de cambios</h2><p class="muted">Todo lo que se hace en la herramienta: quién, cuándo y qué cambió. Solo la ve Contabilidad.</p>
+    <div class="card"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
+      <label>Desde<br><input type="date" id="btDesde" value="${esc(F.desde)}"></label><label>Hasta<br><input type="date" id="btHasta" value="${esc(F.hasta)}"></label>
+      <label>Usuario<br>${sel('btUsu', usuarios, F.usuario, 'Todos')}</label><label>Acción<br>${sel('btAcc', acciones, F.accion, 'Todas')}</label>
+      <label style="flex:1;min-width:200px">Buscar texto<br><input id="btTxt" value="${esc(F.texto)}" placeholder="código, cuenta, ID…" style="width:100%"></label>
+      <button class="btn pri" id="btBus">Buscar</button><button class="btn" id="btLim">Limpiar</button></div></div>
+    <p class="muted" style="margin:10px 0 4px">${filas.length} movimiento(s)${filas.length >= lim ? ' · se muestran los ' + lim + ' más recientes de cada casa: use los filtros para ver más atrás' : ''}</p>
+    <div class="tw"><table><thead><tr><th>Fecha</th><th>Casa</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
+    ${filas.map(b => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(b.t))}</td><td>${tag(b.emp)}</td><td>${esc(b.usuario)}</td><td><b>${esc(b.accion)}</b></td><td style="white-space:pre-wrap">${esc(b.detalle)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin movimientos con esos filtros.</td></tr>'}
+    </tbody></table></div>`;
+  const leer = () => { BT.f = { desde: $('#btDesde').value, hasta: $('#btHasta').value, usuario: $('#btUsu').value, accion: $('#btAcc').value, texto: $('#btTxt').value.trim() }; verBit().catch(fallo); };
+  $('#btBus').onclick = leer; $('#btTxt').onkeydown = e => { if (e.key === 'Enter') leer(); };
+  $('#btLim').onclick = () => { BT.f = { desde: '', hasta: '', usuario: '', accion: '', texto: '' }; verBit().catch(fallo); };
+}
 })();
