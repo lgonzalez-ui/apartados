@@ -268,12 +268,15 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
       if (!fijo && !oblig && !delMesAnterior) continue;
       const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
-      const obs = oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}: escriba el monto de ${per}`;
+      // Todo se coloca SIN monto (para no generar nada por error): el monto fijo y lo del mes anterior van como referencia en Observaciones.
+      const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const obs = (oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}`)
+        + (mf ? ` · monto fijo ${mon}${fmtM(mf)}` : ant && (ant.usd || ant.ves) && (oblig || fijo) ? ` · en ${perAnt}: ${monAnt}` : '') + `: escriba el monto de ${per}`;
       const porCC = tab.porCC || reglaDe(it) === 4;   // los de «monto por centro de costo» traen una fila por centro en cualquier área
       const ccs = porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
       for (const cc of ccs) {
         await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, monto, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [empresaId, tab.area, cod, cc, !porCC && fijo && num(it['Monto fijo']) ? num(it['Monto fijo']) : null, obs, orden++, usuario]);
+          [empresaId, tab.area, cod, cc, null, obs, orden++, usuario]);
         n++;
       }
     }
