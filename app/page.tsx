@@ -29,6 +29,7 @@ export default async function Inicio() {
           <button data-v="vig">Vigentes y liberación</button>
           <button data-v="conta" id="navConta" style={{ display: 'none' }}>Contabilidad</button>
           <button data-v="prov" id="navProv" style={{ display: 'none' }}>Provisión semanal</button>
+          <button data-v="recup" id="navRecup" style={{ display: 'none' }}>Recuperación PRISMA</button>
           <button data-v="carg">Cargadores SFL</button>
           <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
           <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>Configuración</button>
@@ -52,6 +53,7 @@ export default async function Inicio() {
           <section id="v-vig" hidden></section>
           <section id="v-conta" hidden></section>
           <section id="v-prov" hidden></section>
+          <section id="v-recup" hidden></section>
           <section id="v-carg" hidden></section>
           <section id="v-dist" hidden></section>
           <section id="v-cfg" hidden></section>

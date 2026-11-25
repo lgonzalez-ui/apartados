@@ -110,7 +110,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -159,6 +159,7 @@ function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
+  $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
   $('#navCfg').style.display = S.admin ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
@@ -638,7 +639,7 @@ async function verCarg() {
   $('#v-carg').innerHTML = `<h2>Cargadores SFL</h2><p class="muted">Del más reciente al más antiguo. Cada archivo se arma al momento con las líneas guardadas del asiento.</p>
     <div class="tw"><table><thead><tr><th>Fecha</th><th>Casa</th><th>Asiento</th><th>Tipo</th><th>Mes</th><th class="num">Líneas</th><th class="num">Débitos $</th><th class="num">Débitos Bs</th><th>Generado por</th><th></th></tr></thead><tbody>
     ${fs.map(a => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(a.t))}</td><td>${tag(a.emp)}</td><td><b>${esc(a.numero)}</b></td><td>${esc(a.tipo)}${a.anulado ? ' <span class="pill p-red" title="' + esc(a.anulacion) + '">Anulado en SFL</span>' : ''}</td><td>${esc(a.per)}</td>
-      <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${a.tipo === 'LIBERACION' && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
+      <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${(a.tipo === 'LIBERACION' || a.tipo === 'RECUPERACION') && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
     </tbody></table></div>`;
   $('#v-carg').querySelectorAll('[data-anul]').forEach(b => b.onclick = async () => {
     const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
@@ -1023,6 +1024,141 @@ async function lineasProv() {
     const txt = '﻿' + ['Rubro;Cuenta;Centro de costo;NIT;Débito $;Crédito $;Fuente;Referencia'].concat(filas.map(l => [c(l.rubro), c(l.cuenta), c(l.cc), c(l.nit), n(l.dUSD), n(l.cUSD), c(l.fuente), c(l.ref)].join(';'))).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = `Provision_semanal_S${d.semana}_${PV.casa}_${d.per}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
+}
+/* ---------- Recuperación PRISMA: real (desde la data de la oficina 01) y de estimados (desde el apartado de PRISMA) ---------- */
+const RC = { per: '', d: null, filas: null, info: '', puntuales: [], ajustes: { REAL: [], EST: [] }, prev: {} };
+const ajustesUsados = tipo => RC.ajustes[tipo].filter(x => x.usd && x.cuenta && x.cc);
+const yaGenerada = tipo => RC.d && RC.d.generados.some(g => g.codigo === (tipo === 'REAL' ? 'RECUP PRISMA' : 'RECUP ESTIMADOS PRISMA') && g.estado !== 'ANULADO');
+const notaComp = tipo => yaGenerada(tipo) ? `<div class="msg info">La recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${esc(RC.per)} ya se generó. Lo que agregue aquí (${tipo === 'REAL' ? 'ajustes o gastos puntuales' : 'ajustes'}) sale como <b>complemento</b>: cuatro cargadores pequeños con la referencia «AJUSTE …», sin tocar lo ya generado. Para rehacerla completa, anule sus cargadores en Cargadores SFL.</div>` : '';
+function tablaAjustes(tipo) {
+  const P = RC.d.params, xs = RC.ajustes[tipo];
+  return `<h4 style="margin:14px 0 6px">Ajustes manuales <span class="muted" style="font-weight:400">(para que el saldo quede igual a Contabilidad: se suman a la data en PRISMA y en las casas; use negativo para restar)</span></h4>
+    <div class="tw"><table><thead><tr><th>Cuenta (de PRISMA)</th><th>Centro de costo</th><th>Reparto</th><th class="num">Monto $</th><th class="num">Monto Bs (opcional)</th><th>Motivo</th><th></th></tr></thead><tbody>
+    ${xs.map((x, i) => `<tr data-ai="${i}" data-at="${tipo}"><td><input data-ak="cuenta" value="${esc(x.cuenta)}" placeholder="7.1.3.22.1.001"></td><td><input data-ak="cc" value="${esc(x.cc)}" placeholder="01.01.080.01"></td>
+      <td><select data-ak="casa"><option value="">Según porcentajes</option>${P.casas.map(c => `<option ${c.codigo === x.casa ? 'selected' : ''}>${esc(c.codigo)}</option>`).join('')}</select></td>
+      <td class="num"><input class="monto" data-ak="usd" inputmode="decimal" value="${x.usd ? fmt(x.usd) : ''}" placeholder="-4,11"></td><td class="num"><input class="monto" data-ak="ves" inputmode="decimal" value="${x.ves !== '' && x.ves != null ? fmt(x.ves) : ''}" placeholder="a la tasa de la data"></td>
+      <td><input data-ak="nota" value="${esc(x.nota || '')}" placeholder="ej. error restado en SEP"></td><td><button class="btn sm danger" data-adel="${i}" data-at="${tipo}">Quitar</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sin ajustes.</td></tr>'}
+    </tbody></table></div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-aadd="${tipo}">+ Agregar ajuste</button></div>`;
+}
+const MES3 = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OCT', 'NOV', 'DIC'];
+function mesesAtras(per, n) { const m = MES3.indexOf(per.slice(0, 3)), y = 2000 + +per.slice(-2), out = []; for (let i = 0; i < n; i++) { const d = new Date(y, m - i, 1); out.push(MES3[d.getMonth()] + '.' + String(d.getFullYear()).slice(-2)); } return out; }
+async function verRecup() {
+  const v = $('#v-recup');
+  if (!S.emps.some(e => e.empresa === 'PRISMA' && e.conta)) { v.innerHTML = '<div class="card empty">Esta sección es para Contabilidad de PRISMA.</div>'; return; }
+  RC.d = await call('PRISMA', 'recupDatos', RC.per || ''); RC.per = RC.d.per;
+  pintarRecup();
+}
+function tablaPrevia(p, tipo) {
+  if (!p) return '';
+  const ok = x => x.cuadra ? '<span class="pill p-green">cuadra</span>' : '<span class="pill p-red">no cuadra</span>';
+  const det = (ls, signo) => `<details><summary class="muted">por cuenta</summary>${ls.map(c => `<div class="muted" style="white-space:nowrap">${esc(c.cuenta)} · $ ${fmt(c.usd)}</div>`).join('')}</details>`;
+  const bloqueado = !p.complemento && p.yaGenerado && p.yaGenerado.length;
+  return `${p.complemento ? '<div class="msg info"><b>Complemento:</b> solo los ajustes y gastos puntuales, con referencia «AJUSTE …».</div>' : ''}${bloqueado ? `<div class="msg err">Ya se generó en ${esc(RC.per)}: ${p.yaGenerado.map(esc).join(', ')}. Para rehacerla, anule esos cargadores en SFL y márquelos en Cargadores SFL.</div>` : ''}
+    ${p.avisos.length ? `<div class="msg info">${p.avisos.map(esc).join('<br>')}</div>` : ''}
+    <div class="tw"><table><thead><tr><th>Dónde</th><th>Apartado</th><th>Referencia</th><th class="num">Líneas</th><th class="num">Total $</th><th class="num">Total Bs</th><th></th><th>Cuentas</th></tr></thead><tbody>
+    ${p.prisma.map(x => `<tr><td>${tag('PRISMA')}</td><td>Por cobrar a ${esc(x.casa)}</td><td>${esc(x.ref)}</td><td class="num">${x.lineas}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td><td>${ok(x)}</td><td>${det(x.porCuenta)}</td></tr>`).join('')}
+    ${p.casas.flatMap(c => c.aps.map(x => `<tr><td>${tag(c.casa)}</td><td>${esc(x.codigo)}</td><td>${esc(x.ref)}</td><td class="num">${x.lineas}</td><td class="num">${fmt(x.usd)}</td><td class="num">${fmt(x.ves)}</td><td>${ok(x)}</td><td>${det(x.porCuenta)}</td></tr>`)).join('')}
+    </tbody></table></div>
+    <div class="row" style="margin-top:10px"><span style="flex:1"></span><button class="btn pri" data-rgen="${tipo}" ${bloqueado ? 'disabled' : ''}>${p.complemento ? 'Generar complemento' : 'Generar cargadores'}</button></div>`;
+}
+function pintarRecup() {
+  const d = RC.d, P = d.params, v = $('#v-recup');
+  const meses = mesesAtras(d.perActual, 6);
+  const pts = RC.puntuales;
+  v.innerHTML = `<div class="sec"><h2>${tag('PRISMA')} Recuperación de gastos a las casas</h2>
+    <p class="muted">PRISMA recupera los gastos de la oficina 01 y cada casa los registra como apartado. Se generan a la vez el cargador de PRISMA y el de cada casa; luego cada casa libera lo suyo cuando PRISMA facture.</p>
+    <div class="row"><label class="muted">Mes</label><select id="rcMes">${meses.map(m => `<option ${m === RC.per ? 'selected' : ''}>${m}</option>`).join('')}</select>
+      <span class="muted">Casas: ${P.casas.map(c => esc(c.codigo) + ' ' + Math.round((P.pct[c.codigo] || 0) * 100) + ' %').join(' · ')} · cuentas separadas en las casas: ${esc(P.separadas.join(', '))} · resto a ${esc(P.resto)} <a href="#" id="rcCfg">(cambiar)</a></span></div></div>
+
+    <div class="card sec"><h3>1. Recuperación de gastos reales · ${esc(RC.per)}</h3>
+      ${notaComp('REAL')}
+      <p class="muted">Elija el archivo de facturación vinculado (Excel). Su navegador lee solo la hoja «DATOS OF.01», toma el mes ${esc(d.mesDato)} y los TIPO ${esc(P.tipos.join(', '))}, y envía las sumas por cuenta y centro de costo.</p>
+      <div class="row"><input type="file" id="rcArch" accept=".xlsx,.xlsm"><span id="rcInfo" class="${RC.filas ? '' : 'muted'}">${RC.filas ? '<b>Data cargada:</b> ' + esc(RC.info) : 'Aún no ha elegido el archivo.'}</span></div>
+      <h4 style="margin:14px 0 6px">Gastos puntuales <span class="muted" style="font-weight:400">(ej. IMPROFUEGO: un cargo solo a una casa; va como otro apartado en esa casa. Escriba el monto en $, en Bs o en ambos: el que falte se calcula a tasa BCV)</span></h4>
+      <div class="tw"><table><thead><tr><th>Casa</th><th>Descripción</th><th>Cuenta</th><th>Centro de costo</th><th class="num">Monto $</th><th class="num">Monto Bs</th><th></th></tr></thead><tbody>
+      ${pts.map((x, i) => `<tr data-pi="${i}"><td><select data-pk="casa">${P.casas.map(c => `<option ${c.codigo === x.casa ? 'selected' : ''}>${esc(c.codigo)}</option>`).join('')}</select></td>
+        <td><input data-pk="desc" value="${esc(x.desc)}" placeholder="IMPROFUEGO SIST.CONTRA INCENDIO"></td><td><input data-pk="cuenta" value="${esc(x.cuenta)}" placeholder="7.1.3.11.1.900"></td>
+        <td><input data-pk="cc" value="${esc(x.cc)}" placeholder="01.01.089.01"></td><td class="num"><input class="monto" data-pk="usd" inputmode="decimal" value="${x.usd ? fmt(x.usd) : ''}"></td><td class="num"><input class="monto" data-pk="ves" inputmode="decimal" value="${x.ves ? fmt(x.ves) : ''}" placeholder="a tasa BCV"></td><td><button class="btn sm danger" data-pdel="${i}">Quitar</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sin gastos puntuales.</td></tr>'}
+      </tbody></table></div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="rcAddP">+ Agregar gasto puntual</button></div>
+      ${tablaAjustes('REAL')}
+      <div class="row" style="margin-top:8px"><span style="flex:1"></span><button class="btn" id="rcPrevReal">Ver cálculo</button></div>
+      <div id="rcPrevR">${tablaPrevia(RC.prev.REAL, 'REAL')}</div></div>
+
+    <div class="card sec"><h3>2. Recuperación de estimados · ${esc(RC.per)}</h3>
+      ${notaComp('EST')}
+      <p class="muted">Sale del apartado de ${esc(RC.per)} de PRISMA que ya está en la herramienta (gastos de centros 01, sin ${esc(P.excluirEst.join(', '))}), repartido según los porcentajes. Genérelo cuando el apartado del mes de PRISMA esté listo. No hay que subir nada.</p>
+      ${tablaAjustes('EST')}
+      <div class="row" style="margin-top:8px"><span style="flex:1"></span><button class="btn" id="rcPrevEst">Ver cálculo</button></div>
+      <div id="rcPrevE">${tablaPrevia(RC.prev.EST, 'EST')}</div></div>
+
+    <div class="card sec"><h3>Generado en ${esc(RC.per)}</h3>
+      <div class="tw"><table><thead><tr><th>Casa</th><th>ID</th><th>Apartado</th><th>Referencia</th><th class="num">$</th><th>Estado</th><th>Cargador</th></tr></thead><tbody>
+      ${d.generados.map(g => `<tr><td>${tag(g.casa)}</td><td>${esc(g.id)}</td><td>${esc(g.codigo)}</td><td>${esc(g.ref)}</td><td class="num">${fmt(g.usd)}</td><td>${esc(g.estado)}${g.anulado ? ' <span class="pill p-red">anulado en SFL</span>' : ''}</td><td class="links">${g.asientoId ? descarga({ id: g.asientoId, numero: g.asiento }) : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">Nada generado en este mes.</td></tr>'}
+      </tbody></table></div></div>`;
+  $('#rcMes').onchange = e => { RC.per = e.target.value; RC.filas = null; RC.info = ''; RC.prev = {}; RC.ajustes = { REAL: [], EST: [] }; verRecup().catch(fallo); };
+  $('#rcCfg').onclick = ev => { ev.preventDefault(); S.emp = 'PRISMA'; ir('cfg'); };
+  $('#rcArch').onchange = e => { const f = e.target.files[0]; if (f) leerDataRecup(f).catch(fallo); };
+  $('#rcAddP').onclick = () => { RC.puntuales.push({ casa: P.casas[0] ? P.casas[0].codigo : '', desc: '', cuenta: '', cc: '', usd: '', ves: '' }); pintarRecup(); };
+  v.querySelectorAll('[data-pdel]').forEach(b => b.onclick = () => { RC.puntuales.splice(+b.dataset.pdel, 1); RC.prev.REAL = null; pintarRecup(); });
+  v.querySelectorAll('[data-pi] [data-pk]').forEach(i => i.onchange = () => { const x = RC.puntuales[+i.closest('[data-pi]').dataset.pi], k = i.dataset.pk; x[k] = k === 'usd' || k === 'ves' ? (i.value.trim() === '' ? '' : parseNum(i.value)) : i.value.trim().toUpperCase(); RC.prev.REAL = null; $('#rcPrevR').innerHTML = ''; });
+  v.querySelectorAll('[data-aadd]').forEach(b => b.onclick = () => { RC.ajustes[b.dataset.aadd].push({ cuenta: '', cc: '', casa: '', usd: 0, ves: '', nota: '' }); RC.prev[b.dataset.aadd] = null; pintarRecup(); });
+  v.querySelectorAll('[data-adel]').forEach(b => b.onclick = () => { RC.ajustes[b.dataset.at].splice(+b.dataset.adel, 1); RC.prev[b.dataset.at] = null; pintarRecup(); });
+  v.querySelectorAll('[data-ai] [data-ak]').forEach(i => i.onchange = () => {
+    const tr = i.closest('[data-ai]'), t = tr.dataset.at, x = RC.ajustes[t][+tr.dataset.ai], k = i.dataset.ak;
+    x[k] = k === 'usd' ? (parseNum(i.value) || 0) : k === 'ves' ? (i.value.trim() === '' ? '' : parseNum(i.value)) : k === 'nota' ? i.value.trim() : i.value.trim().toUpperCase();
+    RC.prev[t] = null; $(t === 'REAL' ? '#rcPrevR' : '#rcPrevE').innerHTML = '';
+  });
+  $('#rcPrevReal').onclick = () => {
+    if (yaGenerada('REAL')) { if (!ajustesUsados('REAL').length && !RC.puntuales.some(p => p.usd || p.ves)) { msg('La recuperación real de ' + RC.per + ' ya se generó. Agregue un ajuste o un gasto puntual para generar un complemento.', 'err'); return; } }
+    else if (!RC.filas) { msg('Primero elija el archivo de facturación vinculado del mes (arriba, en «Elegir archivo»). Los ajustes se suman a esa data.', 'err'); return; }
+    previaRecup('REAL').catch(fallo);
+  };
+  $('#rcPrevEst').onclick = () => previaRecup('EST').catch(fallo);
+  v.querySelectorAll('[data-rgen]').forEach(b => b.onclick = () => generarRecup(b.dataset.rgen).catch(fallo));
+}
+async function previaRecup(tipo) {
+  RC.prev[tipo] = await call('PRISMA', 'recupPrevia', tipo, RC.per, tipo === 'REAL' ? (RC.filas || []) : [], tipo === 'REAL' ? RC.puntuales.filter(p => p.usd || p.ves) : [], ajustesUsados(tipo), yaGenerada(tipo));
+  pintarRecup(); const el = $(tipo === 'REAL' ? '#rcPrevR' : '#rcPrevE'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+async function generarRecup(tipo) {
+  const p = RC.prev[tipo]; const n = p.prisma.length + p.casas.length;
+  if (!confirm(`¿Generar la recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${RC.per}? Se crean ${n} cargador(es) (PRISMA y cada casa), cada uno con el próximo número de asiento de su casa.`)) return;
+  const r = await call('PRISMA', 'recupGenerar', tipo, RC.per, tipo === 'REAL' ? (RC.filas || []) : [], tipo === 'REAL' ? RC.puntuales.filter(x => x.usd || x.ves) : [], ajustesUsados(tipo), !!p.complemento);
+  RC.prev[tipo] = null; RC.ajustes[tipo] = []; if (tipo === 'REAL') RC.puntuales = [];
+  await verRecup(); msg(r.mensaje);
+}
+function cargarXlsxLib() {
+  if (window.XLSX) return Promise.resolve();
+  return new Promise((ok, mal) => { const s = document.createElement('script'); s.src = '/vendor/xlsx-0.18.5.min.js'; s.onload = ok; s.onerror = () => mal(new Error('No se pudo cargar el lector de Excel.')); document.head.appendChild(s); });
+}
+async function leerDataRecup(f) {
+  const P = RC.d.params; $('#rcInfo').textContent = 'Leyendo ' + f.name + ' (' + Math.round(f.size / 1048576) + ' MB)…'; cargando(1);
+  try {
+    await cargarXlsxLib();
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', sheets: ['DATOS OF.01'], dense: true, cellFormula: false, cellHTML: false, cellText: false });
+    const ws = wb.Sheets['DATOS OF.01']; if (!ws) throw new Error('El archivo no tiene la hoja «DATOS OF.01».');
+    const filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+    const h = (filas[0] || []).map(x => String(x == null ? '' : x).trim().toUpperCase()), ix = k => h.indexOf(k);
+    const iC = ix('CUENTA_CONTABLE'), iCC = ix('CENTRO_COSTO'), iM = ix('AÑO_MES'), iT = ix('TIPO');
+    if ([iC, iCC, iM, iT].some(i => i < 0)) throw new Error('A la hoja «DATOS OF.01» le falta alguna columna: CUENTA_CONTABLE, CENTRO_COSTO, AÑO_MES o TIPO.');
+    const cols = P.casas.map(c => ({ c: c.codigo, bs: ix(c.codigo + ' BS'), us: ix(c.codigo + ' $') }));
+    const faltan = cols.filter(x => x.bs < 0 || x.us < 0).map(x => x.c); if (faltan.length) throw new Error('No encuentro las columnas «' + faltan[0] + ' BS» y «' + faltan[0] + ' $» en la data.');
+    const g = new Map(); let n = 0, usadas = 0; const tot = {};
+    for (let i = 1; i < filas.length; i++) {
+      const r = filas[i]; if (!r || r[iC] == null) continue; n++;
+      if (String(r[iM]).slice(0, 7) !== RC.d.mesDato || P.tipos.indexOf(String(r[iT] || '').trim().toUpperCase()) < 0) continue;
+      usadas++; const k = r[iC] + '|' + r[iCC];
+      const x = g.get(k) || { cuenta: String(r[iC]).trim(), cc: String(r[iCC]).trim(), v: {} };
+      cols.forEach(c => { const a = x.v[c.c] || [0, 0]; a[0] += +r[c.bs] || 0; a[1] += +r[c.us] || 0; x.v[c.c] = a; tot[c.c] = (tot[c.c] || 0) + (+r[c.us] || 0); });
+      g.set(k, x);
+    }
+    if (!usadas) throw new Error(`La data no tiene movimientos de ${RC.d.mesDato} con TIPO ${P.tipos.join(', ')}.`);
+    RC.filas = [...g.values()];
+    RC.info = `${f.name}: ${usadas} de ${n} movimientos (${RC.d.mesDato}, TIPO ${P.tipos.join('/')}) · ` + Object.entries(tot).map(([c, u]) => c + ' $ ' + fmt(u)).join(' · ');
+  } finally { cargando(-1); }
+  await previaRecup('REAL');
 }
 function editorCC() {
   if (!D.ccEd) D.ccEd = { filas: D.datos.ccs.map(c => ({ ...c })), sucio: false };
