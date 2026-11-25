@@ -137,6 +137,9 @@ export async function guardarItem(q: Q, empresaId: number, a: Acceso, datos: Fil
   await q(`INSERT INTO catalogo (empresa_id, codigo, area, activo, datos) VALUES ($1,$2,$3,$4,$5)
     ON CONFLICT (empresa_id, codigo) DO UPDATE SET area = EXCLUDED.area, activo = EXCLUDED.activo, datos = EXCLUDED.datos`,
     [empresaId, it['Código'], it['Área'], it['Activo'] === 'SI', JSON.stringify(nuevo)]);
+  // Si cambió de área, lo que ya estaba en «Cargar apartados» del mes se muda a la pestaña nueva (con su monto).
+  if (ant && previo['Área'] && String(previo['Área']).toUpperCase() !== String(it['Área']).toUpperCase())
+    await q('UPDATE cargas SET area = $3 WHERE empresa_id = $1 AND codigo = $2', [empresaId, it['Código'], it['Área']]);
   const cambios = Object.keys(it).filter(k => String(previo[k] ?? '') !== String(it[k] ?? '')).map(k => `${k}: ${String(previo[k] ?? '') || '∅'} → ${String(it[k] ?? '') || '∅'}`);
   await bitacora(q, empresaId, a.email, ant ? 'CATALOGO' : 'CATALOGO NUEVO', it['Código'] + (cambios.length ? ' · ' + cambios.join(' · ') : ' · sin cambios'));
   return leerCatalogo(q, empresaId, a);
