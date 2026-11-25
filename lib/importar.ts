@@ -12,7 +12,7 @@ import { prefijoEmpresa, esSi, num, iso, etiquetaFecha } from './util';
 export type Libro = Record<string, unknown[][]>;
 
 const HOJAS_CARGA: Record<string, string> = {
-  CARGA_FIJOS: 'FIJOS', CARGA_FIJOS_OPERACIONAL: 'FIJOS OPERACIONAL', CARGA_INTERESES: 'INTERESES', CARGA_PERSONAL: 'PERSONAL', CARGA_FLETES: 'FLETES', CARGA_REBATE: 'REBATE'
+  CARGA_FIJOS: 'FIJOS', CARGA_FIJOS_OPERACIONAL: 'FIJOS OPERACIONAL', CARGA_INTERESES: 'TESORERIA', CARGA_TESORERIA: 'TESORERIA', CARGA_PERSONAL: 'PERSONAL', CARGA_FLETES: 'FLETES', CARGA_REBATE: 'REBATE'
 };
 
 function aFecha(v: unknown): Date | null {
