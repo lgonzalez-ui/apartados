@@ -110,7 +110,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, bit: verBit, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -161,6 +161,7 @@ function encabezado() {
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
   $('#navCfg').style.display = S.admin ? '' : 'none';
+  $('#navBit').style.display = empsConta().length ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
   $('#hUser').textContent = S.usuario + (empsConta().length ? ' · Contabilidad' : '');
@@ -242,8 +243,6 @@ async function verInicio() {
       ${dc.map(d => `<tr data-emp="${esc(d.empresa)}"><td>${tag(d.empresa)}</td><td><input type="month" class="cPer" value="${esc(d.periodoISO)}"></td><td><input class="cAsi" value="${esc(d.asiento)}" placeholder="CG00003467"></td>
         <td><input class="cCorp" inputmode="decimal" value="${d.tasaCorp ? fmt(d.tasaCorp, 4) : ''}"></td><td><input class="cBcv" inputmode="decimal" value="${d.tasaBcv ? fmt(d.tasaBcv, 4) : ''}"></td></tr>`).join('')}
       </tbody></table></div><div class="row" style="margin-top:10px">${dc.length > 1 ? '<button class="btn" id="bCopiar">Copiar mes y tasas de la primera fila a todas</button>' : ''}<button class="btn pri" id="bCfg">Guardar datos del mes</button></div></div>`;
-    const bit = dc.flatMap(d => d.bitacora.map(b => Object.assign({ emp: d.empresa }, b))).sort((a, b) => b.t - a.t).slice(0, 14);
-    h += `<div class="sec card"><h3>Últimos movimientos</h3><table><tbody>${bit.map(b => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(b.t))}</td><td>${tag(b.emp)}</td><td><b>${esc(b.accion)}</b> <span class="muted">${esc(b.usuario)}</span><br>${esc(b.detalle)}</td></tr>`).join('') || '<tr><td class="muted">Sin movimientos.</td></tr>'}</tbody></table></div>`;
   }
   $('#v-inicio').innerHTML = h;
   $('#v-inicio').querySelectorAll('[data-carga]').forEach(b => b.onclick = () => { const [e, a] = b.dataset.carga.split('|'); S.cargaEmp = e; S.area = a; ir('carga'); });
@@ -287,10 +286,10 @@ function pintarCarga() {
     <h2>${tag(emp)} ${esc(d.area)}</h2>
     <p class="muted">Escriba el monto de cada apartado. Los marcados <span class="lock">Obligatorio</span> no se pueden quitar.${d.porCC ? ' En esta área cada apartado trae una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.' : ''}${d.nit ? ' El NIT del proveedor es obligatorio.' : ''}</p>
     <datalist id="dlCod">${opts.map(o => `<option value="${esc(o.cod)}">${esc(o.moneda)} · ${esc(o.cuenta)}</option>`).join('')}</datalist>
-    ${d.porCC ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
+    ${(d.ccsInfo || []).length ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
     ${d.nit ? `<datalist id="dlNit">${d.terceros.map(t => `<option value="${esc(t.nit)}">${esc(t.nombre)}</option>`).join('')}</datalist>` : ''}
     <div class="tw"><table><thead><tr><th>Apartado</th>${cols.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>`;
-  const fila = (f, k, nuevo) => {
+  const fila = (f, k, nuevo, cols) => {
     const ch = nuevo ? f : Object.assign({}, f, S.cambios[k] || {});
     const op = opts.find(o => o.cod === ch.codigo) || {};
     const lock = f.obligatorio && !d.conta && !nuevo;
@@ -308,20 +307,29 @@ function pintarCarga() {
     });
     return r + `<td class="muted">${esc(op.moneda || '')}</td><td>${lock ? '' : `<button class="btn sm" title="Quitar" data-quitar="${k}">✕</button>`}</td></tr>`;
   };
-  if (d.porCC) {
-    // Agrupado por apartado: encabezado con instrucciones y subtotal; los centros en el orden de la tabla de centros.
+  // Agrupado por apartado: encabezado con instrucciones y subtotal; los centros en el orden de la tabla de centros.
+  const grupoCC = (filas, cols) => {
     const ordenCC = c => { const i = (d.ccsInfo || []).findIndex(x => x.cc === c); return i < 0 ? 999 : i; };
-    [...new Set(d.filas.map(f => f.codigo))].forEach(cod => {
+    let h = '';
+    [...new Set(filas.map(f => f.codigo))].forEach(cod => {
       const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
       const tot = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
       const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
       h += `<tr class="grupo"><td colspan="${cols.length + 3}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}</span><div class="instr">${esc(instr)}</div></td></tr>`;
-      fs.forEach(f => h += fila(f, 'r' + f.id, false));
+      fs.forEach(f => h += fila(f, 'r' + f.id, false, cols));
     });
-  } else d.filas.forEach(f => h += fila(f, 'r' + f.id, false));
-  S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true));
+    return h;
+  };
+  // En áreas normales, los apartados de «monto por centro de costo» (regla 4) van aparte, con una fila por centro.
+  const filasCC = d.porCC ? [] : d.filas.filter(f => f.r4), filasN = d.porCC ? [] : d.filas.filter(f => !f.r4);
+  if (d.porCC) h += grupoCC(d.filas, cols);
+  else filasN.forEach(f => h += fila(f, 'r' + f.id, false, cols));
+  S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true, cols));
   if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 3}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
-  h += `</tbody></table></div><div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${d.porCC && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
+  h += `</tbody></table></div>`;
+  if (filasCC.length) h += `<h3 style="margin:18px 0 4px">Por centro de costo</h3><p class="muted">Estos apartados traen una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.</p>
+    <div class="tw"><table><thead><tr><th>Apartado</th>${COLS.porCC.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>${grupoCC(filasCC, COLS.porCC)}</tbody></table></div>`;
+  h += `<div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${(d.porCC || filasCC.length) && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
   v.querySelectorAll('input[data-k],select[data-k],textarea[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
   v.querySelectorAll('[data-quitar]').forEach(b => b.onclick = () => quitar(b.dataset.quitar));
@@ -1256,4 +1264,30 @@ async function verCfg() {
 window.addEventListener('beforeunload', e => { if ((vista === 'carga' && hayCambios()) || (vista === 'dist' && distSucio())) { e.preventDefault(); e.returnValue = ''; } });
 function esperar() { if (window.__rpc) arrancar().catch(fallo); else window.__alListo = () => arrancar().catch(fallo); }
 esperar();
+
+/* ================= BITÁCORA ================= */
+const BT = { f: { desde: '', hasta: '', usuario: '', accion: '', texto: '' } };
+async function verBit() {
+  const emps = empsVista().filter(e => empsConta().indexOf(e) >= 0);
+  const v = $('#v-bit');
+  if (!emps.length) { v.innerHTML = '<div class="card empty">La bitácora es solo para Contabilidad.</div>'; return; }
+  const rs = await callAll('bitacora', emps, BT.f);
+  const filas = rs.filter(x => x.r).flatMap(x => x.r.filas.map(b => Object.assign({ emp: x.emp }, b))).sort((a, b) => b.t - a.t);
+  const usuarios = [...new Set(rs.filter(x => x.r).flatMap(x => x.r.usuarios))].sort(), acciones = [...new Set(rs.filter(x => x.r).flatMap(x => x.r.acciones))].sort();
+  const lim = rs.find(x => x.r) ? rs.find(x => x.r).r.limite : 300, F = BT.f;
+  const sel = (id, lista, val, todos) => `<select id="${id}"><option value="">${todos}</option>${lista.map(x => `<option ${x === val ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+  v.innerHTML = `<h2>Bitácora de cambios</h2><p class="muted">Todo lo que se hace en la herramienta: quién, cuándo y qué cambió. Solo la ve Contabilidad.</p>
+    <div class="card"><div class="row" style="gap:10px;flex-wrap:wrap;align-items:flex-end">
+      <label>Desde<br><input type="date" id="btDesde" value="${esc(F.desde)}"></label><label>Hasta<br><input type="date" id="btHasta" value="${esc(F.hasta)}"></label>
+      <label>Usuario<br>${sel('btUsu', usuarios, F.usuario, 'Todos')}</label><label>Acción<br>${sel('btAcc', acciones, F.accion, 'Todas')}</label>
+      <label style="flex:1;min-width:200px">Buscar texto<br><input id="btTxt" value="${esc(F.texto)}" placeholder="código, cuenta, ID…" style="width:100%"></label>
+      <button class="btn pri" id="btBus">Buscar</button><button class="btn" id="btLim">Limpiar</button></div></div>
+    <p class="muted" style="margin:10px 0 4px">${filas.length} movimiento(s)${filas.length >= lim ? ' · se muestran los ' + lim + ' más recientes de cada casa: use los filtros para ver más atrás' : ''}</p>
+    <div class="tw"><table><thead><tr><th>Fecha</th><th>Casa</th><th>Usuario</th><th>Acción</th><th>Detalle</th></tr></thead><tbody>
+    ${filas.map(b => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(b.t))}</td><td>${tag(b.emp)}</td><td>${esc(b.usuario)}</td><td><b>${esc(b.accion)}</b></td><td style="white-space:pre-wrap">${esc(b.detalle)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Sin movimientos con esos filtros.</td></tr>'}
+    </tbody></table></div>`;
+  const leer = () => { BT.f = { desde: $('#btDesde').value, hasta: $('#btHasta').value, usuario: $('#btUsu').value, accion: $('#btAcc').value, texto: $('#btTxt').value.trim() }; verBit().catch(fallo); };
+  $('#btBus').onclick = leer; $('#btTxt').onkeydown = e => { if (e.key === 'Enter') leer(); };
+  $('#btLim').onclick = () => { BT.f = { desde: '', hasta: '', usuario: '', accion: '', texto: '' }; verBit().catch(fallo); };
+}
 })();

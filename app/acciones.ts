@@ -17,6 +17,7 @@ type Resp = { ok: true; r: any } | { ok: false; error: string };
 const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, args: any[]) => Promise<any> }> = {
   inicio: { fn: (q, id, a) => S.inicio(q, id, a) },
   carga: { fn: (q, id, a, [area]) => S.carga(q, id, a, area) },
+  bitacora: { fn: (q, id, a, [f]) => S.leerBitacora(q, id, a, f || {}) },
   guardarCarga: { tx: true, fn: (q, id, a, [area, cambios]) => S.guardarCarga(q, id, a, area, cambios) },
   vigentes: { fn: (q, id, a) => S.vigentes(q, id, a) },
   marcar: { tx: true, fn: (q, id, a, [cambios]) => S.marcar(q, id, a, cambios) },

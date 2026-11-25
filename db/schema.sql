@@ -276,3 +276,5 @@ car AS (UPDATE cargas c SET area = 'REBATE' FROM reb WHERE c.empresa_id = reb.em
 vig AS (UPDATE apartados a SET area = 'REBATE' FROM reb WHERE a.empresa_id = reb.empresa_id AND a.codigo = reb.codigo AND a.estado = 'VIGENTE' AND a.area = 'FIJOS' RETURNING a.id),
 res AS (INSERT INTO responsables (empresa_id, area, responsable) SELECT DISTINCT empresa_id, 'REBATE', 'Compras' FROM reb ON CONFLICT DO NOTHING RETURNING empresa_id)
 INSERT INTO config (empresa_id, clave, valor) SELECT id, 'MIGRADO_REBATE', 'SI' FROM pend ON CONFLICT DO NOTHING;
+-- PRISMA no usa las áreas de transporte (FLETES) ni REBATE (se puede cambiar en Configuración › «Áreas que no aplican»).
+INSERT INTO config (empresa_id, clave, valor) SELECT id, 'AREAS_OCULTAS', 'FLETES, REBATE' FROM empresas WHERE codigo = 'PRISMA' ON CONFLICT DO NOTHING;

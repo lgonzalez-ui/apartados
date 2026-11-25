@@ -61,6 +61,7 @@ export const PARAMETROS: { clave: string; etiqueta: string; ayuda: string; tipo:
   { clave: 'DECIMALES_PCT_COLABORADORES', etiqueta: 'Decimales del % por colaboradores', ayuda: '0 = porcentajes enteros. Vacío = exactos.', tipo: 'texto', grupo: 'Cálculo' },
   { clave: 'DIA_LIBERACION_AUTOMATICA', etiqueta: 'Día de liberación automática (nómina)', ayuda: 'FIN = último día del mes; FIN-2 = dos días antes; 25 = día 25.', tipo: 'texto', grupo: 'Automatizaciones' },
   { clave: 'LIBERAR_AUTOMATICO_CORREO', etiqueta: 'Liberar al recibir aviso de pago', ayuda: 'SI = genera la liberación sola. NO = solo marca ☑ y avisa a Contabilidad.', tipo: 'sino', grupo: 'Automatizaciones' },
+  { clave: 'AREAS_OCULTAS', etiqueta: 'Áreas que no aplican a esta casa', ayuda: 'No se muestran en «Cargar apartados». Separadas por coma. Ej. FLETES, REBATE', tipo: 'texto', grupo: 'Automatizaciones' },
   { clave: 'CORREO_DIAS', etiqueta: 'Días de correo a revisar', ayuda: 'Hacia atrás.', tipo: 'numero', grupo: 'Automatizaciones' },
   { clave: 'RECUP_PORCENTAJES', etiqueta: 'Porcentaje de cada casa', ayuda: 'Para la recuperación de estimados. Ej. FEBECA=60;BEVAL=20;SILLACA=20', tipo: 'texto', grupo: 'Recuperación PRISMA' },
   { clave: 'RECUP_EXCEPCIONES', etiqueta: 'Cuentas que van 100 % a una casa', ayuda: 'Ej. 7.1.3.38=FEBECA (vigilancia).', tipo: 'texto', grupo: 'Recuperación PRISMA' },
