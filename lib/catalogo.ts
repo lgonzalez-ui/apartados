@@ -241,3 +241,77 @@ export async function eliminarCuenta(q: Q, empresaId: number, a: Acceso, cuenta:
   await bitacora(q, empresaId, a.email, 'PLAN DE CUENTAS', 'Eliminó ' + cuenta + ' ' + l.nombre);
   return leerCuentas(q, empresaId, a);
 }
+
+/* ================================================================ alta sencilla */
+/** Datos mínimos para crear un apartado: el resto lo completa la herramienta con lo más común de la casa. */
+export interface Simple {
+  codigo: string; area: string; tipo: string; moneda: string; cuenta: string;
+  donde: string;            // CC | DIST | POR_CC  (o el texto de la plantilla: UN CENTRO / DISTRIBUCIÓN / POR CENTRO DE COSTO)
+  ccODist?: string; nit?: string; fijo?: string | boolean; montoFijo?: string | number; responsable?: string; instrucciones?: string; copiaDe?: string;
+}
+const DONDE = (v: string) => { const t = String(v || '').toUpperCase(); return t.indexOf('POR') >= 0 || t === 'POR_CC' ? 4 : t.indexOf('DIST') >= 0 ? 2 : 1; };
+/** Contrapartida más usada en el catálogo de la casa para ese tipo y moneda (si no hay, la habitual). */
+function contraHabitual(ctx: Ctx, tipo: string, moneda: string) {
+  const n: Record<string, number> = {};
+  Object.values(ctx.cat).forEach(it => { if (String(it['Tipo']).toUpperCase() === tipo && String(it['Moneda']).toUpperCase() === moneda && it['Cuenta contrapartida']) n[it['Cuenta contrapartida']] = (n[it['Cuenta contrapartida']] || 0) + 1; });
+  const top = Object.entries(n).sort((a, b) => b[1] - a[1])[0];
+  return top ? top[0] : tipo === 'INGRESO' ? '1.1.4.01.1.900' : moneda === 'VES' ? '2.1.2.09.1.900' : '2.1.2.09.6.900';
+}
+export function desdeSimple(ctx: Ctx, s: Simple, respArea: Record<string, string> = {}): Fila {
+  const copia = s.copiaDe ? ctx.cat[String(s.copiaDe).trim().toUpperCase()] || ctx.cat[String(s.copiaDe).trim()] : null;
+  const tipoTxt = String(s.tipo || copia?.['Tipo'] || 'GASTO').toUpperCase();
+  const tipo = tipoTxt.indexOf('ING') >= 0 ? 'INGRESO' : 'GASTO';
+  const monTxt = String(s.moneda || copia?.['Moneda'] || 'USD').toUpperCase();
+  const moneda = monTxt.indexOf('BS') >= 0 || monTxt === 'VES' || monTxt.indexOf('BOL') >= 0 ? 'VES' : 'USD';
+  const regla = s.donde ? DONDE(s.donde) : copia ? reglaDe(copia) : 1;
+  const area = String(s.area || copia?.['Área'] || 'FIJOS').toUpperCase().trim();
+  const codigo = String(s.codigo || '').trim().toUpperCase();
+  const dest = String(s.ccODist || '').trim();
+  const fijo = typeof s.fijo === 'boolean' ? s.fijo : esSi(s.fijo);
+  return {
+    ...(copia || {}),
+    'Código': codigo, 'Área': area, 'Tipo': tipo, 'Moneda': moneda, 'Tasa': copia?.['Tasa'] || '',
+    'Cuenta gasto/ingreso': String(s.cuenta || copia?.['Cuenta gasto/ingreso'] || '').trim(),
+    'Cuenta contrapartida': (copia && String(copia['Tipo']).toUpperCase() === tipo && String(copia['Moneda']).toUpperCase() === moneda && copia['Cuenta contrapartida']) || contraHabitual(ctx, tipo, moneda),
+    'Regla distribución': REGLAS[regla],
+    'CC único': regla === 1 ? (dest || copia?.['CC único'] || '') : '',
+    'Código distribución': regla === 2 ? (dest || copia?.['Código distribución'] || '').toUpperCase() : regla === 3 ? copia?.['Código distribución'] || '' : '',
+    '% Logística': regla === 3 ? copia?.['% Logística'] : '',
+    'NIT': String(s.nit || '').trim() ? s.nit : copia?.['NIT'] || 'ND',
+    'Recurrente (fijo)': fijo ? 'SI' : 'NO', 'Monto fijo': s.montoFijo === '' || s.montoFijo == null ? '' : num(s.montoFijo),
+    'Obligatorio': copia?.['Obligatorio'] || 'NO', 'Liberación': copia?.['Liberación'] || 'MANUAL', 'Provisión semanal': copia?.['Provisión semanal'] || '',
+    'Responsable': String(s.responsable || '').trim() || respArea[area] || copia?.['Responsable'] || '',
+    'Plantilla referencia': codigo.replace(/^ING\s+/, '') + ' {PER}',
+    'Instrucciones': String(s.instrucciones || '').trim(), 'Observaciones': copia ? 'Creado a partir de ' + copia['Código'] : '', 'Activo': 'SI'
+  };
+}
+async function respPorArea(q: Q, empresaId: number) {
+  const m: Record<string, string> = {};
+  (await q('SELECT area, responsable FROM responsables WHERE empresa_id = $1', [empresaId])).forEach(r => { if (r.responsable) m[r.area] = String(r.responsable).toUpperCase(); });
+  return m;
+}
+/** Alta rápida desde la pantalla (o desde la plantilla sencilla). */
+export async function crearSimple(q: Q, empresaId: number, a: Acceso, s: Simple) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const datos = desdeSimple(ctx, s, await respPorArea(q, empresaId));
+  return guardarItem(q, empresaId, a, datos, '');
+}
+/** Para la importación de la hoja APARTADOS_NUEVOS: valida y crea sin repetir los que ya existen. */
+export async function importarSimples(q: Q, empresaId: number, usuario: string, filas: Simple[]) {
+  const { ctx, nombres } = await base(q, empresaId);
+  const resp = await respPorArea(q, empresaId);
+  let creados = 0; const avisos: string[] = [];
+  for (const [i, s] of filas.entries()) {
+    const cod = String(s.codigo || '').trim().toUpperCase(); if (!cod) continue;
+    try {
+      if (ctx.cat[cod]) { avisos.push(`Fila ${i + 2} · ${cod}: ya existe en el catálogo; no se cambió (edítelo en la pantalla).`); continue; }
+      const it = normalizar(desdeSimple(ctx, s, resp));
+      probar(ctx, it, nombres);
+      await q('INSERT INTO catalogo (empresa_id, codigo, area, activo, datos) VALUES ($1,$2,$3,true,$4)', [empresaId, cod, it['Área'], JSON.stringify(it)]);
+      ctx.cat[cod] = it; creados++;
+    } catch (e: any) { avisos.push(`Fila ${i + 2} · ${cod}: ${e.message}`); }
+  }
+  if (creados) await bitacora(q, empresaId, usuario, 'CATALOGO NUEVO', `${creados} apartado(s) desde la plantilla sencilla`);
+  return { creados, avisos };
+}

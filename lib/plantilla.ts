@@ -178,3 +178,71 @@ function estiloTitulos(r: any, n: number) {
   r.height = 26;
   for (let i = 1; i <= n; i++) { const c = r.getCell(i); c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { vertical: 'middle' }; }
 }
+
+/** Plantilla sencilla para crear varios apartados nuevos en el catálogo de una casa (hoja APARTADOS_NUEVOS). */
+export async function plantillaNuevos(q: Q, empresaId: number, codigo: string): Promise<{ buf: Buffer; nombre: string }> {
+  const ExcelJS = (await import('exceljs')).default;
+  const { contexto } = await import('./servicio');
+  const ctx = await contexto(q, empresaId);
+  const wb = new ExcelJS.Workbook(); wb.creator = 'Portal de apartados';
+  const areas = AREAS.map(a => a.area);
+  const ccs = (await q('SELECT cc, descripcion FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(r => r.cc + (r.descripcion ? ' · ' + r.descripcion : ''));
+  const dists = ['HC_SIN_LOG · según colaboradores (sin Logística)', 'HC_TOTAL · según colaboradores (todos)', ...Object.keys(ctx.dist).sort()];
+  const ctas = Object.keys(ctx.cuentas).filter(c => /^[67]\./.test(c)).sort().map(c => c + ' · ' + ctx.cuentas[c]);
+  const ters = Object.keys(ctx.terceros).sort((a, b) => String(ctx.terceros[a]).localeCompare(String(ctx.terceros[b]))).map(n => n + ' · ' + ctx.terceros[n]);
+  const cats = Object.keys(ctx.cat).sort();
+
+  const w0 = wb.addWorksheet('LEEME'); w0.getColumn(1).width = 4; w0.getColumn(2).width = 115;
+  [[`Apartados nuevos · ${codigo}`, true], [''],
+   ['1. En la hoja APARTADOS_NUEVOS escriba un apartado por fila. Solo las columnas amarillas son obligatorias; el resto se elige de las listas.'],
+   ['2. «¿Dónde va?»: UN CENTRO DE COSTO (elija el centro), DISTRIBUCIÓN (elija la distribución) o POR CENTRO DE COSTO (el área escribe el monto de cada centro al cargar).'],
+   ['3. «Copiar el resto de»: si el nuevo se parece a uno que ya existe, elíjalo y se copian la tasa, la liberación, el obligatorio y la provisión semanal.'],
+   ['4. Lo que no pide esta hoja lo completa la herramienta: la cuenta del apartado (la más usada en la casa para ese tipo y moneda), liberación manual, activo,'],
+   ['    el responsable del área y la referencia «NOMBRE {PER}». Todo se puede ajustar después en Distribuciones › Catálogo.'],
+   ['5. En el portal: Inicio › Importar libro › «Agregar sin borrar» › elija este archivo. No se borra nada; si un nombre ya existe en el catálogo, se salta y se avisa.'],
+   [''], ['Ejemplo', true],
+   ['NETUNO INTERNET · FIJOS · GASTO · $ · 7.1.3.30.1.900 · UN CENTRO DE COSTO · 01.01.080.01 · J-xxxxxxxx · SI · (vacío) · ADMINISTRACION']
+  ].forEach(([t, b], i) => { const c = w0.getCell(i + 2, 2); c.value = t as string; c.font = b ? { bold: true, size: i === 0 ? 15 : 12 } : { size: 11 }; });
+
+  const wc = wb.addWorksheet('CONFIG'); wc.columns = [{ width: 14 }, { width: 14 }, { width: 70 }];
+  wc.addRow(['Clave', 'Valor', 'Qué es']); wc.addRow(['EMPRESA', codigo, 'Casa en la que se crean los apartados. No la cambie.']); estiloTitulos(wc.getRow(1), 3);
+
+  // Listas en una hoja aparte (las listas largas no caben en la validación directa).
+  const wl = wb.addWorksheet('LISTAS', { state: 'veryHidden' });
+  const listas: Record<string, string[]> = { areas, tipo: ['GASTO', 'INGRESO'], moneda: ['$', 'Bs'], donde: ['UN CENTRO DE COSTO', 'DISTRIBUCIÓN', 'POR CENTRO DE COSTO'],
+    destino: [...ccs, ...dists], cuentas: ctas, rif: ters, sino: ['SI', 'NO'], copia: cats };
+  const rango: Record<string, string> = {};
+  Object.entries(listas).forEach(([k, xs], i) => {
+    const col = wl.getColumn(i + 1); xs.forEach((x, r) => { wl.getCell(r + 1, i + 1).value = x; });
+    const L = col.letter; rango[k] = `LISTAS!$${L}$1:$${L}$${Math.max(xs.length, 1)}`;
+  });
+  const cols: { k: string; w: number; nota: string; lista?: string; obl?: boolean }[] = [
+    { k: 'Nombre del apartado', w: 34, nota: 'Código del apartado (único en la casa), ej. NETUNO INTERNET.', obl: true },
+    { k: 'Área', w: 18, nota: 'Pestaña donde se carga cada mes.', lista: 'areas', obl: true },
+    { k: 'Gasto o ingreso', w: 14, nota: 'GASTO o INGRESO.', lista: 'tipo', obl: true },
+    { k: 'Moneda', w: 9, nota: '$ o Bs.', lista: 'moneda', obl: true },
+    { k: 'Cuenta', w: 46, nota: 'Cuenta de gasto o ingreso (estimado).', lista: 'cuentas', obl: true },
+    { k: '¿Dónde va?', w: 24, nota: 'UN CENTRO DE COSTO, DISTRIBUCIÓN o POR CENTRO DE COSTO.', lista: 'donde', obl: true },
+    { k: 'Centro de costo o distribución', w: 40, nota: 'El centro (si va a uno solo) o la distribución. Vacío si es POR CENTRO DE COSTO.', lista: 'destino' },
+    { k: 'RIF del proveedor', w: 40, nota: 'Opcional. Vacío = ND.', lista: 'rif' },
+    { k: '¿Se repite cada mes?', w: 12, nota: 'SI = «Preparar el mes» lo coloca todos los meses.', lista: 'sino' },
+    { k: 'Monto fijo', w: 12, nota: 'Opcional: si cada mes es el mismo monto.' },
+    { k: 'Responsable', w: 18, nota: 'Opcional. Vacío = el responsable del área.' },
+    { k: 'Instrucciones para el área', w: 40, nota: 'Opcional: lo que ve el área al cargarlo.' },
+    { k: 'Copiar el resto de (opcional)', w: 34, nota: 'Un apartado parecido que ya existe.', lista: 'copia' }
+  ];
+  const ws = wb.addWorksheet('APARTADOS_NUEVOS', { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.columns = cols.map(c => ({ width: c.w }));
+  ws.getRow(1).values = cols.map(c => c.k); estiloTitulos(ws.getRow(1), cols.length);
+  cols.forEach((c, i) => {
+    ws.getCell(1, i + 1).note = { texts: [{ text: (c.obl ? 'OBLIGATORIA. ' : '') + c.nota }] } as any;
+    for (let r = 2; r <= 101; r++) {
+      const cell = ws.getCell(r, i + 1);
+      if (c.obl) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMAR } };
+      if (c.lista) cell.dataValidation = { type: 'list', allowBlank: true, formulae: [rango[c.lista]], showErrorMessage: c.lista !== 'rif' && c.lista !== 'destino', errorTitle: 'Valor no válido', error: 'Elija un valor de la lista.' };
+    }
+  });
+  ws.getColumn(10).numFmt = '#,##0.00';
+  const buf = Buffer.from(await wb.xlsx.writeBuffer());
+  return { buf, nombre: `Apartados_nuevos_${codigo}.xlsx` };
+}

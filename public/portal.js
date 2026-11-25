@@ -789,9 +789,34 @@ function vistaCat() {
       <label class="chk muted"><input type="checkbox" id="catFijos" ${D.catFijos ? 'checked' : ''}> Solo los fijos (se colocan cada mes)</label>
       <select id="catArea"><option value="">Todas las áreas</option>${c.areas.map(a => `<option ${a === D.catArea ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
       <div class="cat-items">${fs.map(x => `<button class="dist-item ${x.codigo === D.catSel ? 'on' : ''}" data-it="${esc(x.codigo)}"><b>${esc(x.codigo)}</b><span class="muted">${esc(x.datos['Área'])}${String(x.datos['Recurrente (fijo)']).toUpperCase() === 'SI' ? ' · <b>fijo</b>' : ''}${x.vigentes ? ' · ' + x.vigentes + ' vigente(s)' : ''} · ${esc(x.texto)}</span>${x.error ? '<span class="pill p-red">revisar</span>' : String(x.datos['Activo']).toUpperCase() === 'NO' ? '<span class="pill">inactivo</span>' : `<span class="pill p-blue">${x.regla || '?'}</span>`}</button>`).join('') || '<div class="muted" style="padding:10px">Sin resultados.</div>'}</div>
-      <button class="btn" id="bNuevoIt" style="width:100%;margin-top:8px">+ Nuevo apartado</button></div>
-      <div class="card" id="catEd">${D.catEd ? editorItem() : '<div class="empty">Elija un apartado de la lista para ver y cambiar su reparto.</div>'}</div></div>`;
+      <button class="btn pri" id="bRapido" style="width:100%;margin-top:8px">+ Nuevo apartado</button>
+      <div class="row" style="margin:6px 0 0;gap:6px"><button class="btn sm" id="bNuevoIt" style="flex:1" title="Todos los campos">Ficha completa</button><a class="btn sm" style="flex:1;text-align:center" href="/api/plantilla?tipo=nuevos&casa=${encodeURIComponent(D.emp)}" title="Excel sencillo para crear varios a la vez; se sube en Importar libro › Agregar sin borrar">Excel para varios</a></div></div>
+      <div class="card" id="catEd">${D.catRapido ? formRapido() : D.catEd ? editorItem() : '<div class="empty">Elija un apartado de la lista para ver y cambiar su reparto.</div>'}</div></div>`;
   return h;
+}
+/* Alta rápida: solo lo necesario; el resto lo completa la herramienta (ver crearSimple en el servidor). */
+function formRapido() {
+  const c = D.cat, f = D.catRapido;
+  const sel = (k, vals, labs) => `<select data-r="${k}">${vals.map((v, i) => `<option value="${esc(v)}" ${String(f[k]) === String(v) ? 'selected' : ''}>${esc(labs ? labs[i] : v)}</option>`).join('')}</select>`;
+  const dests = f.donde === 'CC' ? c.ccs.map(x => [x.cc, x.cc + ' · ' + (x.nombre || '')]) : f.donde === 'DIST' ? c.distribuciones.map(x => [x.codigo, x.nombre]) : [];
+  return `<h3 style="margin-top:0">Nuevo apartado</h3><p class="muted" style="margin-top:0">Solo lo necesario. La cuenta del apartado, la liberación, el responsable y la referencia los completa la herramienta (después se pueden cambiar en la ficha).</p>
+    <datalist id="dlRif">${(c.terceros || []).map(x => `<option value="${esc(x.nit)}">${esc(x.nombre)}</option>`).join('')}</datalist>
+    <datalist id="dlCtas">${c.cuentas.filter(x => /^[67]\./.test(x.cuenta)).map(x => `<option value="${esc(x.cuenta)}">${esc(x.nombre)}</option>`).join('')}</datalist>
+    <datalist id="dlCods">${c.items.map(x => `<option value="${esc(x.codigo)}">`).join('')}</datalist>
+    <div class="kvs" style="grid-template-columns:minmax(0,1fr);max-width:720px">
+      <div class="kv"><label>1. Nombre del apartado</label><input data-r="codigo" value="${esc(f.codigo)}" placeholder="ej. NETUNO INTERNET" style="text-transform:uppercase"></div>
+      <div class="kv"><label>¿Se parece a otro? <span class="muted">(opcional)</span></label><input data-r="copiaDe" list="dlCods" value="${esc(f.copiaDe)}" placeholder="Elija uno y se copian sus datos"></div>
+      <div class="kv"><label>2. Área que lo carga</label>${sel('area', c.areas)}</div>
+      <div class="kv"><label>3. Es un</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${sel('tipo', ['GASTO', 'INGRESO'], ['Gasto', 'Ingreso'])} ${sel('moneda', ['USD', 'VES'], ['en $', 'en Bs'])}</div></div>
+      <div class="kv"><label>4. Cuenta de ${f.tipo === 'INGRESO' ? 'ingreso' : 'gasto'}</label><div><input data-r="cuenta" list="dlCtas" value="${esc(f.cuenta)}" placeholder="ej. 7.1.3.30.1.900"><div class="muted cta-nom">${esc((c.cuentas.find(x => x.cuenta === f.cuenta) || {}).nombre || '')}</div></div></div>
+      <div class="kv"><label>5. ¿Dónde va?</label><div>${[['CC', 'A un solo centro de costo'], ['DIST', 'Repartido con una distribución'], ['POR_CC', 'El área escribe el monto de cada centro']].map(([v, t]) => `<label class="chk" style="display:flex;gap:8px;margin:3px 0;justify-content:flex-start;text-align:left;align-items:center"><input type="radio" style="width:auto;margin:0;flex:none" name="rDonde" value="${v}" ${f.donde === v ? 'checked' : ''}> ${t}</label>`).join('')}</div></div>
+      ${dests.length ? `<div class="kv"><label>${f.donde === 'CC' ? 'Centro de costo' : 'Distribución'}</label><select data-r="ccODist"><option value="">— elija —</option>${dests.map(([v, t]) => `<option value="${esc(v)}" ${v === f.ccODist ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>` : ''}
+      <div class="kv"><label>6. Proveedor (RIF) <span class="muted">(opcional)</span></label><div><input data-r="nit" list="dlRif" value="${esc(f.nit)}" placeholder="Escriba RIF o nombre"><div class="muted cta-nom">${esc(nomRif(c, f.nit))}</div></div></div>
+      <div class="kv"><label>7. ¿Se repite cada mes?</label><div><label class="chk"><input type="checkbox" data-r="fijo" ${f.fijo ? 'checked' : ''}> Sí, «Preparar el mes» lo coloca todos los meses</label>
+        <input data-r="montoFijo" type="number" step="0.01" min="0" value="${esc(f.montoFijo)}" placeholder="Monto fijo (opcional)" style="max-width:200px;margin-top:6px"></div></div>
+      <div class="kv"><label>Instrucciones para el área <span class="muted">(opcional)</span></label><input data-r="instrucciones" value="${esc(f.instrucciones)}" placeholder="ej. Escriba el monto de la factura del mes"></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="bRapCan">Cancelar</button><span style="flex:1"></span><button class="btn pri" id="bRapOk">Crear apartado</button></div>`;
 }
 function editorItem() {
   const e = D.catEd, d = e.datos, c = D.cat, r = reglaN(d);
@@ -851,10 +876,38 @@ function ligarCat() {
   $('#catQ').oninput = e => { D.catQ = e.target.value; clearTimeout(window._tc); window._tc = setTimeout(() => { repintar(); const i = $('#catQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $('#catArea').onchange = e => { D.catArea = e.target.value; repintar(); };
   $('#catFijos').onchange = e => { D.catFijos = e.target.checked; repintar(); };
-  v.querySelectorAll('[data-it]').forEach(b => b.onclick = () => { if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; abrirItem(b.dataset.it); repintar(); });
+  v.querySelectorAll('[data-it]').forEach(b => b.onclick = () => { if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return; D.catRapido = null; abrirItem(b.dataset.it); repintar(); });
+  $('#bRapido').onclick = () => {
+    if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
+    D.catSel = ''; D.catEd = null; D.catPrev = null;
+    D.catRapido = { codigo: '', copiaDe: '', area: D.catArea || D.cat.areas[0], tipo: 'GASTO', moneda: 'USD', cuenta: '', donde: 'CC', ccODist: '', nit: '', fijo: false, montoFijo: '', instrucciones: '' };
+    repintar(); const i = v.querySelector('[data-r="codigo"]'); if (i) i.focus();
+  };
+  if (D.catRapido) {
+    const f = D.catRapido;
+    v.querySelectorAll('#catEd [data-r]').forEach(x => x.onchange = () => {
+      const k = x.dataset.r; f[k] = x.type === 'checkbox' ? x.checked : x.value.trim();
+      if (k === 'codigo') f[k] = f[k].toUpperCase();
+      if (k === 'copiaDe') { const it = D.cat.items.find(z => z.codigo === f.copiaDe); if (it) { const dd = it.datos, rg = String(dd['Regla distribución'] || '').charAt(0);
+        Object.assign(f, { area: dd['Área'] || f.area, tipo: String(dd['Tipo'] || f.tipo).toUpperCase(), moneda: String(dd['Moneda'] || f.moneda).toUpperCase(), cuenta: dd['Cuenta gasto/ingreso'] || '', nit: dd['NIT'] || '',
+          donde: rg === '1' ? 'CC' : rg === '4' ? 'POR_CC' : 'DIST', ccODist: rg === '1' ? dd['CC único'] || '' : dd['Código distribución'] || '', fijo: String(dd['Recurrente (fijo)']).toUpperCase() === 'SI', instrucciones: dd['Instrucciones'] || '' }); } }
+      if (['tipo', 'copiaDe', 'cuenta', 'nit'].indexOf(k) >= 0) repintar();
+    });
+    v.querySelectorAll('input[name=rDonde]').forEach(x => x.onchange = () => { f.donde = x.value; f.ccODist = ''; repintar(); });
+    $('#bRapCan').onclick = () => { D.catRapido = null; repintar(); };
+    $('#bRapOk').onclick = async () => {
+      if (!f.codigo) { msg('Escriba el nombre del apartado.', 'err'); return; }
+      if (!f.cuenta) { msg('Elija la cuenta de ' + (f.tipo === 'INGRESO' ? 'ingreso' : 'gasto') + '.', 'err'); return; }
+      if (f.donde !== 'POR_CC' && !f.ccODist) { msg(f.donde === 'CC' ? 'Elija el centro de costo.' : 'Elija la distribución.', 'err'); return; }
+      try {
+        D.cat = await call(D.emp, 'crearSimple', Object.assign({}, f, { montoFijo: f.montoFijo === '' ? '' : Number(f.montoFijo) }));
+        const cod = f.codigo; D.catRapido = null; abrirItem(cod); repintar(); msg('Se creó ' + cod + '. Abajo está su ficha completa por si quiere ajustar algo.');
+      } catch (x) { fallo(x); }
+    };
+  }
   $('#bNuevoIt').onclick = () => {
     if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
-    D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': '', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
+    D.catRapido = null; D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': '', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
     D.catPrev = null; repintar(); simular(); const i = v.querySelector('[data-k="Código"]'); if (i) i.focus();
   };
   if (!D.catEd) return;
