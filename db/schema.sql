@@ -278,3 +278,11 @@ res AS (INSERT INTO responsables (empresa_id, area, responsable) SELECT DISTINCT
 INSERT INTO config (empresa_id, clave, valor) SELECT id, 'MIGRADO_REBATE', 'SI' FROM pend ON CONFLICT DO NOTHING;
 -- PRISMA no usa las áreas de transporte (FLETES) ni REBATE (se puede cambiar en Configuración › «Áreas que no aplican»).
 INSERT INTO config (empresa_id, clave, valor) SELECT id, 'AREAS_OCULTAS', 'FLETES, REBATE' FROM empresas WHERE codigo = 'PRISMA' ON CONFLICT DO NOTHING;
+-- El área INTERESES pasa a llamarse TESORERIA (se puede volver a ejecutar: solo cambia lo que aún diga INTERESES).
+UPDATE catalogo SET area = 'TESORERIA', datos = datos || '{"Área": "TESORERIA"}'::jsonb WHERE UPPER(TRIM(area)) = 'INTERESES' OR UPPER(TRIM(datos->>'Área')) = 'INTERESES';
+UPDATE cargas SET area = 'TESORERIA' WHERE area = 'INTERESES';
+UPDATE apartados SET area = 'TESORERIA' WHERE area = 'INTERESES';
+UPDATE historial_cargas SET area = 'TESORERIA' WHERE area = 'INTERESES';
+UPDATE responsables r SET area = 'TESORERIA' WHERE area = 'INTERESES' AND NOT EXISTS (SELECT 1 FROM responsables x WHERE x.empresa_id = r.empresa_id AND x.area = 'TESORERIA');
+DELETE FROM responsables WHERE area = 'INTERESES';
+UPDATE config SET valor = regexp_replace(valor, 'INTERESES', 'TESORERIA', 'gi') WHERE clave = 'AREAS_OCULTAS' AND valor ILIKE '%INTERESES%';

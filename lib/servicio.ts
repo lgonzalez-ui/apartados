@@ -13,7 +13,7 @@ import {
 export const AREAS = [
   { area: 'FIJOS', porCC: false, nit: false },
   { area: 'FIJOS OPERACIONAL', porCC: false, nit: false },
-  { area: 'INTERESES', porCC: false, nit: false },
+  { area: 'TESORERIA', porCC: false, nit: false },   // antes INTERESES
   { area: 'PERSONAL', porCC: true, nit: false },
   { area: 'FLETES', porCC: false, nit: true },
   // Opcional: solo aparece en las casas que tengan algún apartado de esta área en su catálogo (ej. REBATE en FEBECA y SILLACA).
