@@ -137,6 +137,19 @@ export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos:
     [id, texto(r['Área']).toUpperCase(), texto(r['Responsable']), texto(r['Correos recordatorio']), texto(r['Usuarios del área']), texto(r['Días de recordatorio']), esSi(r['Enviar recordatorio'])]);
   conteo.responsables = resp.length;
 
+  // ---- Apartados nuevos en formato sencillo (plantilla «Apartados nuevos»): se completan con lo más común de la casa.
+  const simples = tabla(libro, 'APARTADOS_NUEVOS').filter(r => texto(r['Nombre del apartado']));
+  if (simples.length) {
+    const { importarSimples } = await import('./catalogo');
+    const r = await importarSimples(q, id, opciones.usuario, simples.map(x => ({
+      codigo: texto(x['Nombre del apartado']), area: texto(x['Área']), tipo: texto(x['Gasto o ingreso']), moneda: texto(x['Moneda']), cuenta: texto(x['Cuenta']).split(' · ')[0],
+      donde: texto(x['¿Dónde va?']), ccODist: texto(x['Centro de costo o distribución']).split(' · ')[0], nit: texto(x['RIF del proveedor']).split(' · ')[0],
+      fijo: texto(x['¿Se repite cada mes?']), montoFijo: x['Monto fijo'] === '' || x['Monto fijo'] == null ? '' : num(x['Monto fijo']),
+      responsable: texto(x['Responsable']), instrucciones: texto(x['Instrucciones para el área']), copiaDe: texto(x['Copiar el resto de (opcional)'])
+    })));
+    conteo.apartados_nuevos = r.creados; avisos.push(...r.avisos);
+  }
+
   if (!opciones.movimientos && !agregar) {
     await q(`INSERT INTO bitacora (empresa_id, usuario, accion, detalle) VALUES ($1,$2,'IMPORTACION',$3)`, [id, opciones.usuario, 'Maestros: ' + Object.entries(conteo).map(([k, v]) => k.replace('_', ' ') + ' ' + v).join(' · ')]);
     return { empresa, empresaId: id, conteo, avisos };
