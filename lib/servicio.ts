@@ -15,8 +15,10 @@ export const AREAS = [
   { area: 'FIJOS OPERACIONAL', porCC: false, nit: false },
   { area: 'INTERESES', porCC: false, nit: false },
   { area: 'PERSONAL', porCC: true, nit: false },
-  { area: 'FLETES', porCC: false, nit: true }
-];
+  { area: 'FLETES', porCC: false, nit: true },
+  // Opcional: solo aparece en las casas que tengan algún apartado de esta área en su catálogo (ej. REBATE en FEBECA y SILLACA).
+  { area: 'REBATE', porCC: false, nit: false, opcional: true }
+] as { area: string; porCC: boolean; nit: boolean; opcional?: boolean }[];
 export const tabDe = (area: string) => {
   const t = AREAS.find(x => x.area === area);
   if (!t) throw new Error('Área desconocida: ' + area);
@@ -81,7 +83,9 @@ export async function acceso(q: Q, empresaId: number, email: string): Promise<Ac
   const conta = (await esAdministrador(q, email)) || listaCorreos(c?.valor).indexOf(email) >= 0;
   const resp = await q('SELECT area, correos, usuarios FROM responsables WHERE empresa_id = $1', [empresaId]);
   const mias = resp.filter(r => listaCorreos(r.usuarios).concat(listaCorreos(r.correos)).indexOf(email) >= 0).map(r => r.area);
-  return { email, conta, areas: conta ? AREAS.map(a => a.area) : AREAS.map(a => a.area).filter(a => mias.indexOf(a) >= 0) };
+  const conCat = (await q('SELECT DISTINCT UPPER(TRIM(area)) AS area FROM catalogo WHERE empresa_id = $1', [empresaId])).map(r => r.area);
+  const visibles = AREAS.filter(t => !t.opcional || conCat.indexOf(t.area) >= 0).map(t => t.area);
+  return { email, conta, areas: conta ? visibles : visibles.filter(a => mias.indexOf(a) >= 0) };
 }
 export function exigirConta(a: Acceso) { if (!a.conta) throw new Error('Esta acción es solo para Contabilidad.'); }
 export function exigirArea(a: Acceso, area: string) { if (!a.conta && a.areas.indexOf(area) < 0) throw new Error('No tiene acceso al área ' + area + '.'); }

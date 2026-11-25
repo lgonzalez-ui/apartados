@@ -265,3 +265,14 @@ UPDATE apartados SET estado = UPPER(regexp_replace(estado, '[^A-Za-z]', '', 'g')
 UPDATE apartados SET lib_asiento_id = NULL, lib_periodo = '', lib_fecha = NULL, lib_por = '', liberar = false WHERE estado = 'VIGENTE' AND lib_asiento_id IS NOT NULL;
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_por text NOT NULL DEFAULT '';
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulacion_ref text NOT NULL DEFAULT '';
+-- Pestaña REBATE (una sola vez por casa): los ingresos por rebate del catálogo pasan del área FIJOS a REBATE, responsable COMPRAS.
+WITH pend AS (SELECT id FROM empresas e WHERE NOT EXISTS (SELECT 1 FROM config c WHERE c.empresa_id = e.id AND c.clave = 'MIGRADO_REBATE')),
+reb AS (
+  UPDATE catalogo SET area = 'REBATE', datos = datos || '{"Área": "REBATE", "Responsable": "COMPRAS"}'::jsonb
+  WHERE empresa_id IN (SELECT id FROM pend) AND codigo ILIKE '%REBATE%' AND UPPER(TRIM(area)) = 'FIJOS' AND UPPER(COALESCE(datos->>'Tipo', '')) = 'INGRESO'
+  RETURNING empresa_id, codigo
+),
+car AS (UPDATE cargas c SET area = 'REBATE' FROM reb WHERE c.empresa_id = reb.empresa_id AND c.codigo = reb.codigo AND c.area = 'FIJOS' RETURNING c.id),
+vig AS (UPDATE apartados a SET area = 'REBATE' FROM reb WHERE a.empresa_id = reb.empresa_id AND a.codigo = reb.codigo AND a.estado = 'VIGENTE' AND a.area = 'FIJOS' RETURNING a.id),
+res AS (INSERT INTO responsables (empresa_id, area, responsable) SELECT DISTINCT empresa_id, 'REBATE', 'Compras' FROM reb ON CONFLICT DO NOTHING RETURNING empresa_id)
+INSERT INTO config (empresa_id, clave, valor) SELECT id, 'MIGRADO_REBATE', 'SI' FROM pend ON CONFLICT DO NOTHING;
