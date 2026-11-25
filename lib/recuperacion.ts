@@ -37,10 +37,30 @@ export const DEF_RECUP: Record<string, string> = {
   RECUP_CASA_RESTO: '7.1.3.37.1.900',
   RECUP_REF_REAL: 'RECUPERACION GASTOS PRISMA {PER}',
   RECUP_REF_EST: 'RECUPERACION ESTIMADOS PRISMA {PER}',
-  RECUP_REF_PUNTUAL: '{DESC} RECUP.GASTOS PRISMA {PER}'
+  RECUP_REF_PUNTUAL: '{DESC} RECUP.GASTOS PRISMA {PER}',
+  // Servicios que PRISMA cobra a las casas: prestado = % de la venta en $ del mes; administrativo = % de la recuperación real en Bs ÷ tasa BCV de cierre.
+  RECUP_SERV_PRESTADO_PCT: 'FEBECA=1.3;BEVAL=1.1;SILLACA=1.1',
+  RECUP_SERV_ADMIN_PCT: '1.5',
+  RECUP_SERV_CTA_PRESTADO: '7.1.3.56.1.001',
+  RECUP_SERV_CTA_ADMIN: '7.1.3.56.1.900',
+  RECUP_SERV_CONTRA: '2.1.2.09.8.900',
+  RECUP_SERV_CC: '01.01.080.01',
+  RECUP_REF_SERV_PRESTADO: 'SERVICIOS PRESTADOS PRISMA {PER}',
+  RECUP_REF_SERV_ADMIN: 'SERV.ADMINISTRATIVOS PRISMA {PER}',
+  // Lado PRISMA de los servicios: por cobrar a la casa contra ingresos estimados.
+  RECUP_SERV_PRISMA_COBRAR: '1.1.4.01.3.903',
+  RECUP_SERV_PRISMA_CTA_ADMIN: '6.1.1.19.1.900',
+  RECUP_SERV_PRISMA_CC_ADMIN: '01.01.080.01',
+  RECUP_SERV_PRISMA_CTA_PRESTADO: '6.1.1.20.1.900',
+  RECUP_SERV_PRISMA_CC_PRESTADO: '99.01.080.01',
+  RECUP_REF_PRISMA_SERV: '{CASA} SERVICIOS CONTRATO {PER}',
+  RECUP_REF_PRISMA_SERV_ADMIN: '{CASA} SERV. ADM. CONTRATO {PER}',
+  RECUP_REF_PRISMA_SERV_PRESTADO: '{CASA} SERV.PRESTADOS CONTRATO {PER}'
 };
 
-type Tipo = 'REAL' | 'EST';
+type Tipo = 'REAL' | 'EST' | 'SERV';
+/** Servicios del mes por casa: venta en $ (para el servicio prestado) y, opcional, la base en Bs del administrativo (si no, la recuperación real generada). */
+export interface ServCasa { casa: string; venta: number | ''; baseVes?: number | '' }
 export interface FilaData { cuenta: string; cc: string; v: Record<string, [number, number]> }   // casa → [Bs, $]
 export interface Puntual { casa: string; desc: string; cuenta: string; cc: string; usd: number | ''; ves?: number | '' }
 /** Ajuste manual a la data (ej. un monto que se corrigió a mano en contabilidad). Se suma a la data antes de armar
@@ -59,7 +79,13 @@ function params(cfg: Record<string, string>) {
     nit: c('RECUP_NIT').toUpperCase(), cobrar: c('RECUP_CTA_COBRAR'), personal: c('RECUP_CTA_PERSONAL'), fuente: c('RECUP_FUENTE'),
     refPrismaReal: c('RECUP_REF_PRISMA_REAL'), refPrismaEst: c('RECUP_REF_PRISMA_EST'),
     casaContra: c('RECUP_CASA_CONTRA'), casaPersonal: c('RECUP_CASA_PERSONAL'), separadas: lista(c('RECUP_CASA_SEPARADAS')), resto: c('RECUP_CASA_RESTO'),
-    refReal: c('RECUP_REF_REAL'), refEst: c('RECUP_REF_EST'), refPuntual: c('RECUP_REF_PUNTUAL')
+    refReal: c('RECUP_REF_REAL'), refEst: c('RECUP_REF_EST'), refPuntual: c('RECUP_REF_PUNTUAL'),
+    servPrestPct: (() => { const m: Record<string, number> = {}; lista(c('RECUP_SERV_PRESTADO_PCT')).forEach(x => { const [k, v] = x.split('='); m[k.trim().toUpperCase()] = num(v) / 100; }); return m; })(),
+    servAdminPct: num(c('RECUP_SERV_ADMIN_PCT')) / 100, ctaServPrest: c('RECUP_SERV_CTA_PRESTADO'), ctaServAdmin: c('RECUP_SERV_CTA_ADMIN'),
+    servContra: c('RECUP_SERV_CONTRA'), servCC: c('RECUP_SERV_CC'), refServPrest: c('RECUP_REF_SERV_PRESTADO'), refServAdmin: c('RECUP_REF_SERV_ADMIN'),
+    pServCobrar: cfg.RECUP_SERV_PRISMA_COBRAR ?? DEF_RECUP.RECUP_SERV_PRISMA_COBRAR,   // vacío en Configuración = no se genera el lado PRISMA
+    pServCtaAdmin: c('RECUP_SERV_PRISMA_CTA_ADMIN'), pServCcAdmin: c('RECUP_SERV_PRISMA_CC_ADMIN'), pServCtaPrest: c('RECUP_SERV_PRISMA_CTA_PRESTADO'), pServCcPrest: c('RECUP_SERV_PRISMA_CC_PRESTADO'),
+    pRefServ: c('RECUP_REF_PRISMA_SERV'), pRefServAdmin: c('RECUP_REF_PRISMA_SERV_ADMIN'), pRefServPrest: c('RECUP_REF_PRISMA_SERV_PRESTADO')
   };
 }
 type Params = ReturnType<typeof params>;
@@ -218,6 +244,62 @@ async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[]
   return { plan, ctxs };
 }
 
+/** Base del servicio administrativo: Bs de la recuperación real del mes ya generada en la casa (con sus ajustes). */
+async function baseAdmin(q: Q, empresaId: number, per: string) {
+  const [r] = await q(`SELECT COALESCE(SUM(total_ves), 0) ves, COUNT(*) n FROM apartados WHERE empresa_id = $1 AND periodo = $2 AND estado <> 'ANULADO' AND codigo IN ('RECUP PRISMA', 'RECUP PRISMA AJUSTE')`, [empresaId, per]);
+  return { ves: num(r.ves), hay: num(r.n) > 0 };
+}
+async function armarServ(q: Q, ctxP: Ctx, per: string, serv: ServCasa[]): Promise<{ plan: Plan; ctxs: Record<string, Ctx>; calc: any[] }> {
+  const P = params(ctxP.cfg); const avisos: string[] = [], calc: any[] = [];
+  const ctxs: Record<string, Ctx> = {};
+  const plan: Plan = { prisma: [], casas: [], avisos };
+  for (const c of P.casas) {
+    const [e] = await q('SELECT id FROM empresas WHERE codigo = $1', [c.codigo]);
+    if (!e) { avisos.push(`La casa ${c.codigo} no existe en la herramienta.`); continue; }
+    const cx = ctxs[c.codigo] = { ...(await contexto(q, e.id)), per };
+    const s = (serv || []).find(x => String(x.casa).toUpperCase() === c.codigo) || { casa: c.codigo, venta: '' };
+    const bcv = cx.tasaBcv;
+    const b = await baseAdmin(q, cx.empresaId, per);
+    const baseVes = s.baseVes !== '' && s.baseVes !== undefined && s.baseVes !== null && num(s.baseVes) ? num(s.baseVes) : b.ves;
+    const pctP = P.servPrestPct[c.codigo] || 0, venta = num(s.venta);
+    const prest = { usd: redondear(venta * pctP, 2), ves: 0 }; prest.ves = redondear(prest.usd * bcv, 4);
+    const adm = { ves: redondear(baseVes * P.servAdminPct, 2), usd: 0 }; adm.usd = bcv ? redondear(adm.ves / bcv, 2) : 0;
+    calc.push({ casa: c.codigo, venta, pctPrestado: pctP * 100, prestadoUsd: prest.usd, prestadoVes: prest.ves, baseVes, baseGenerada: b.ves, hayRecup: b.hay, pctAdmin: P.servAdminPct * 100, adminVes: adm.ves, adminUsd: adm.usd, bcv });
+    if (!bcv) { avisos.push(`${c.codigo}: falta la tasa BCV de cierre en Datos del mes.`); continue; }
+    if (!b.hay && !num(s.baseVes)) avisos.push(`${c.codigo}: todavía no se generó la recuperación real de ${per}; el servicio administrativo queda en 0 (o escriba la base en Bs).`);
+    if (venta && !pctP) avisos.push(`${c.codigo}: no tiene % de servicio prestado en Ajustes (RECUP_SERV_PRESTADO_PCT).`);
+    const subs = { PER: per, CASA: c.nombre };
+    const fuente = plantilla(cx.cfg.FUENTE_GASTO, { PER: per });
+    const aps: Plan['casas'][number]['aps'] = [];
+    const uno = (codigo: string, cuenta: string, refT: string, m: { ves: number; usd: number }) => {
+      if (!m.usd && !m.ves) return;
+      const ref = plantilla(refT, subs).slice(0, 60), base = { fuente, ref, nit: P.nit };
+      const g = new Map(); sumar(g, cuenta, P.servCC, m.ves, m.usd);
+      const ls = armarLineas(g, 'D', base, cx, 4);
+      ls.forEach(l => { l.tasa = bcv; });
+      aps.push({ codigo, ref, lineas: ls.concat(contrapartida(ls, P.servContra, cx.ccContra, base, cx).map(l => ({ ...l, tasa: bcv }))) });
+    };
+    uno('RECUP SERV PRESTADOS', P.ctaServPrest, P.refServPrest, prest);
+    uno('RECUP SERV ADMINISTRATIVOS', P.ctaServAdmin, P.refServAdmin, adm);
+    if (aps.length) plan.casas.push({ casa: c.codigo, aps });
+    // ---- PRISMA: por cobrar a la casa (una línea) contra el ingreso de cada servicio (cada línea con su referencia).
+    if (aps.length && String(P.pServCobrar || '').trim()) {
+      const fP = plantilla(P.fuente, subs), ref = plantilla(P.pRefServ, subs).slice(0, 60);
+      const cred: Linea[] = [];
+      const ing = (cuenta: string, cc: string, refT: string, m: { ves: number; usd: number }) => {
+        if (!m.usd && !m.ves) return;
+        const g = new Map(); sumar(g, cuenta, cc, m.ves, m.usd);
+        armarLineas(g, 'C', { fuente: fP, ref: plantilla(refT, subs).slice(0, 60), nit: c.nit }, ctxP, 4).forEach(l => { l.tasa = bcv; cred.push(l); });
+      };
+      ing(P.pServCtaAdmin, P.pServCcAdmin, P.pRefServAdmin, adm);
+      ing(P.pServCtaPrest, P.pServCcPrest, P.pRefServPrest, prest);
+      const deb = contrapartida(cred, P.pServCobrar, ctxP.ccContra, { fuente: fP, ref, nit: c.nit }, ctxP).map(l => ({ ...l, tasa: bcv }));
+      plan.prisma.push({ casa: c.codigo, nit: c.nit, ref, lineas: deb.concat(cred) });
+    }
+  }
+  return { plan, ctxs, calc };
+}
+
 function resumenPlan(plan: Plan) {
   const r = (ls: Linea[]) => ({ lineas: ls.length, usd: total(ls, 'USD'), ves: total(ls, 'VES'), cuadra: Math.abs(ls.reduce((s, l) => s + l.dUSD - l.cUSD, 0)) < 0.005 && Math.abs(ls.reduce((s, l) => s + l.dVES - l.cVES, 0)) < 0.05 });
   const porCuenta = (ls: Linea[]) => { const m: Record<string, number> = {}; ls.forEach(l => { if (!/^[12]\./.test(l.cuenta)) m[l.cuenta] = (m[l.cuenta] || 0) + l.dUSD - l.cUSD; }); return Object.entries(m).sort().map(([cuenta, usd]) => ({ cuenta, usd: redondear(usd, 2) })); };
@@ -229,8 +311,8 @@ function resumenPlan(plan: Plan) {
 }
 
 async function yaGenerado(q: Q, per: string, tipo: Tipo, P: Params) {
-  const cod = tipo === 'REAL' ? 'RECUP PRISMA' : 'RECUP ESTIMADOS PRISMA';
-  const r = await q(`SELECT e.codigo, a.id_registro FROM apartados a JOIN empresas e ON e.id = a.empresa_id WHERE a.periodo = $1 AND a.codigo = $2 AND a.estado <> 'ANULADO' AND e.codigo = ANY($3::text[])`,
+  const cod = tipo === 'REAL' ? ['RECUP PRISMA'] : tipo === 'EST' ? ['RECUP ESTIMADOS PRISMA'] : ['RECUP SERV PRESTADOS', 'RECUP SERV ADMINISTRATIVOS'].concat(P.casas.map(c => 'RECUP SERV ' + c.codigo));
+  const r = await q(`SELECT e.codigo, a.id_registro FROM apartados a JOIN empresas e ON e.id = a.empresa_id WHERE a.periodo = $1 AND a.codigo = ANY($2::text[]) AND a.estado <> 'ANULADO' AND e.codigo = ANY($3::text[])`,
     [per, cod, P.casas.map(c => c.codigo)]);
   return r.map(x => x.codigo + ' ' + x.id_registro);
 }
@@ -252,8 +334,9 @@ export async function datos(q: Q, empresaId: number, a: Acceso, per?: string) {
 export async function previa(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = [], complemento = false) {
   exigirConta(a);
   const ctxP = { ...(await contexto(q, empresaId)), per };
-  const { plan } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || [], complemento);
   const ya = await yaGenerado(q, per, tipo, params(ctxP.cfg));
+  if (tipo === 'SERV') { const { plan, calc } = await armarServ(q, ctxP, per, (filas as any) || []); return { ...resumenPlan(plan), yaGenerado: ya, complemento: false, calc }; }
+  const { plan } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || [], complemento);
   return { ...resumenPlan(plan), yaGenerado: ya, complemento };
 }
 
@@ -262,15 +345,17 @@ export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, pe
   const ctxP = { ...(await contexto(q, empresaId)), per };
   const P = params(ctxP.cfg);
   const ya = await yaGenerado(q, per, tipo, P);
-  if (complemento) {
+  if (tipo === 'SERV') { if (ya.length) throw new Error(`Los servicios de PRISMA de ${per} ya se generaron (${ya.join(', ')}). Si hay que rehacerlos, anule esos cargadores en SFL y márquelos «Anulado en SFL» en Cargadores SFL.`); }
+  else if (complemento) {
     if (!ya.length) throw new Error(`La recuperación de ${per} todavía no se ha generado: genere la recuperación completa (incluye los ajustes).`);
     if (!(ajustes || []).some(x => num(x.usd)) && !(puntuales || []).some(x => num(x.usd) || num(x.ves))) throw new Error('No hay ajustes ni gastos puntuales para generar.');
   } else if (tipo === 'REAL' && !(filas || []).length) throw new Error('Elija primero el archivo de facturación vinculado del mes.');
   else if (ya.length) throw new Error(`La recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${per} ya se generó (${ya.join(', ')}). Si hay que rehacerla, anule esos cargadores en SFL y márquelos «Anulado en SFL» en Cargadores SFL.`);
-  const { plan, ctxs } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || [], complemento);
+  const { plan, ctxs } = tipo === 'SERV' ? await armarServ(q, ctxP, per, (filas as any) || []) : await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || [], complemento);
   if (!plan.prisma.length && !plan.casas.length) throw new Error('No hay montos para generar.' + (plan.avisos.length ? ' ' + plan.avisos.join(' ') : ''));
   for (const c of plan.casas) { const ac = await acceso(q, ctxs[c.casa].empresaId, a.email); if (!ac.conta) throw new Error(`No tiene acceso de Contabilidad en ${c.casa}.`); }
-  const lt = lote(tipo === 'REAL' ? 'RP' : 'RE');
+  const lt = lote(tipo === 'REAL' ? 'RP' : tipo === 'EST' ? 'RE' : 'RS');
+  const nomTipo = tipo === 'REAL' ? 'real' : tipo === 'EST' ? 'de estimados' : 'servicios';
   const hechos: string[] = [], asientos: { casa: string; id: number; numero: string; lineas: number }[] = [];
   const registrar = async (cx: Ctx, aps: { codigo: string; ref: string; clase: string; lineas: Linea[]; nit: string; nombre: string }[]) => {
     await tomarNumero(q, cx.empresaId);
@@ -291,16 +376,16 @@ export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, pe
       const usd = neto('USD'), ves = neto('VES');
       const [row] = await q(`INSERT INTO apartados (empresa_id, id_registro, area, periodo, codigo, referencia, moneda, clase, tasa, total_ves, total_usd, responsable, asiento_id, lote, observaciones)
         VALUES ($1,$2,'FIJOS',$3,$4,$5,'USD',$6,NULL,$7,$8,'CONTABILIDAD',$9,$10,$11) RETURNING id`,
-        [cx.empresaId, ap.idRegistro, per, ap.id, ap.ref, ap.clase, ves, usd, r.asientos[0].id, lt, 'Recuperación PRISMA ' + (tipo === 'REAL' ? 'real' : 'de estimados') + ' ' + per]);
+        [cx.empresaId, ap.idRegistro, per, ap.id, ap.ref, ap.clase, ves, usd, r.asientos[0].id, lt, (tipo === 'SERV' ? 'Servicios PRISMA ' : 'Recuperación PRISMA ' + nomTipo + ' ') + per]);
       let n = 1;
       for (const l of ap.lineas) await q(`INSERT INTO lineas (apartado_id, n, nit, cc, cuenta, descripcion, fuente, referencia, d_ves, d_usd, c_ves, c_usd, tasa) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [row.id, n++, l.nit, l.cc, l.cuenta, l.desc, l.fuente, l.ref, l.dVES, l.dUSD, l.cVES, l.cUSD, l.tasa || null]);
       hechos.push(`${cx.empresa} ${ap.idRegistro}`);
     }
     r.asientos.forEach(x => asientos.push({ casa: cx.empresa, ...x }));
-    await bitacora(q, cx.empresaId, a.email, 'RECUPERACION PRISMA', `${tipo === 'REAL' ? 'Real' : 'Estimados'} ${per} · ${lt} · asiento ${r.usados.join(', ')} · ${regs.length} apartado(s)${(ajustes || []).filter(x => num(x.usd)).length ? ' · ajustes manuales: ' + ajustes.filter(x => num(x.usd)).map(x => `${x.cuenta} ${x.cc} $${num(x.usd)}${x.nota ? ' (' + x.nota + ')' : ''}`).join('; ') : ''}`);
+    await bitacora(q, cx.empresaId, a.email, 'RECUPERACION PRISMA', `${tipo === 'REAL' ? 'Real' : tipo === 'EST' ? 'Estimados' : 'Servicios (prestado y administrativo)'} ${per} · ${lt} · asiento ${r.usados.join(', ')} · ${regs.length} apartado(s)${(ajustes || []).filter(x => num(x.usd)).length ? ' · ajustes manuales: ' + ajustes.filter(x => num(x.usd)).map(x => `${x.cuenta} ${x.cc} $${num(x.usd)}${x.nota ? ' (' + x.nota + ')' : ''}`).join('; ') : ''}`);
   };
-  if (plan.prisma.length) await registrar(ctxP, plan.prisma.map(p => ({ codigo: (tipo === 'REAL' ? 'RECUP ' : 'RECUP EST ') + (complemento ? 'AJ ' : '') + p.casa, ref: p.ref, clase: 'INGRESO', lineas: p.lineas, nit: p.nit, nombre: P.casas.find(c => c.codigo === p.casa)?.nombre || p.casa })));
+  if (plan.prisma.length) await registrar(ctxP, plan.prisma.map(p => ({ codigo: (tipo === 'REAL' ? 'RECUP ' : tipo === 'SERV' ? 'RECUP SERV ' : 'RECUP EST ') + (complemento ? 'AJ ' : '') + p.casa, ref: p.ref, clase: 'INGRESO', lineas: p.lineas, nit: p.nit, nombre: P.casas.find(c => c.codigo === p.casa)?.nombre || p.casa })));
   for (const c of plan.casas) await registrar(ctxs[c.casa], c.aps.map(x => ({ ...x, clase: 'GASTO', nit: P.nit, nombre: 'PRISMA SISTEMAS DE INFORMACION, C.A.' })));
-  return { mensaje: `Recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} ${per}: ${asientos.length} cargador(es) · ${asientos.map(x => x.casa + ' ' + x.numero).join(' · ')}.`, asientos, avisos: plan.avisos };
+  return { mensaje: `${tipo === 'SERV' ? 'Servicios PRISMA' : 'Recuperación ' + nomTipo} ${per}: ${asientos.length} cargador(es) · ${asientos.map(x => x.casa + ' ' + x.numero).join(' · ')}.`, asientos, avisos: plan.avisos };
 }
