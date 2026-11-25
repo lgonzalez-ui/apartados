@@ -42,7 +42,7 @@ export const DEF_RECUP: Record<string, string> = {
 
 type Tipo = 'REAL' | 'EST';
 export interface FilaData { cuenta: string; cc: string; v: Record<string, [number, number]> }   // casa → [Bs, $]
-export interface Puntual { casa: string; desc: string; cuenta: string; cc: string; usd: number }
+export interface Puntual { casa: string; desc: string; cuenta: string; cc: string; usd: number | ''; ves?: number | '' }
 /** Ajuste manual a la data (ej. un monto que se corrigió a mano en contabilidad). Se suma a la data antes de armar
  *  los cargadores, así PRISMA y las casas quedan iguales. casa vacía = se reparte con los porcentajes. */
 export interface Ajuste { cuenta: string; cc: string; usd: number; ves?: number | ''; casa?: string; nota?: string }
@@ -111,7 +111,7 @@ const total = (ls: Linea[], k: 'USD' | 'VES') => redondear(Math.abs(ls.filter(l 
 
 interface Plan { prisma: { casa: string; nit: string; ref: string; lineas: Linea[] }[]; casas: { casa: string; aps: { codigo: string; ref: string; lineas: Linea[] }[] }[]; avisos: string[] }
 
-async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = []): Promise<{ plan: Plan; ctxs: Record<string, Ctx> }> {
+async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = [], complemento = false): Promise<{ plan: Plan; ctxs: Record<string, Ctx> }> {
   const P = params(ctxP.cfg); const avisos: string[] = [];
   const ctxs: Record<string, Ctx> = {};
   for (const c of P.casas) {
@@ -121,7 +121,9 @@ async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[]
   }
   // Montos por casa: [cuenta, cc] → Bs, $
   const porCasa: Record<string, { cuenta: string; cc: string; ves: number; usd: number }[]> = {};
-  if (tipo === 'REAL') {
+  // Complemento: la recuperación del mes ya se generó; solo se arman los ajustes y gastos puntuales (la data se usa para la tasa).
+  if (complemento) { /* sin montos de la data ni del apartado */ }
+  else if (tipo === 'REAL') {
     for (const f of filas) for (const c of P.casas) {
       const v = f.v[c.codigo]; if (!v || (!num(v[0]) && !num(v[1]))) continue;
       (porCasa[c.codigo] = porCasa[c.codigo] || []).push({ cuenta: f.cuenta, cc: f.cc, ves: num(v[0]), usd: num(v[1]) });
@@ -174,13 +176,13 @@ async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[]
   for (const c of P.casas) {
     const cx = ctxs[c.codigo]; if (!cx) continue;
     const montos = porCasa[c.codigo] || [];
-    const pts = tipo === 'REAL' ? puntuales.filter(p => p.casa === c.codigo && num(p.usd)) : [];
+    const pts = tipo === 'REAL' ? puntuales.filter(p => p.casa === c.codigo && (num(p.usd) || num(p.ves))) : [];
     if (!montos.length && !pts.length) continue;
     const subs = { PER: per, CASA: c.nombre };
     // ---- PRISMA
     if (montos.length) {
       const g = new Map(); montos.forEach(m => sumar(g, tipo === 'REAL' ? ctaPrismaReal(P, m.cuenta) : m.cuenta, m.cc, m.ves, m.usd));
-      const ref = plantilla(tipo === 'REAL' ? P.refPrismaReal : P.refPrismaEst, subs).slice(0, 60);
+      const ref = ((complemento ? 'AJUSTE ' : '') + plantilla(tipo === 'REAL' ? P.refPrismaReal : P.refPrismaEst, subs)).slice(0, 60);
       const base = { fuente: plantilla(P.fuente, subs), ref, nit: c.nit };
       const ls = armarLineas(g, 'C', base, ctxP, ctxP.dec);
       plan.prisma.push({ casa: c.codigo, nit: c.nit, ref, lineas: ls.concat(contrapartida(ls, P.cobrar, ctxP.ccContra, base, ctxP)) });
@@ -190,14 +192,16 @@ async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[]
     const fuenteCasa = plantilla(cx.cfg.FUENTE_GASTO, { PER: per });
     if (montos.length) {
       const g = new Map(); montos.forEach(m => sumar(g, ctaCasa(P, m.cuenta), ccCasa(m.cc), m.ves, m.usd));
-      const ref = plantilla(tipo === 'REAL' ? P.refReal : P.refEst, subs).slice(0, 60);
+      const ref = ((complemento ? 'AJUSTE ' : '') + plantilla(tipo === 'REAL' ? P.refReal : P.refEst, subs)).slice(0, 60);
       const base = { fuente: fuenteCasa, ref, nit: P.nit };
       const ls = armarLineas(g, 'D', base, cx, cx.dec);
-      aps.push({ codigo: tipo === 'REAL' ? 'RECUP PRISMA' : 'RECUP ESTIMADOS PRISMA', ref, lineas: ls.concat(contrapartida(ls, P.casaContra, cx.ccContra, base, cx)) });
+      aps.push({ codigo: complemento ? (tipo === 'REAL' ? 'RECUP PRISMA AJUSTE' : 'RECUP ESTIMADOS PRISMA AJUSTE') : tipo === 'REAL' ? 'RECUP PRISMA' : 'RECUP ESTIMADOS PRISMA', ref, lineas: ls.concat(contrapartida(ls, P.casaContra, cx.ccContra, base, cx)) });
     }
     for (const p of pts) {
-      if (!cx.tasaBcv) avisos.push(`${c.codigo}: falta la tasa BCV del mes para el gasto puntual «${p.desc}».`);
-      const usd = redondear(num(p.usd), 4), ves = redondear(usd * (cx.tasaBcv || 0), 4);
+      // Se puede dar el monto en $, en Bs o en ambos; el que falte se calcula con la tasa BCV del mes de la casa.
+      const dU = p.usd !== '' && p.usd != null && num(p.usd) !== 0, dV = p.ves !== '' && p.ves != null && num(p.ves) !== 0;
+      if ((!dU || !dV) && !cx.tasaBcv) avisos.push(`${c.codigo}: falta la tasa BCV del mes para el gasto puntual «${p.desc}» (o escriba el monto en $ y en Bs).`);
+      const usd = redondear(dU ? num(p.usd) : num(p.ves) / (cx.tasaBcv || 1), 4), ves = redondear(dV ? num(p.ves) : num(p.usd) * (cx.tasaBcv || 0), 4);
       const ref = plantilla(P.refPuntual, { ...subs, DESC: String(p.desc || '').trim().toUpperCase() }).slice(0, 60);
       const base = { fuente: fuenteCasa, ref, nit: P.nit };
       const g = new Map(); sumar(g, String(p.cuenta).trim(), String(p.cc).trim(), ves, usd);
@@ -245,21 +249,25 @@ export async function datos(q: Q, empresaId: number, a: Acceso, per?: string) {
   return { per, perActual: ctx.per, mesDato: mesDato(per), params: P, generados: gen.map(g => ({ casa: g.casa, codigo: g.codigo, id: g.id_registro, ref: g.referencia, estado: g.estado, usd: num(g.total_usd), asientoId: g.asiento_id, asiento: g.numero, anulado: !!g.anulado_en })) };
 }
 
-export async function previa(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = []) {
+export async function previa(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = [], complemento = false) {
   exigirConta(a);
   const ctxP = { ...(await contexto(q, empresaId)), per };
-  const { plan } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || []);
+  const { plan } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || [], complemento);
   const ya = await yaGenerado(q, per, tipo, params(ctxP.cfg));
-  return { ...resumenPlan(plan), yaGenerado: ya };
+  return { ...resumenPlan(plan), yaGenerado: ya, complemento };
 }
 
-export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = []) {
+export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = [], complemento = false) {
   exigirConta(a);
   const ctxP = { ...(await contexto(q, empresaId)), per };
   const P = params(ctxP.cfg);
   const ya = await yaGenerado(q, per, tipo, P);
-  if (ya.length) throw new Error(`La recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${per} ya se generó (${ya.join(', ')}). Si hay que rehacerla, anule esos cargadores en SFL y márquelos «Anulado en SFL» en Cargadores SFL.`);
-  const { plan, ctxs } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || []);
+  if (complemento) {
+    if (!ya.length) throw new Error(`La recuperación de ${per} todavía no se ha generado: genere la recuperación completa (incluye los ajustes).`);
+    if (!(ajustes || []).some(x => num(x.usd)) && !(puntuales || []).some(x => num(x.usd) || num(x.ves))) throw new Error('No hay ajustes ni gastos puntuales para generar.');
+  } else if (tipo === 'REAL' && !(filas || []).length) throw new Error('Elija primero el archivo de facturación vinculado del mes.');
+  else if (ya.length) throw new Error(`La recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} de ${per} ya se generó (${ya.join(', ')}). Si hay que rehacerla, anule esos cargadores en SFL y márquelos «Anulado en SFL» en Cargadores SFL.`);
+  const { plan, ctxs } = await armar(q, ctxP, tipo, per, filas || [], puntuales || [], ajustes || [], complemento);
   if (!plan.prisma.length && !plan.casas.length) throw new Error('No hay montos para generar.' + (plan.avisos.length ? ' ' + plan.avisos.join(' ') : ''));
   for (const c of plan.casas) { const ac = await acceso(q, ctxs[c.casa].empresaId, a.email); if (!ac.conta) throw new Error(`No tiene acceso de Contabilidad en ${c.casa}.`); }
   const lt = lote(tipo === 'REAL' ? 'RP' : 'RE');
@@ -278,7 +286,9 @@ export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, pe
     for (const x of aps) if (x.nit && !cx.terceros[x.nit]) { await q('INSERT INTO terceros (empresa_id, nit, razon_social) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [cx.empresaId, x.nit, x.nombre]); cx.terceros[x.nit] = x.nombre; }
     const r = await crearAsientos(q, cx, 'RECUPERACION', regs, a.email, lt);
     for (const ap of regs) {
-      const usd = total(ap.lineas, 'USD'), ves = total(ap.lineas, 'VES');
+      // Total con signo: negativo cuando el apartado reduce el saldo (ej. un ajuste que resta), para que Vigentes y el cuadre lo resten.
+      const neto = (k: 'USD' | 'VES') => redondear(ap.lineas.filter(l => /^[12]\./.test(l.cuenta)).reduce((s, l) => s + (k === 'USD' ? l.cUSD - l.dUSD : l.cVES - l.dVES), 0) * (ap.clase === 'GASTO' ? 1 : -1), 4);
+      const usd = neto('USD'), ves = neto('VES');
       const [row] = await q(`INSERT INTO apartados (empresa_id, id_registro, area, periodo, codigo, referencia, moneda, clase, tasa, total_ves, total_usd, responsable, asiento_id, lote, observaciones)
         VALUES ($1,$2,'FIJOS',$3,$4,$5,'USD',$6,NULL,$7,$8,'CONTABILIDAD',$9,$10,$11) RETURNING id`,
         [cx.empresaId, ap.idRegistro, per, ap.id, ap.ref, ap.clase, ves, usd, r.asientos[0].id, lt, 'Recuperación PRISMA ' + (tipo === 'REAL' ? 'real' : 'de estimados') + ' ' + per]);
@@ -290,7 +300,7 @@ export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, pe
     r.asientos.forEach(x => asientos.push({ casa: cx.empresa, ...x }));
     await bitacora(q, cx.empresaId, a.email, 'RECUPERACION PRISMA', `${tipo === 'REAL' ? 'Real' : 'Estimados'} ${per} · ${lt} · asiento ${r.usados.join(', ')} · ${regs.length} apartado(s)${(ajustes || []).filter(x => num(x.usd)).length ? ' · ajustes manuales: ' + ajustes.filter(x => num(x.usd)).map(x => `${x.cuenta} ${x.cc} $${num(x.usd)}${x.nota ? ' (' + x.nota + ')' : ''}`).join('; ') : ''}`);
   };
-  if (plan.prisma.length) await registrar(ctxP, plan.prisma.map(p => ({ codigo: (tipo === 'REAL' ? 'RECUP ' : 'RECUP EST ') + p.casa, ref: p.ref, clase: 'INGRESO', lineas: p.lineas, nit: p.nit, nombre: P.casas.find(c => c.codigo === p.casa)?.nombre || p.casa })));
+  if (plan.prisma.length) await registrar(ctxP, plan.prisma.map(p => ({ codigo: (tipo === 'REAL' ? 'RECUP ' : 'RECUP EST ') + (complemento ? 'AJ ' : '') + p.casa, ref: p.ref, clase: 'INGRESO', lineas: p.lineas, nit: p.nit, nombre: P.casas.find(c => c.codigo === p.casa)?.nombre || p.casa })));
   for (const c of plan.casas) await registrar(ctxs[c.casa], c.aps.map(x => ({ ...x, clase: 'GASTO', nit: P.nit, nombre: 'PRISMA SISTEMAS DE INFORMACION, C.A.' })));
   return { mensaje: `Recuperación ${tipo === 'REAL' ? 'real' : 'de estimados'} ${per}: ${asientos.length} cargador(es) · ${asientos.map(x => x.casa + ' ' + x.numero).join(' · ')}.`, asientos, avisos: plan.avisos };
 }
