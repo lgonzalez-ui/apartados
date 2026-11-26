@@ -4,8 +4,17 @@
 /* ================= utilidades ================= */
 const $ = s => document.querySelector(s);
 const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = (v, d = 2) => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('es-VE', { minimumFractionDigits: d, maximumFractionDigits: d });
-const parseNum = s => { if (typeof s === 'number') return s; s = String(s || '').trim(); if (!s) return ''; if (s.indexOf(',') >= 0) s = s.replace(/\./g, '').replace(',', '.'); const n = Number(s); return isNaN(n) ? NaN : n; };
+// Números como en SFL: punto decimal y coma de miles (1,234,567.8900). Los cálculos y cargadores usan 4 decimales.
+const fmt = (v, d = 2) => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+const fmtIn = v => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** Lee un monto escrito: 1,234.56 (como SFL). También entiende 1.234,56 o 12,5 por costumbre: el último separador con 1-2 o 4 decimales es el decimal. */
+const parseNum = s => {
+  if (typeof s === 'number') return s; s = String(s || '').trim().replace(/\s|\$|Bs/gi, ''); if (!s) return '';
+  const tc = s.lastIndexOf(','), tp = s.lastIndexOf('.');
+  if (tc >= 0 && tp >= 0) s = tc > tp ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (tc >= 0) s = /^-?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+  else if (tp >= 0 && /^-?\d{1,3}(\.\d{3}){2,}$/.test(s)) s = s.replace(/\./g, '');
+  const n = Number(s); return isNaN(n) ? NaN : n; };
 const sum = (a, f) => a.reduce((s, x) => s + (Number(f(x)) || 0), 0);
 const fechaHora = t => { const d = new Date(t); return d.toLocaleDateString('es-VE', { day: '2-digit', month: '2-digit' }) + ' ' + d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' }); };
 let pend = 0;
@@ -298,7 +307,7 @@ function pintarCarga() {
       <td>${lock ? `<b>${esc(ch.codigo)}</b><br><span class="lock">Obligatorio</span>` : `<input list="dlCod" value="${esc(ch.codigo)}" data-k="${k}" data-c="codigo" style="min-width:230px">${f.obligatorio ? '<br><span class="lock">Obligatorio</span>' : ''}`}</td>`;
     cols.forEach(([c]) => {
       const v = ch[c];
-      if (c === 'monto') r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmt(v, 2) : v)}" data-k="${k}" data-c="${c}" placeholder="0,00"></td>`;
+      if (c === 'monto') r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmtIn(v) : v)}" data-k="${k}" data-c="${c}" placeholder="0.00"></td>`;
       else if (c === 'estado') r += `<td><select data-k="${k}" data-c="${c}">${['PENDIENTE', 'ANULADO'].map(o => `<option ${String(v || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''} ${o === 'ANULADO' && lock ? 'disabled' : ''}>${o}</option>`).join('')}</select></td>`;
       else if (c === 'cc') { const ci = (d.ccsInfo || []).find(x => x.cc === v); r += `<td><input list="dlCC" value="${esc(v)}" data-k="${k}" data-c="${c}">${ci && ci.nombre ? `<div class="muted" style="font-size:12px">${esc(ci.nombre)}</div>` : ''}</td>`; }
       else if (c === 'nit') r += `<td><input list="dlNit" value="${esc(v)}" data-k="${k}" data-c="${c}" placeholder="J-00000000-0"></td>`;
@@ -542,6 +551,7 @@ const ACC = [
   { t: 'Preparar el mes', d: 'Coloca en cada área los fijos y obligatorios del mes, y en FIJOS los que se apartaron el mes anterior (no duplica).', op: 'prepararMes',
     res: r => r.total ? `Se colocaron ${r.total} apartados para ${r.per}: ${r.detalle.join(' · ')}` : `Ya estaban los fijos y obligatorios de ${r.per}.` },
   { t: 'Revisar y generar apartado', d: 'Revisa lo cargado por las áreas, muestra el detalle por casa y genera un cargador SFL por casa.', especial: () => previaApartado(), cls: 'warn' },
+  { t: 'Preliminares a tasa de cierre', d: 'Actualiza los apartados generados este mes a las tasas de cierre de Datos del mes: los de $ a la tasa BCV y los de Bs a la corporativa. Luego cambie la fecha de esos asientos en SFL.', especial: () => previaCierre(), cls: '' },
   { t: 'Liberar nómina ahora', d: 'Libera bono, utilidades y seguros (liberación automática) de meses anteriores.', op: 'liberarNomina', seq: true,
     res: r => r.liberados ? r.mensaje : 'No había apartados de nómina de meses anteriores.', conf: '¿Liberar ahora los apartados de nómina de meses anteriores?' },
   { t: 'Enviar recordatorios', d: 'Deja en cola el recordatorio de todas las áreas activas; el robot de correo los envía.', op: 'recordatorios',
@@ -632,6 +642,38 @@ async function previaApartado() {
   $('#mCerrar').onclick = cerrar;
   if ($('#mOk')) $('#mOk').onclick = () => generarAp(listos).catch(fallo);
 }
+async function previaCierre() {
+  const rs = await callAll('cierrePrevia', contaEmps());
+  let h = '<h2>Preliminares a tasa de cierre</h2><p class="muted">Apartados generados en el mes, vigentes y sin marcar para liberar (no incluye la recuperación PRISMA ni la provisión semanal). Los de <b>$</b> conservan los dólares y se recalculan los Bs a la <b>tasa BCV de cierre</b>; los de <b>Bs</b> conservan los bolívares y se recalculan los $ a la <b>tasa corporativa de cierre</b>. Se actualizan también los cargadores guardados.</p>';
+  rs.forEach(x => {
+    h += `<div class="grp"><h3>${tag(x.emp)} ${x.r ? esc(x.r.per) + ` <span class="muted" style="font-weight:400">· BCV ${fmt(x.r.tasaBcv, 4)} · corporativa ${fmt(x.r.tasaCorp, 4)}</span>` : ''}</h3>`;
+    if (x.err) { h += `<div class="msg err">${esc(x.err)}</div></div>`; return; }
+    const p = x.r;
+    if (p.avisos.length) h += `<div class="msg ${p.avisos.some(a => a.startsWith('Faltan')) ? 'err' : 'info'}">${p.avisos.map(esc).join('<br>')}</div>`;
+    const fs = p.filas.filter(f => f.cambia);
+    if (!p.filas.length) h += '<p class="muted">No hay apartados preliminares en el mes.</p>';
+    else if (!fs.length) h += `<p class="muted">Los ${p.filas.length} apartados del mes ya están a las tasas de cierre.</p>`;
+    else h += `<div class="tw"><table><thead><tr><th>Asiento</th><th>Apartado</th><th>Mon.</th><th class="num">Monto</th><th class="num">Tasa antes</th><th class="num">Tasa cierre</th><th class="num">Antes</th><th class="num">Ahora</th><th class="num">Diferencia</th></tr></thead><tbody>
+      ${fs.map(f => `<tr><td>${esc(f.asiento)}</td><td>${esc(f.codigo)} <span class="muted">${esc(f.idRegistro)}</span></td><td>${f.moneda === 'USD' ? '$' : 'Bs'}</td><td class="num">${fmt(f.montoFijo)}</td><td class="num">${fmt(f.tasaAntes, 4)}</td><td class="num">${fmt(f.tasa, 4)}</td>
+        <td class="num">${f.moneda === 'USD' ? 'Bs ' : '$ '}${fmt(f.antes)}</td><td class="num"><b>${f.moneda === 'USD' ? 'Bs ' : '$ '}${fmt(f.despues)}</b></td><td class="num">${fmt(f.dif)}</td></tr>`).join('')}
+      </tbody></table></div><div class="muted" style="margin-top:6px">${fs.length} apartado(s) cambian · diferencia total: Bs ${fmt(p.difVes)} (de los apartados en $) · $ ${fmt(p.difUsd)} (de los apartados en Bs)</div>`;
+    h += '</div>';
+  });
+  const listos = rs.filter(x => x.r && x.r.cambian && !x.r.avisos.some(a => a.startsWith('Faltan'))).map(x => x.emp);
+  h += `<div class="acts"><button class="btn" id="mCerrar">Cerrar</button>${listos.length ? `<button class="btn warn" id="mOk">Actualizar ${listos.join(', ')}</button>` : ''}</div>`;
+  modal(h); $('#modal').style.maxWidth = '1180px';
+  const cerrarAncho = () => { $('#modal').style.maxWidth = ''; cerrar(); };
+  $('#mCerrar').onclick = cerrarAncho;
+  if ($('#mOk')) $('#mOk').onclick = async () => {
+    if (!confirm('¿Actualizar los apartados preliminares a las tasas de cierre? Después cambie la fecha de esos asientos en SFL y compare.')) return;
+    cerrarAncho();
+    try {
+      const r = await callSeq('cierreAplicar', listos);
+      modal(`<h2>Tasas de cierre aplicadas</h2>${r.map(x => `<div class="grp"><h3>${tag(x.emp)}</h3>${x.r ? `<p>${x.r.actualizados} apartado(s) actualizados · asientos ${esc(x.r.asientos.join(', ') || '—')}. Cambie la fecha de esos asientos en SFL y compare con el cargador (Cargadores SFL › descargar).</p>${x.r.avisos.length ? `<div class="msg info">${x.r.avisos.map(esc).join('<br>')}</div>` : ''}` : `<div class="msg err">${esc(x.err)}</div>`}</div>`).join('')}<div class="acts"><button class="btn pri" id="mCerrar">Cerrar</button></div>`);
+      $('#mCerrar').onclick = cerrar;
+    } catch (x) { fallo(x); }
+  };
+}
 async function generarAp(emps) {
   cerrar();
   const rs = await callSeq('generarApartado', emps);
@@ -658,7 +700,7 @@ async function verCarg() {
 
 /* ================= DISTRIBUCIONES POR CENTRO DE COSTO ================= */
 const D = { emp: '', datos: null, sub: 'cat', sel: '', ed: null, ccEd: null, cat: null, catSel: '', catEd: null, catQ: '', catArea: '', catPrev: null };
-const fmtP = v => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const fmtP = v => (v === '' || v == null || isNaN(v)) ? '' : Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const distSucio = () => !!(D.ed && D.ed.sucio) || !!(D.ccEd && D.ccEd.sucio) || !!(D.catEd && D.catEd.sucio) || !!(D.ctaEd && D.ctaEd.sucio);
 async function verDist() {
   const ec = S.emps.filter(e => e.conta).map(e => e.empresa).filter(e => todas() || e === S.emp);
@@ -1097,7 +1139,7 @@ function tablaAjustes(tipo) {
     <div class="tw"><table><thead><tr><th>Cuenta (de PRISMA)</th><th>Centro de costo</th><th>Reparto</th><th class="num">Monto $</th><th class="num">Monto Bs (opcional)</th><th>Motivo</th><th></th></tr></thead><tbody>
     ${xs.map((x, i) => `<tr data-ai="${i}" data-at="${tipo}"><td><input data-ak="cuenta" value="${esc(x.cuenta)}" placeholder="7.1.3.22.1.001"></td><td><input data-ak="cc" value="${esc(x.cc)}" placeholder="01.01.080.01"></td>
       <td><select data-ak="casa"><option value="">Según porcentajes</option>${P.casas.map(c => `<option ${c.codigo === x.casa ? 'selected' : ''}>${esc(c.codigo)}</option>`).join('')}</select></td>
-      <td class="num"><input class="monto" data-ak="usd" inputmode="decimal" value="${x.usd ? fmt(x.usd) : ''}" placeholder="-4,11"></td><td class="num"><input class="monto" data-ak="ves" inputmode="decimal" value="${x.ves !== '' && x.ves != null ? fmt(x.ves) : ''}" placeholder="a la tasa de la data"></td>
+      <td class="num"><input class="monto" data-ak="usd" inputmode="decimal" value="${x.usd ? fmtIn(x.usd) : ''}" placeholder="-4.11"></td><td class="num"><input class="monto" data-ak="ves" inputmode="decimal" value="${x.ves !== '' && x.ves != null ? fmtIn(x.ves) : ''}" placeholder="a la tasa de la data"></td>
       <td><input data-ak="nota" value="${esc(x.nota || '')}" placeholder="ej. error restado en SEP"></td><td><button class="btn sm danger" data-adel="${i}" data-at="${tipo}">Quitar</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sin ajustes.</td></tr>'}
     </tbody></table></div>
     <div class="row" style="margin-top:8px"><button class="btn sm" data-aadd="${tipo}">+ Agregar ajuste</button></div>`;
@@ -1146,7 +1188,7 @@ function pintarRecup() {
       <div class="tw"><table><thead><tr><th>Casa</th><th>Descripción</th><th>Cuenta</th><th>Centro de costo</th><th class="num">Monto $</th><th class="num">Monto Bs</th><th></th></tr></thead><tbody>
       ${pts.map((x, i) => `<tr data-pi="${i}"><td><select data-pk="casa">${P.casas.map(c => `<option ${c.codigo === x.casa ? 'selected' : ''}>${esc(c.codigo)}</option>`).join('')}</select></td>
         <td><input data-pk="desc" value="${esc(x.desc)}" placeholder="IMPROFUEGO SIST.CONTRA INCENDIO"></td><td><input data-pk="cuenta" value="${esc(x.cuenta)}" placeholder="7.1.3.11.1.900"></td>
-        <td><input data-pk="cc" value="${esc(x.cc)}" placeholder="01.01.089.01"></td><td class="num"><input class="monto" data-pk="usd" inputmode="decimal" value="${x.usd ? fmt(x.usd) : ''}"></td><td class="num"><input class="monto" data-pk="ves" inputmode="decimal" value="${x.ves ? fmt(x.ves) : ''}" placeholder="a tasa BCV"></td><td><button class="btn sm danger" data-pdel="${i}">Quitar</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sin gastos puntuales.</td></tr>'}
+        <td><input data-pk="cc" value="${esc(x.cc)}" placeholder="01.01.089.01"></td><td class="num"><input class="monto" data-pk="usd" inputmode="decimal" value="${x.usd ? fmtIn(x.usd) : ''}"></td><td class="num"><input class="monto" data-pk="ves" inputmode="decimal" value="${x.ves ? fmtIn(x.ves) : ''}" placeholder="a tasa BCV"></td><td><button class="btn sm danger" data-pdel="${i}">Quitar</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty">Sin gastos puntuales.</td></tr>'}
       </tbody></table></div>
       <div class="row" style="margin-top:8px"><button class="btn sm" id="rcAddP">+ Agregar gasto puntual</button></div>
       ${tablaAjustes('REAL')}
@@ -1163,8 +1205,8 @@ function pintarRecup() {
     <div class="card sec"><h3>3. Servicios de PRISMA a las casas · ${esc(RC.per)}</h3>
       <p class="muted"><b>Servicio prestado</b> = venta del mes en $ × el % de cada casa. <b>Servicio administrativo</b> = ${fmt(P.servAdminPct * 100, 2)} % de la recuperación real en Bs (la ya generada en ${esc(RC.per)}), dividido entre la tasa BCV de cierre de la casa. Van a ${esc(P.ctaServPrest)} y ${esc(P.ctaServAdmin)} contra ${esc(P.servContra)}, centro ${esc(P.servCC)}${P.pServCobrar ? `; en PRISMA, ${esc(P.pServCobrar)} (RIF de la casa) contra ${esc(P.pServCtaAdmin)} y ${esc(P.pServCtaPrest)}` : ''}. Genérelo después de la recuperación real.</p>
       <div class="tw"><table><thead><tr><th>Casa</th><th class="num">Venta del mes $</th><th class="num">% prestado</th><th class="num">Base admin. Bs <span class="muted">(vacío = la recuperación generada)</span></th></tr></thead><tbody>
-      ${P.casas.map(c => { const x = RC.serv[c.codigo] || {}; return `<tr data-sv="${esc(c.codigo)}"><td>${tag(c.codigo)}</td><td class="num"><input class="monto" data-sk="venta" inputmode="decimal" value="${x.venta ? fmt(x.venta) : ''}" placeholder="0,00"></td>
-        <td class="num">${fmt((P.servPrestPct[c.codigo] || 0) * 100, 2)} %</td><td class="num"><input class="monto" data-sk="baseVes" inputmode="decimal" value="${x.baseVes ? fmt(x.baseVes) : ''}" placeholder="automático"></td></tr>`; }).join('')}
+      ${P.casas.map(c => { const x = RC.serv[c.codigo] || {}; return `<tr data-sv="${esc(c.codigo)}"><td>${tag(c.codigo)}</td><td class="num"><input class="monto" data-sk="venta" inputmode="decimal" value="${x.venta ? fmtIn(x.venta) : ''}" placeholder="0.00"></td>
+        <td class="num">${fmt((P.servPrestPct[c.codigo] || 0) * 100, 2)} %</td><td class="num"><input class="monto" data-sk="baseVes" inputmode="decimal" value="${x.baseVes ? fmtIn(x.baseVes) : ''}" placeholder="automático"></td></tr>`; }).join('')}
       </tbody></table></div>
       <div class="row" style="margin-top:8px"><span style="flex:1"></span><button class="btn" id="rcPrevServ">Ver cálculo</button></div>
       <div id="rcPrevS">${RC.prev.SERV ? tablaServ(RC.prev.SERV) + tablaPrevia(RC.prev.SERV, 'SERV') : ''}</div></div>
@@ -1365,7 +1407,7 @@ async function verBit() {
 const AY = { q: '', sel: '' };
 function cargarAyuda() {
   if (window.AYUDA) return Promise.resolve();
-  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=1'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
+  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=2'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
 }
 const sinAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 async function verAyuda() {

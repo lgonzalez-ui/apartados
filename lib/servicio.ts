@@ -267,9 +267,9 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       }
       const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
       if (!fijo && !oblig && !delMesAnterior) continue;
-      const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
+      const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
       // Todo se coloca SIN monto (para no generar nada por error): el monto fijo y lo del mes anterior van como referencia en Observaciones.
-      const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const obs = (oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}`)
         + (mf ? ` · monto fijo ${mon}${fmtM(mf)}` : ant && (ant.usd || ant.ves) && (oblig || fijo) ? ` · en ${perAnt}: ${monAnt}` : '') + `: escriba el monto de ${per}`;
       const porCC = tab.porCC || reglaDe(it) === 4;   // los de «monto por centro de costo» traen una fila por centro en cualquier área
@@ -516,7 +516,7 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   const nLineas = asientos.reduce((s, a) => s + a.lineas, 0);
   await bitacora(q, empresaId, usuario, 'APARTADO', lt + ' · asiento ' + usados.join(', ') + ' · ' + res.apartados.length + ' apartados · ' + nLineas + ' líneas');
   await encolarCargador(q, ctx, 'APARTADO', asientos, res.apartados, usuario, []);
-  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.' + (rev.ids.length ? ` Incluye el reverso de la provisión semanal: $ ${rev.total.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''), asientos, cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)) };
+  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.' + (rev.ids.length ? ` Incluye el reverso de la provisión semanal: $ ${rev.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''), asientos, cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)) };
 }
 function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
   if (!esSi(ctx.cfg.SEPARAR_INGRESOS) || asientos.length === 1) return asientos[0].numero;

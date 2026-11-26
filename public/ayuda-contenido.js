@@ -72,6 +72,14 @@ window.AYUDA = [
 <li>Pulse <b>Generar</b>: sale un cargador SFL por casa con el próximo número de asiento. Lo generado pasa a Vigentes y sale de «Cargar apartados».</li></ol>
 <p><b>Apartados parciales:</b> se puede generar varias veces en el mes. Escriba solo los montos validados (ej. todo Tesorería), genere, y lo demás queda para el siguiente cargador. <b>Ojo:</b> se genera todo lo que tenga monto en todas las áreas; si no quiere que algo salga todavía, déjelo en blanco.</p>` },
 
+  { id: 'tasa-cierre', grupo: 'Contabilidad: el apartado del mes', titulo: 'Preliminares a tasa de cierre', para: 'conta', claves: 'preliminar tasa cierre bcv corporativa reexpresar actualizar fecha sfl',
+    cuerpo: `<p>Los apartados que se generan durante el mes (preliminares) salen con la tasa de ese momento. Al cierre:</p>
+<ol><li>Coloque las tasas finales en <b>Datos del mes</b>: BCV de cierre y corporativa de cierre.</li>
+<li><b>Contabilidad › Preliminares a tasa de cierre</b>: la vista previa muestra cada apartado con el monto antes, el nuevo y la diferencia.</li>
+<li>Confirme. Los apartados en <b>$</b> conservan los dólares y se recalculan los Bs a la <b>BCV de cierre</b>; los de <b>Bs</b> conservan los bolívares y se recalculan los $ a la <b>corporativa de cierre</b>. También se actualiza el cargador guardado.</li>
+<li>En SFL cambie la fecha de esos asientos y compare con el cargador descargado de nuevo (Cargadores SFL).</li></ol>
+<p class="muted">Solo toca los apartados del mes, vigentes y sin marcar para liberar. No incluye la recuperación PRISMA ni la provisión semanal. Se puede repetir si cambian las tasas: con las mismas tasas no cambia nada.</p>` },
+
   { id: 'cargadores', grupo: 'Contabilidad: el apartado del mes', titulo: 'Cargadores SFL: descargar y subir', para: 'todos', claves: 'cargador excel sfl descargar subir asiento numero correo',
     cuerpo: `<p>Menú <b>Cargadores SFL</b>: todos los cargadores generados (apartados, liberaciones, provisión semanal, recuperación PRISMA), con su número, mes, montos y quién lo generó.</p>
 <ul><li>Pulse el número para <b>descargar</b> el Excel y súbalo en SFL tal cual (hojas «Asiento» y «CARGADO»).</li>

@@ -38,7 +38,7 @@ export function listaCorreos(v: unknown): string[] {
 export function prefijoEmpresa(emp: string): string { return String(emp || 'AP').toUpperCase().replace(/[^A-Z]/g, '').substring(0, 3) || 'AP'; }
 export function fmtNum(v: number): string { return String(redondear(v, 4)); }
 export function fmtEs(v: number): string { const p = String(redondear(v, 4)).split('.'); return p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + (p[1] ? ',' + p[1] : ''); }
-export function fmtMiles(v: number): string { const p = (Math.round(v * 100) / 100).toFixed(2).split('.'); return p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + p[1]; }
+export function fmtMiles(v: number): string { const p = (Math.round(v * 100) / 100).toFixed(2).split('.'); return p[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + p[1]; }   // como SFL: 1,234.56
 export function plantilla(t: unknown, subs: Record<string, string>): string {
   return String(t ?? '').replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(subs, k) ? subs[k] : m));
 }

@@ -123,7 +123,7 @@ export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana
     const S = await import('./servicio');
     const c = await S.cargadorProvision(q, ctx, l.items, a.email);
     asientoSfl = c.usados.join(', '); asientoId = c.asientos[0].id;
-    msg = `Cargador ${asientoSfl} generado (${c.asientos.reduce((s, x) => s + x.lineas, 0)} líneas, $ ${l.total.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}). Descárguelo y súbalo a SFL.`;
+    msg = `Cargador ${asientoSfl} generado (${c.asientos.reduce((s, x) => s + x.lineas, 0)} líneas, $ ${l.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}). Descárguelo y súbalo a SFL.`;
   }
   for (const x of l.items) {
     await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, lineas, asiento_sfl, registrada_por, asiento_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
@@ -191,7 +191,7 @@ export async function correoSemanal(q: Q, empresaId: number, appUrl: string, for
   if (!p.filas.length) return { enviado: false, motivo: 'no hay rubros con provisión semanal' };
   const para = listaCorreos(ctx.cfg.CORREOS_CONTABILIDAD);
   if (!para.length) return { enviado: false, motivo: 'falta CORREOS_CONTABILIDAD' };
-  const f2 = (n: number) => n.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const f2 = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const tot = p.filas.reduce((s, x) => s + x.sugerido, 0);
   const html = `<div style="font-family:Arial;font-size:13px"><p>Provisión semanal <b>S${sem}</b> de <b>${ctx.empresa} · ${ctx.per}</b> (25 % del apartado de ${ctx.perAnt}, en dólares).</p>
     <table cellpadding="5" style="border-collapse:collapse;font-size:12px"><tr style="background:#eee"><th align="left">Rubro</th><th align="left">Cuenta</th><th align="right">Base ${ctx.perAnt} $</th><th align="right">Semana $</th><th align="right">Acumulado registrado $</th></tr>

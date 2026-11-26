@@ -11,6 +11,7 @@ import * as A from '@/lib/ajustes';
 import * as C from '@/lib/catalogo';
 import * as P from '@/lib/provision';
 import * as R from '@/lib/recuperacion';
+import * as X from '@/lib/reexpresar';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -60,6 +61,8 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   compensar: { tx: true, fn: (q, id, a, [ids, nota]) => S.compensar(q, id, a, Array.isArray(ids) ? ids : [ids], String(nota || '')) },
   deshacerProvision: { tx: true, fn: (q, id, a, [semana]) => P.deshacerSemana(q, id, a, Number(semana)) },
   correoProvision: { tx: true, fn: (q, id, a) => { if (!a.conta) throw new Error('Solo Contabilidad.'); return P.correoSemanal(q, id, process.env.NEXTAUTH_URL || '', true); } },
+  cierrePrevia: { fn: (q, id, a) => X.previa(q, id, a) },
+  cierreAplicar: { tx: true, fn: (q, id, a) => X.aplicar(q, id, a) },
   crearSimple: { tx: true, fn: (q, id, a, [datos]) => C.crearSimple(q, id, a, datos) },
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
