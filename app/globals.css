@@ -222,3 +222,19 @@ details.porcta { margin-top: 12px; } details.porcta summary { cursor: pointer; }
 .rz { position: absolute; top: 0; right: -3px; width: 7px; height: 100%; cursor: col-resize; z-index: 2; }
 .rz:hover, .rz:active { background: var(--gray-300); }
 textarea.obs { min-width: 240px; min-height: 36px; resize: vertical; line-height: 1.35; font-size: 13px; }
+
+/* ---- Ayuda */
+.btn-ayuda { width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--line, #d6d9de); background: #fff; font-weight: 700; cursor: pointer; margin-left: 8px; flex: none; }
+.btn-ayuda:hover { background: #f2f4f7; }
+.ay-wrap { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 18px; align-items: start; }
+.ay-indice { position: sticky; top: 12px; max-height: calc(100vh - 120px); overflow: auto; }
+.ay-indice h4 { margin: 14px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; }
+.ay-indice button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 8px; border-radius: 6px; cursor: pointer; font: inherit; }
+.ay-indice button:hover { background: #f2f4f7; } .ay-indice button.on { background: #e8eefc; font-weight: 600; }
+.ay-sec { scroll-margin-top: 14px; } .ay-sec h3 { margin-top: 0; } .ay-sec li { margin: 4px 0; } .ay-sec p, .ay-sec li { line-height: 1.5; }
+.ay-grupo { font-size: 12px; color: #6b7280; text-transform: uppercase; letter-spacing: .04em; }
+mark { background: #fff1a8; padding: 0 1px; }
+@media (max-width: 860px) { .ay-wrap { grid-template-columns: 1fr; } .ay-indice { position: static; max-height: none; } }
+main:has(> #v-ayuda:not([hidden])) { overflow-x: clip; }
+.ay-indice { top: 76px; max-height: calc(100vh - 96px); }
+.ay-sec { scroll-margin-top: 84px; }
