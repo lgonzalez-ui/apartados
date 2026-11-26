@@ -72,6 +72,14 @@ window.AYUDA = [
 <li>Pulse <b>Generar</b>: sale un cargador SFL por casa con el próximo número de asiento. Lo generado pasa a Vigentes y sale de «Cargar apartados».</li></ol>
 <p><b>Apartados parciales:</b> se puede generar varias veces en el mes. Escriba solo los montos validados (ej. todo Tesorería), genere, y lo demás queda para el siguiente cargador. <b>Ojo:</b> se genera todo lo que tenga monto en todas las áreas; si no quiere que algo salga todavía, déjelo en blanco.</p>` },
 
+  { id: 'tasa-cierre', grupo: 'Contabilidad: el apartado del mes', titulo: 'Preliminares a tasa de cierre', para: 'conta', claves: 'preliminar tasa cierre bcv corporativa reexpresar actualizar fecha sfl',
+    cuerpo: `<p>Los apartados que se generan durante el mes (preliminares) salen con la tasa de ese momento. Al cierre:</p>
+<ol><li>Coloque las tasas finales en <b>Datos del mes</b>: BCV de cierre y corporativa de cierre.</li>
+<li><b>Contabilidad › Preliminares a tasa de cierre</b>: la vista previa muestra cada apartado con el monto antes, el nuevo y la diferencia.</li>
+<li>Confirme. Los apartados en <b>$</b> conservan los dólares y se recalculan los Bs a la <b>BCV de cierre</b>; los de <b>Bs</b> conservan los bolívares y se recalculan los $ a la <b>corporativa de cierre</b>. También se actualiza el cargador guardado.</li>
+<li>En SFL cambie la fecha de esos asientos y compare con el cargador descargado de nuevo (Cargadores SFL).</li></ol>
+<p class="muted">Solo toca los apartados del mes, vigentes y sin marcar para liberar. No incluye la recuperación PRISMA ni la provisión semanal. Se puede repetir si cambian las tasas: con las mismas tasas no cambia nada.</p>` },
+
   { id: 'cargadores', grupo: 'Contabilidad: el apartado del mes', titulo: 'Cargadores SFL: descargar y subir', para: 'todos', claves: 'cargador excel sfl descargar subir asiento numero correo',
     cuerpo: `<p>Menú <b>Cargadores SFL</b>: todos los cargadores generados (apartados, liberaciones, provisión semanal, recuperación PRISMA), con su número, mes, montos y quién lo generó.</p>
 <ul><li>Pulse el número para <b>descargar</b> el Excel y súbalo en SFL tal cual (hojas «Asiento» y «CARGADO»).</li>
@@ -96,6 +104,13 @@ window.AYUDA = [
 <li>Pulse <b>Generar liberación</b>: revise la vista previa y confirme.</li>
 <li>Sale el cargador SFL de la liberación (invierte las mismas líneas del apartado, con la misma referencia, para que al agrupar por referencia en SFL el monto cierre).</li></ol>
 <p class="muted">Si se equivocó al marcar, desmarque antes de generar. Si ya se generó y se anuló en SFL, vea «Si un asiento se anuló en SFL».</p>` },
+
+  { id: 'modificar-monto', grupo: 'Vigentes y liberación', titulo: 'Cambiar el monto de un apartado (decisión de gerencia)', para: 'conta', claves: 'modificar monto cambiar gerencia fletes forest reverso diario mayor ajuste',
+    cuerpo: `<p>En <b>Vigentes</b>, botón <b>Modificar</b> (debajo del monto en $). Escriba el monto nuevo y el motivo, pulse <b>Ver cálculo</b> y elija dónde está el asiento en SFL:</p>
+<ul><li><b>En el diario</b>: usted lo corrige a mano en SFL. Aquí se corrigen las líneas del apartado y su cargador guardado (sin asiento nuevo); descárguelo de nuevo para comparar.</li>
+<li><b>En el mayor</b>: sale un <b>cargador nuevo</b> con el reverso de lo asentado y el monto correcto, con la misma referencia (fuente del mes en curso). Súbalo a SFL.</li></ul>
+<p>El monto nuevo se reparte en los mismos centros y cuentas, en la misma proporción y a la misma tasa. Al liberar se revierte el monto nuevo. Queda en la bitácora y en las observaciones del apartado.</p>
+<p class="muted">Si el cargador del ajuste se anula en SFL, márquelo «Anulado en SFL» en Cargadores SFL: el apartado vuelve al monto anterior. No aplica a la recuperación PRISMA ni a apartados marcados para liberar.</p>` },
 
   { id: 'patente', grupo: 'Vigentes y liberación', titulo: 'Patente: compensado con el pago', para: 'conta', claves: 'patente compensa compensado pago pasivo',
     cuerpo: `<p>La patente no se libera: se cierra con el pago en la cuenta de pasivo. En Vigentes, en lugar de la casilla ☑, tiene el botón <b>Compensado con pago</b>. Al pulsarlo sale de Vigentes sin generar cargador.</p>` },

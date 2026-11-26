@@ -267,9 +267,9 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       }
       const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
       if (!fijo && !oblig && !delMesAnterior) continue;
-      const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
+      const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
       // Todo se coloca SIN monto (para no generar nada por error): el monto fijo y lo del mes anterior van como referencia en Observaciones.
-      const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const obs = (oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}`)
         + (mf ? ` · monto fijo ${mon}${fmtM(mf)}` : ant && (ant.usd || ant.ves) && (oblig || fijo) ? ` · en ${perAnt}: ${monAnt}` : '') + `: escriba el monto de ${per}`;
       const porCC = tab.porCC || reglaDe(it) === 4;   // los de «monto por centro de costo» traen una fila por centro en cualquier área
@@ -436,7 +436,7 @@ export async function tomarNumero(q: Q, empresaId: number): Promise<string> {
 
 export interface ApRegistro { idRegistro: string; id: string; clase: string; lineas: Linea[] }
 /** Crea los asientos (uno por número SFL) con sus líneas de cargador. Devuelve [{id, numero, lineas}]. */
-export async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | 'PROVISION' | 'RECUPERACION', aps: ApRegistro[], usuario: string, lote: string) {
+export async function crearAsientos(q: Q, ctx: Ctx, tipo: 'APARTADO' | 'LIBERACION' | 'PROVISION' | 'RECUPERACION' | 'AJUSTE', aps: ApRegistro[], usuario: string, lote: string) {
   const num0 = await tomarNumero(q, ctx.empresaId);
   const nums = numerosAsiento(ctx, aps, num0);
   const hoy = iso(ahoraCaracas());
@@ -516,7 +516,7 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   const nLineas = asientos.reduce((s, a) => s + a.lineas, 0);
   await bitacora(q, empresaId, usuario, 'APARTADO', lt + ' · asiento ' + usados.join(', ') + ' · ' + res.apartados.length + ' apartados · ' + nLineas + ' líneas');
   await encolarCargador(q, ctx, 'APARTADO', asientos, res.apartados, usuario, []);
-  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.' + (rev.ids.length ? ` Incluye el reverso de la provisión semanal: $ ${rev.total.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''), asientos, cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)) };
+  return { mensaje: 'Apartado ' + ctx.per + ': ' + res.apartados.length + ' apartados, ' + nLineas + ' líneas. Asiento ' + usados.join(', ') + '.' + (rev.ids.length ? ` Incluye el reverso de la provisión semanal: $ ${rev.total.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''), asientos, cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)) };
 }
 function numerosDe(ctx: Ctx, asientos: { numero: string }[], clase: string) {
   if (!esSi(ctx.cfg.SEPARAR_INGRESOS) || asientos.length === 1) return asientos[0].numero;
@@ -607,12 +607,13 @@ export async function anularCargador(q: Q, empresaId: number, a: Acceso, asiento
   await q('UPDATE asientos SET anulado_en = now(), anulado_por = $2, anulacion_ref = $3 WHERE id = $1', [s.id, a.email, String(ref || '').trim()]);
   let devueltos: string[] = [];
   if (s.tipo === 'RECUPERACION') devueltos = (await q("UPDATE apartados SET estado = 'ANULADO' WHERE empresa_id = $1 AND asiento_id = $2 RETURNING id_registro || ' ' || codigo AS x", [empresaId, s.id])).map(r => 'anulado ' + r.x);
+  if (s.tipo === 'AJUSTE') devueltos = await (await import('./modificar')).revertirPorAnulacion(q, s.id);
   if (s.tipo === 'LIBERACION') {
     devueltos = (await q(`UPDATE apartados SET estado = 'VIGENTE', lib_asiento_id = NULL, lib_periodo = '', lib_fecha = NULL, lib_por = '', liberar = false, marcado_por = '', fecha_marca = NULL
       WHERE empresa_id = $1 AND lib_asiento_id = $2 AND estado = 'LIBERADO' RETURNING id_registro, codigo`, [empresaId, s.id])).map(r => r.id_registro + ' ' + r.codigo);
   }
   await bitacora(q, empresaId, a.email, 'ANULADO EN SFL', s.tipo + ' ' + s.numero + (ref ? ' · ' + ref : '') + (devueltos.length ? ' · vuelven a vigentes: ' + devueltos.join(', ') : ''));
-  return { mensaje: `Cargador ${s.numero} marcado como anulado en SFL.` + (devueltos.length ? (s.tipo === 'RECUPERACION' ? ` Apartados anulados: ${devueltos.map(x => x.replace(/^anulado /, '')).join(', ')}. Anule también los de las otras casas de la misma recuperación.` : ` Volvieron a vigentes: ${devueltos.join(', ')}.`) : ''), devueltos };
+  return { mensaje: `Cargador ${s.numero} marcado como anulado en SFL.` + (devueltos.length ? (s.tipo === 'AJUSTE' ? ' ' + devueltos.join(', ') + '.' : s.tipo === 'RECUPERACION' ? ` Apartados anulados: ${devueltos.map(x => x.replace(/^anulado /, '')).join(', ')}. Anule también los de las otras casas de la misma recuperación.` : ` Volvieron a vigentes: ${devueltos.join(', ')}.`) : ''), devueltos };
 }
 
 export async function marcarFijos(q: Q, empresaId: number, a: Acceso) {

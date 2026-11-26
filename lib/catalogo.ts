@@ -17,7 +17,7 @@ export const REGLAS: Record<number, string> = {
   4: '4-MONTO POR CENTRO DE COSTO (LO INDICA EL ÁREA)'
 };
 const HC: Record<string, string> = { HC_SIN_LOG: 'colaboradores (sin Logística)', HC_TOTAL: 'colaboradores (todos los centros)' };
-const pctTxt = (p: number) => (Math.round(p * 10000) / 100).toLocaleString('es-VE', { maximumFractionDigits: 2 }) + ' %';
+const pctTxt = (p: number) => (Math.round(p * 10000) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }) + ' %';
 const logPct = (v: unknown) => { let p = num(v); if (p > 1) p = p / 100; return p; };
 
 /** Explicación en palabras + reparto efectivo por centro de costo. */
