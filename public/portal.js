@@ -110,7 +110,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, bit: verBit, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -1360,4 +1360,41 @@ async function verBit() {
   $('#btBus').onclick = leer; $('#btTxt').onkeydown = e => { if (e.key === 'Enter') leer(); };
   $('#btLim').onclick = () => { BT.f = { desde: '', hasta: '', usuario: '', accion: '', texto: '' }; verBit().catch(fallo); };
 }
+
+/* ================= AYUDA (manual de usuario) ================= */
+const AY = { q: '', sel: '' };
+function cargarAyuda() {
+  if (window.AYUDA) return Promise.resolve();
+  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=1'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
+}
+const sinAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+async function verAyuda() {
+  await cargarAyuda();
+  const conta = S.emps.some(e => e.conta) || S.admin;
+  const secs = window.AYUDA.filter(x => x.para === 'todos' || conta);
+  const q = sinAcento(AY.q).trim(), palabras = q.split(/\s+/).filter(Boolean);
+  const texto = x => sinAcento(x.titulo + ' ' + x.grupo + ' ' + x.claves + ' ' + x.cuerpo.replace(/<[^>]+>/g, ' '));
+  const vis = palabras.length ? secs.filter(x => palabras.every(p => texto(x).indexOf(p) >= 0)) : secs;
+  const marcar = html => { if (!palabras.length) return html; return html.replace(/>([^<]+)</g, (m, t) => '>' + t.replace(new RegExp('(' + palabras.map(p => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi'), '<mark>$1</mark>') + '<'); };
+  const grupos = [...new Set(vis.map(x => x.grupo))];
+  const v = $('#v-ayuda');
+  v.innerHTML = `<div class="sec"><h2>Manual de usuario</h2><p class="muted">Instrucciones paso a paso. Escriba lo que busca (ej. «liberar», «patente», «parcial») o elija un tema. El botón <b>?</b> de arriba abre la ayuda de la pantalla en la que esté.</p>
+    <input id="ayQ" placeholder="Buscar en la ayuda…" value="${esc(AY.q)}" style="max-width:520px;width:100%"></div>
+    <div class="ay-wrap"><div class="card ay-indice">${grupos.map(g => `<h4>${esc(g)}</h4>${vis.filter(x => x.grupo === g).map(x => `<button data-ay="${x.id}" class="${x.id === AY.sel ? 'on' : ''}">${esc(x.titulo)}</button>`).join('')}`).join('') || '<div class="muted">Sin resultados.</div>'}</div>
+    <div>${vis.map(x => `<div class="card ay-sec" id="ay-${x.id}"><div class="ay-grupo">${esc(x.grupo)}${x.para === 'conta' ? ' · Contabilidad' : ''}</div><h3>${marcar("<span>" + esc(x.titulo) + "</span>")}</h3>${marcar(x.cuerpo)}</div>`).join('') || `<div class="card empty">No encontré nada con «${esc(AY.q)}». Pruebe con otra palabra.</div>`}</div></div>`;
+  const i = $('#ayQ'); i.oninput = () => { AY.q = i.value; clearTimeout(window._tay); window._tay = setTimeout(() => { verAyuda().then(() => { const j = $('#ayQ'); j.focus(); j.setSelectionRange(j.value.length, j.value.length); }); }, 250); };
+  v.querySelectorAll('[data-ay]').forEach(b => b.onclick = () => irAyuda(b.dataset.ay));
+  if (AY.sel) { const el = $('#ay-' + AY.sel); if (el) el.scrollIntoView({ block: 'start' }); }
+}
+function irAyuda(id) {
+  AY.sel = id;
+  document.querySelectorAll('.ay-indice button').forEach(b => b.classList.toggle('on', b.dataset.ay === id));
+  const el = $('#ay-' + id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+if ($('#hAyuda')) $('#hAyuda').onclick = async () => {
+  try { await cargarAyuda(); } catch (x) { fallo(x); return; }
+  const id = (window.AYUDA_PANTALLA || {})[vista] || 'que-es'; AY.q = ''; AY.sel = id;
+  if (vista === 'ayuda') { verAyuda().catch(fallo); return; }
+  ir('ayuda');
+};
 })();

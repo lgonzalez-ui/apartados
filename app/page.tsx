@@ -34,6 +34,7 @@ export default async function Inicio() {
           <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
           <button data-v="bit" id="navBit" style={{ display: 'none' }}>Bitácora</button>
           <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>Configuración</button>
+          <button data-v="ayuda" id="navAyuda">Ayuda</button>
         </nav>
         <div className="side-user">
           <span id="hUser"></span>
@@ -46,6 +47,7 @@ export default async function Inicio() {
           <span className="sp"></span>
           {pruebas && <span className="chip chip-pruebas">Pruebas</span>}
           <span className="chip" id="hPer"></span>
+          <button className="btn-ayuda" id="hAyuda" title="Ayuda de esta pantalla" aria-label="Ayuda de esta pantalla">?</button>
         </header>
         <main>
           <div id="msg"></div>
@@ -59,6 +61,7 @@ export default async function Inicio() {
           <section id="v-carg" hidden></section>
           <section id="v-dist" hidden></section>
           <section id="v-cfg" hidden></section>
+          <section id="v-ayuda" hidden></section>
         </main>
       </div>
     </div>
