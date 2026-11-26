@@ -105,6 +105,13 @@ window.AYUDA = [
 <li>Sale el cargador SFL de la liberación (invierte las mismas líneas del apartado, con la misma referencia, para que al agrupar por referencia en SFL el monto cierre).</li></ol>
 <p class="muted">Si se equivocó al marcar, desmarque antes de generar. Si ya se generó y se anuló en SFL, vea «Si un asiento se anuló en SFL».</p>` },
 
+  { id: 'modificar-monto', grupo: 'Vigentes y liberación', titulo: 'Cambiar el monto de un apartado (decisión de gerencia)', para: 'conta', claves: 'modificar monto cambiar gerencia fletes forest reverso diario mayor ajuste',
+    cuerpo: `<p>En <b>Vigentes</b>, botón <b>Modificar</b> (debajo del monto en $). Escriba el monto nuevo y el motivo, pulse <b>Ver cálculo</b> y elija dónde está el asiento en SFL:</p>
+<ul><li><b>En el diario</b>: usted lo corrige a mano en SFL. Aquí se corrigen las líneas del apartado y su cargador guardado (sin asiento nuevo); descárguelo de nuevo para comparar.</li>
+<li><b>En el mayor</b>: sale un <b>cargador nuevo</b> con el reverso de lo asentado y el monto correcto, con la misma referencia (fuente del mes en curso). Súbalo a SFL.</li></ul>
+<p>El monto nuevo se reparte en los mismos centros y cuentas, en la misma proporción y a la misma tasa. Al liberar se revierte el monto nuevo. Queda en la bitácora y en las observaciones del apartado.</p>
+<p class="muted">Si el cargador del ajuste se anula en SFL, márquelo «Anulado en SFL» en Cargadores SFL: el apartado vuelve al monto anterior. No aplica a la recuperación PRISMA ni a apartados marcados para liberar.</p>` },
+
   { id: 'patente', grupo: 'Vigentes y liberación', titulo: 'Patente: compensado con el pago', para: 'conta', claves: 'patente compensa compensado pago pasivo',
     cuerpo: `<p>La patente no se libera: se cierra con el pago en la cuenta de pasivo. En Vigentes, en lugar de la casilla ☑, tiene el botón <b>Compensado con pago</b>. Al pulsarlo sale de Vigentes sin generar cargador.</p>` },
 

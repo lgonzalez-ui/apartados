@@ -286,3 +286,19 @@ UPDATE historial_cargas SET area = 'TESORERIA' WHERE area = 'INTERESES';
 UPDATE responsables r SET area = 'TESORERIA' WHERE area = 'INTERESES' AND NOT EXISTS (SELECT 1 FROM responsables x WHERE x.empresa_id = r.empresa_id AND x.area = 'TESORERIA');
 DELETE FROM responsables WHERE area = 'INTERESES';
 UPDATE config SET valor = regexp_replace(valor, 'INTERESES', 'TESORERIA', 'gi') WHERE clave = 'AREAS_OCULTAS' AND valor ILIKE '%INTERESES%';
+-- Cambios de monto de un apartado vigente (decisión de gerencia): «corregido en el diario» o «reverso y nuevo asiento».
+CREATE TABLE IF NOT EXISTS ajustes_apartado (
+  id serial PRIMARY KEY,
+  empresa_id int NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  apartado_id int NOT NULL REFERENCES apartados(id) ON DELETE CASCADE,
+  modo text NOT NULL,                 -- DIARIO | MAYOR
+  asiento_id int REFERENCES asientos(id),
+  monto_antes numeric NOT NULL,
+  monto_nuevo numeric NOT NULL,
+  lineas_antes jsonb NOT NULL,
+  totales_antes jsonb NOT NULL,
+  motivo text NOT NULL DEFAULT '',
+  usuario text NOT NULL DEFAULT '',
+  fecha timestamptz NOT NULL DEFAULT now(),
+  revertido boolean NOT NULL DEFAULT false
+);

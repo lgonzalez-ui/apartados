@@ -474,7 +474,7 @@ function pintarVig() {
     h += `<tr class="${f.liberar ? 'marc' : ''}" data-i="${i}"><td>${f.compensa ? (empsConta().indexOf(f.emp) >= 0 ? '<button class="btn sm bComp" title="La patente no se libera: se cierra con el pago en la cuenta de pasivo. No genera cargador.">Compensado con pago</button>' : '<span class="muted">Se compensa con el pago</span>') : `<input type="checkbox" class="cbLib" ${f.liberar ? 'checked' : ''}>`}</td>
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td>
       <td>${esc(f.apartado)}<br><span class="muted">${esc(f.ref)}</span>${f.marcadoPor ? `<br><span class="muted">Marcó: ${esc(f.marcadoPor)}</span>` : ''}</td>
-      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}</td><td class="num">${fmt(f.ves)}</td>
+      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
   });
@@ -489,6 +489,7 @@ function pintarVig() {
       if (nota === null) return;
       try { const r = await call(f.emp, 'compensar', [f.id], nota); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
     };
+    if (tr.querySelector('.bMonto')) tr.querySelector('.bMonto').onclick = () => modificarMonto(f).catch(fallo);
     tr.querySelector('.sFac').onchange = e => marcar(f.emp, f.id, { factura: e.target.value }, true);
     tr.querySelector('.iObs').onchange = e => marcar(f.emp, f.id, { obs: e.target.value }, true);
   });
@@ -682,6 +683,41 @@ async function generarAp(emps) {
   $('#mCerrar').onclick = cerrar;
 }
 
+/* ---------- Cambiar el monto de un apartado vigente ---------- */
+async function modificarMonto(f) {
+  const mon = f.moneda === 'VES' ? 'Bs' : '$', actual = f.moneda === 'VES' ? f.ves : f.usd;
+  const st = { nuevo: '', motivo: '', modo: '', prev: null };
+  const pintar = () => {
+    const p = st.prev;
+    modal(`<h2>Modificar monto · ${esc(f.apartado)}</h2>
+      <p class="muted">${esc(f.id)} · ${esc(f.per)} · ${esc(f.ref)}<br>Monto actual: <b>${mon} ${fmt(actual)}</b>. El monto nuevo se reparte en los mismos centros y cuentas, en la misma proporción y a la misma tasa.</p>
+      <div class="kvs" style="grid-template-columns:minmax(0,1fr)">
+        <div class="kv"><label>Monto nuevo (${mon})</label><input id="mmNuevo" inputmode="decimal" value="${st.nuevo === '' ? '' : fmtIn(st.nuevo)}" placeholder="0.00" style="max-width:220px"></div>
+        <div class="kv"><label>Motivo</label><input id="mmMot" value="${esc(st.motivo)}" placeholder="ej. Decisión de gerencia, aprobado por …"></div>
+        <div class="kv"><label>¿Dónde está el asiento en SFL?</label><div>
+          <label class="chk" style="display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;margin:4px 0"><input type="radio" name="mmModo" value="DIARIO" style="width:auto;flex:none" ${st.modo === 'DIARIO' ? 'checked' : ''}><span>En el <b>diario</b>: lo corrijo a mano en SFL (aquí se corrige el apartado y su cargador, sin asiento nuevo)</span></label>
+          <label class="chk" style="display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;margin:4px 0"><input type="radio" name="mmModo" value="MAYOR" style="width:auto;flex:none" ${st.modo === 'MAYOR' ? 'checked' : ''}><span>En el <b>mayor</b>: sale un cargador nuevo con el reverso de lo asentado y el monto correcto (misma referencia)</span></label></div></div>
+      </div>
+      ${p ? `<div class="tw" style="margin-top:10px"><table><thead><tr><th>Cuenta</th><th>Centro</th><th class="num">Antes $</th><th class="num">Ahora $</th><th class="num">Antes Bs</th><th class="num">Ahora Bs</th></tr></thead><tbody>
+        ${p.lineas.map(l => `<tr><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td class="num">${fmt(l.antesUsd)}</td><td class="num"><b>${fmt(l.usd)}</b></td><td class="num">${fmt(l.antesVes)}</td><td class="num"><b>${fmt(l.ves)}</b></td></tr>`).join('')}</tbody></table></div>
+        <p class="muted">Asiento original: ${esc(p.asiento)}${!p.puedeDiario ? ' · vino de la carga inicial: solo se puede con «reverso y nuevo asiento».' : ''}</p>` : ''}
+      <div class="acts"><button class="btn" id="mCerrar">Cancelar</button><button class="btn" id="mmVer">Ver cálculo</button>${p ? '<button class="btn warn" id="mmOk">Aplicar</button>' : ''}</div>`);
+    const leer = () => { const n = parseNum($('#mmNuevo').value); st.nuevo = isNaN(n) ? '' : n; st.motivo = $('#mmMot').value.trim(); const r = document.querySelector('input[name=mmModo]:checked'); st.modo = r ? r.value : ''; };
+    $('#mmNuevo').onchange = () => { leer(); st.prev = null; pintar(); };
+    document.querySelectorAll('input[name=mmModo]').forEach(r => r.onchange = leer); $('#mmMot').oninput = leer;
+    $('#mCerrar').onclick = cerrar;
+    $('#mmVer').onclick = async () => { leer(); if (!(st.nuevo > 0)) { msg('Escriba el monto nuevo.', 'err'); return; } try { st.prev = await call(f.emp, 'montoPrevia', f.id, st.nuevo); pintar(); } catch (x) { fallo(x); } };
+    if ($('#mmOk')) $('#mmOk').onclick = async () => {
+      leer();
+      if (!st.modo) { alert('Elija si el asiento está en el diario o en el mayor de SFL.'); return; }
+      if (!st.motivo) { alert('Escriba el motivo.'); return; }
+      if (!confirm(`¿Cambiar ${f.apartado} de ${mon} ${fmt(actual)} a ${mon} ${fmt(st.nuevo)}?`)) return;
+      try { const r = await call(f.emp, 'montoAplicar', f.id, st.nuevo, st.modo, st.motivo); cerrar(); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
+    };
+  };
+  pintar();
+}
+
 /* ================= CARGADORES ================= */
 async function verCarg() {
   const rs = await callAll('asientos', empsVista());
@@ -689,7 +725,7 @@ async function verCarg() {
   $('#v-carg').innerHTML = `<h2>Cargadores SFL</h2><p class="muted">Del más reciente al más antiguo. Cada archivo se arma al momento con las líneas guardadas del asiento.</p>
     <div class="tw"><table><thead><tr><th>Fecha</th><th>Casa</th><th>Asiento</th><th>Tipo</th><th>Mes</th><th class="num">Líneas</th><th class="num">Débitos $</th><th class="num">Débitos Bs</th><th>Generado por</th><th></th></tr></thead><tbody>
     ${fs.map(a => `<tr><td class="muted" style="white-space:nowrap">${esc(fechaHora(a.t))}</td><td>${tag(a.emp)}</td><td><b>${esc(a.numero)}</b></td><td>${esc(a.tipo)}${a.anulado ? ' <span class="pill p-red" title="' + esc(a.anulacion) + '">Anulado en SFL</span>' : ''}</td><td>${esc(a.per)}</td>
-      <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${(a.tipo === 'LIBERACION' || a.tipo === 'RECUPERACION') && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
+      <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${(a.tipo === 'LIBERACION' || a.tipo === 'RECUPERACION' || a.tipo === 'AJUSTE') && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
     </tbody></table></div>`;
   $('#v-carg').querySelectorAll('[data-anul]').forEach(b => b.onclick = async () => {
     const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
@@ -1407,7 +1443,7 @@ async function verBit() {
 const AY = { q: '', sel: '' };
 function cargarAyuda() {
   if (window.AYUDA) return Promise.resolve();
-  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=2'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
+  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=3'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
 }
 const sinAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 async function verAyuda() {
