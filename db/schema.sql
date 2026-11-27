@@ -302,3 +302,11 @@ CREATE TABLE IF NOT EXISTS ajustes_apartado (
   fecha timestamptz NOT NULL DEFAULT now(),
   revertido boolean NOT NULL DEFAULT false
 );
+-- Patentes: la cuenta del apartado y del gasto real es 7.1.3.04.1.003 (una sola vez por casa; corrige catálogo y líneas de patentes vigentes que quedaron en .900).
+WITH pend AS (SELECT id FROM empresas e WHERE NOT EXISTS (SELECT 1 FROM config c WHERE c.empresa_id = e.id AND c.clave = 'MIGRADO_PATENTE_003')),
+cat AS (UPDATE catalogo SET datos = datos || '{"Cuenta gasto/ingreso": "7.1.3.04.1.003"}'::jsonb
+  WHERE empresa_id IN (SELECT id FROM pend) AND codigo ILIKE '%PATENTE%' AND datos->>'Cuenta gasto/ingreso' = '7.1.3.04.1.900' RETURNING empresa_id),
+lin AS (UPDATE lineas l SET cuenta = '7.1.3.04.1.003', descripcion = COALESCE((SELECT p.descripcion FROM plan_cuentas p JOIN apartados a2 ON a2.empresa_id = p.empresa_id WHERE a2.id = l.apartado_id AND p.cuenta = '7.1.3.04.1.003'), l.descripcion)
+  FROM apartados a WHERE a.id = l.apartado_id AND a.empresa_id IN (SELECT id FROM pend) AND a.codigo ILIKE '%PATENTE%' AND a.estado = 'VIGENTE' AND l.cuenta = '7.1.3.04.1.900' RETURNING l.id),
+pc AS (INSERT INTO plan_cuentas (empresa_id, cuenta, descripcion) SELECT id, '7.1.3.04.1.003', 'Impuestos Munic. (Ptte e Inmobiliario)' FROM pend ON CONFLICT DO NOTHING RETURNING empresa_id)
+INSERT INTO config (empresa_id, clave, valor) SELECT id, 'MIGRADO_PATENTE_003', 'SI' FROM pend ON CONFLICT DO NOTHING;

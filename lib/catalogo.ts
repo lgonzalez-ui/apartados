@@ -78,6 +78,7 @@ function normalizar(d: Fila): Fila {
     'Regla distribución': REGLAS[regla] || '', 'Código distribución': regla === 2 || regla === 3 ? t('Código distribución').toUpperCase() : '',
     'CC único': regla === 1 ? t('CC único') : '', '% Logística': regla === 3 ? logPct(d['% Logística']) : '',
     'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
+    'Acumula en el ejercicio': esSi(d['Acumula en el ejercicio']) ? 'SI' : 'NO',
     'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : t('Liberación').toUpperCase().indexOf('COMPENS') >= 0 ? 'COMPENSA CON PAGO' : 'MANUAL',
     'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
     'Instrucciones': String(d['Instrucciones'] ?? '').trim(),

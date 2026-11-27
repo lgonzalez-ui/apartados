@@ -9,7 +9,7 @@
  */
 import type { Q } from './db';
 import type { Linea } from './motor';
-import { contexto, exigirConta, bitacora, crearAsientos, lote, type Acceso } from './servicio';
+import { contexto, exigirConta, bitacora, crearAsientos, lote, compensar, type Acceso } from './servicio';
 import { num, redondear, plantilla } from './util';
 
 const esBalance = (c: string) => /^[12]\./.test(c);
@@ -99,12 +99,52 @@ export async function aplicar(q: Q, empresaId: number, a: Acceso, idRegistro: st
     : `Listo: ${ap.codigo} queda en ${mon} ${num(nuevo).toFixed(2)}. Corrija a mano el asiento ${numero} en el diario de SFL con estos montos (o descargue de nuevo el cargador ${numero} para comparar).`, asiento: numero };
 }
 
+/**
+ * Patente (se compensa con el pago): si el pago real fue mayor o menor que lo apartado, sale un cargador de ALCANCE por la
+ * diferencia con las mismas cuentas, centros y referencia (mayor = más gasto contra el pasivo; menor = al revés), y el
+ * apartado queda compensado. Pago igual = solo se compensa, sin cargador.
+ */
+export async function compensarConAlcance(q: Q, empresaId: number, a: Acceso, idRegistro: string, montoReal: number, nota: string) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const [ap0] = await q("SELECT id, liberar FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE'", [empresaId, idRegistro]);
+  if (!ap0) throw new Error(idRegistro + ' ya no está vigente.');
+  if (ap0.liberar) await q('UPDATE apartados SET liberar = false WHERE id = $1', [ap0.id]);
+  const { ap, ls } = await cargar(q, empresaId, idRegistro);
+  const real = num(montoReal); if (!(real > 0)) throw new Error('Escriba el monto real pagado.');
+  const usd = String(ap.moneda).toUpperCase() === 'USD', mon = usd ? '$' : 'Bs';
+  const actual = ls.filter(l => !esBalance(l.cuenta)).reduce((t, l) => t + (usd ? num(l.d_usd) - num(l.c_usd) : num(l.d_ves) - num(l.c_ves)), 0);
+  const dif = redondear(real - Math.abs(actual), 2);
+  let numero = '';
+  if (Math.abs(dif) >= 0.005) {
+    const r = recalcular(ap, ls, Math.abs(dif), ctx.dec);   // mismas líneas y proporción, por el monto de la diferencia
+    const fuente = plantilla(ctx.cfg.FUENTE_GASTO, { PER: ctx.per });
+    // Cuenta de gasto = la del catálogo (patente: 7.1.3.04.1.003); el pasivo, el de la línea de balance del apartado.
+    const ctaCat = String(ctx.cat[ap.codigo]?.['Cuenta gasto/ingreso'] || '').trim();
+    const lineas: Linea[] = r.nuevas.map(l => { const inv = dif < 0, cta = !esBalance(l.cuenta) && ctaCat ? ctaCat : l.cuenta; return { cc: l.cc, cuenta: cta, desc: ctx.cuentas[cta] || l.descripcion || '', fuente, ref: l.referencia, nit: l.nit, tasa: num(l.tasa),
+      dVES: inv ? l.c_ves : l.d_ves, dUSD: inv ? l.c_usd : l.d_usd, cVES: inv ? l.d_ves : l.c_ves, cUSD: inv ? l.d_usd : l.c_usd }; });
+    const res = await crearAsientos(q, ctx, 'AJUSTE', [{ idRegistro: ap.id_registro, id: ap.codigo, clase: ap.clase, lineas }], a.email, lote('AL'));
+    numero = res.asientos[0].numero;
+    await q(`INSERT INTO ajustes_apartado (empresa_id, apartado_id, modo, asiento_id, monto_antes, monto_nuevo, lineas_antes, totales_antes, motivo, usuario) VALUES ($1,$2,'ALCANCE',$3,$4,$5,'[]',$6,$7,$8)`,
+      [empresaId, ap.id, res.asientos[0].id, Math.abs(actual), real, JSON.stringify({ ves: num(ap.total_ves), usd: num(ap.total_usd), obs: ap.observaciones || '' }), String(nota || ''), a.email]);
+  }
+  const txt = `pago real ${mon} ${real.toFixed(2)} vs apartado ${mon} ${Math.abs(actual).toFixed(2)}` + (numero ? ` · alcance ${dif > 0 ? '+' : ''}${dif.toFixed(2)} en ${numero}` : ' · sin diferencia') + (nota ? ' · ' + String(nota).trim() : '');
+  await compensar(q, empresaId, a, [idRegistro], txt);
+  return { mensaje: numero ? `${ap.codigo} compensado. Alcance por ${mon} ${dif.toFixed(2)} (${dif > 0 ? 'pago mayor: más gasto' : 'pago menor: se reversa gasto'}) en el cargador ${numero}: descárguelo en Cargadores SFL y súbalo.` : `${ap.codigo} compensado: el pago fue igual a lo apartado, no hace falta alcance.`, asiento: numero, dif };
+}
+
 /** Al marcar «Anulado en SFL» un cargador de ajuste: el apartado vuelve a como estaba antes del ajuste. */
 export async function revertirPorAnulacion(q: Q, asientoId: number) {
   const [aj] = await q('SELECT * FROM ajustes_apartado WHERE asiento_id = $1 AND NOT revertido', [asientoId]);
   if (!aj) return [];
   const [ult] = await q('SELECT id FROM ajustes_apartado WHERE apartado_id = $1 AND NOT revertido ORDER BY id DESC LIMIT 1', [aj.apartado_id]);
   const [ap] = await q('SELECT id_registro, codigo, estado FROM apartados WHERE id = $1', [aj.apartado_id]);
+  if (aj.modo === 'ALCANCE') {   // el apartado vuelve a vigente (sin compensar) para registrar de nuevo el pago
+    const ta = typeof aj.totales_antes === 'string' ? JSON.parse(aj.totales_antes) : aj.totales_antes;
+    await q("UPDATE apartados SET estado = 'VIGENTE', lib_periodo = '', lib_fecha = NULL, lib_por = '', observaciones = $2 WHERE id = $1 AND estado = 'COMPENSADO'", [aj.apartado_id, ta.obs]);
+    await q('UPDATE ajustes_apartado SET revertido = true WHERE id = $1', [aj.id]);
+    return [ap.id_registro + ' ' + ap.codigo + ' vuelve a vigentes (sin compensar)'];
+  }
   if (!ap || ap.estado !== 'VIGENTE' || ult.id !== aj.id) throw new Error(`No se puede revertir el ajuste de ${ap?.id_registro || ''}: ${!ap || ap.estado !== 'VIGENTE' ? 'el apartado ya no está vigente' : 'tiene un ajuste posterior; anule primero ese'}.`);
   const la = typeof aj.lineas_antes === 'string' ? JSON.parse(aj.lineas_antes) : aj.lineas_antes, ta = typeof aj.totales_antes === 'string' ? JSON.parse(aj.totales_antes) : aj.totales_antes;
   for (const l of la) await q('UPDATE lineas SET d_ves = $2, d_usd = $3, c_ves = $4, c_usd = $5, tasa = $6 WHERE id = $1', [l.id, l.d_ves, l.d_usd, l.c_ves, l.c_usd, l.tasa]);

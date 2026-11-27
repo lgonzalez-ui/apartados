@@ -484,11 +484,7 @@ function pintarVig() {
   v.querySelectorAll('tbody tr[data-i]').forEach(tr => {
     const f = fs[+tr.dataset.i];
     if (tr.querySelector('.cbLib')) tr.querySelector('.cbLib').onchange = e => marcar(f.emp, f.id, { liberar: e.target.checked });
-    if (tr.querySelector('.bComp')) tr.querySelector('.bComp').onclick = async () => {
-      const nota = prompt(`${f.apartado} ${f.per} ($ ${fmt(f.usd)} · Bs ${fmt(f.ves)}) no se libera: se cierra porque el pago se compensó en la cuenta de pasivo.\n\nEscriba el N° de asiento o referencia del pago (opcional) y pulse Aceptar:`, '');
-      if (nota === null) return;
-      try { const r = await call(f.emp, 'compensar', [f.id], nota); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
-    };
+    if (tr.querySelector('.bComp')) tr.querySelector('.bComp').onclick = () => compensarPatente(f);
     if (tr.querySelector('.bMonto')) tr.querySelector('.bMonto').onclick = () => modificarMonto(f).catch(fallo);
     tr.querySelector('.sFac').onchange = e => marcar(f.emp, f.id, { factura: e.target.value }, true);
     tr.querySelector('.iObs').onchange = e => marcar(f.emp, f.id, { obs: e.target.value }, true);
@@ -626,7 +622,7 @@ async function previaApartado() {
     if (p.provSinAnular && p.provSinAnular.length) h += `<div class="msg err">Antes de subir el apartado final, anule en SFL la provisión semanal y márquela en «Provisión semanal»: ${p.provSinAnular.map(x => 'S' + x.semana + ' ' + esc(x.asiento) + ' ($ ' + fmt(x.usd) + ')').join(', ')}.</div>`;
     if (p.reversoSemanal && p.reversoSemanal.n) h += `<div class="msg info">Este cargador incluye el reverso de la provisión semanal registrada en ${esc(p.per)}: ${p.reversoSemanal.n} rubro(s) por $ ${fmt(p.reversoSemanal.total)} (solo dólares).</div>`;
     if (p.aps.length) h += `<div class="tw"><table><thead><tr><th>Área</th><th>Apartado</th><th>Moneda</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
-      ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span></td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
+      ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span>${a.acum ? `<br><span class="pill p-blue" title="Se reversa ${esc(a.acum.reversa.join(', '))}">Acumulado: ${fmt(a.acum.anterior)} + ${fmt(a.acum.mes)} = ${fmt(a.acum.total)}</span>` : ''}</td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
       </tbody><tfoot><tr><th colspan="3">${p.aps.length} apartados</th><th class="num">${fmt(sum(p.aps, a => a.usd))}</th><th class="num">${fmt(sum(p.aps, a => a.ves))}</th><th></th></tr></tfoot></table></div>
       <div class="muted" style="margin-top:6px">${esc(p.asiento)} · ${(p.cuadre || []).map(c => esc(c.clase) + (c.cuadra ? ' cuadra' : ' NO cuadra')).join(' · ')}</div>
       ${(p.porCuenta || []).length ? `<details class="porcta" open><summary><b>Por cuenta de gasto/ingreso</b> <span class="muted">· revise que cada monto vaya a la cuenta correcta</span></summary>
@@ -681,6 +677,31 @@ async function generarAp(emps) {
   modal(`<h2>Apartado generado</h2>${rs.map(x => `<div class="grp"><h3>${tag(x.emp)} ${x.r ? '<span class="pill p-green">Listo</span>' : '<span class="pill p-red">Error</span>'}</h3>${x.r ? `<p>${esc(x.r.mensaje)}</p>${asientosHtml(x.r)}` : `<div class="msg err">${esc(x.err)}</div>`}</div>`).join('')}
     <div class="acts"><button class="btn pri" id="mCerrar">Cerrar</button></div>`);
   $('#mCerrar').onclick = cerrar;
+}
+
+/* ---------- Patente: compensar con el pago real (con alcance si el pago fue distinto) ---------- */
+function compensarPatente(f) {
+  const mon = f.moneda === 'VES' ? 'Bs' : '$', apartado = f.moneda === 'VES' ? f.ves : f.usd;
+  const pintar = () => {
+    modal(`<h2>Compensado con pago · ${esc(f.apartado)}</h2>
+      <p class="muted">${esc(f.id)} · ${esc(f.per)} · ${esc(f.ref)}<br>La patente no se libera: se cierra con el pago en la cuenta de pasivo. Si el pago real fue distinto, la herramienta genera un <b>alcance</b> por la diferencia con las mismas cuentas, centros y referencia.</p>
+      <div class="kvs" style="grid-template-columns:minmax(0,1fr)">
+        <div class="kv"><label>Apartado</label><b>${mon} ${fmt(apartado)}</b></div>
+        <div class="kv"><label>Pago real (${mon})</label><input id="cpReal" inputmode="decimal" value="${fmtIn(apartado)}" style="max-width:220px"></div>
+        <div class="kv"><label>Diferencia</label><b id="cpDif">—</b></div>
+        <div class="kv"><label>Asiento o referencia del pago</label><input id="cpNota" placeholder="ej. CG00004020 / planilla municipal"></div>
+      </div>
+      <div class="acts"><button class="btn" id="mCerrar">Cancelar</button><button class="btn warn" id="cpOk">Compensar</button></div>`);
+    const dif = () => { const n = parseNum($('#cpReal').value); const d = isNaN(n) || n === '' ? NaN : Math.round((n - apartado) * 100) / 100;
+      $('#cpDif').textContent = isNaN(d) ? '—' : d === 0 ? 'Sin diferencia: no hace falta alcance' : `${d > 0 ? '+' : ''}${fmt(d)} · ${d > 0 ? 'pago mayor: alcance de más gasto' : 'pago menor: alcance que reversa gasto'}`; return n; };
+    $('#cpReal').oninput = dif; dif();
+    $('#mCerrar').onclick = cerrar;
+    $('#cpOk').onclick = async () => {
+      const n = dif(); if (!(n > 0)) { alert('Escriba el monto real pagado.'); return; }
+      try { const r = await call(f.emp, 'compensarAlcance', f.id, n, $('#cpNota').value.trim()); cerrar(); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
+    };
+  };
+  pintar();
 }
 
 /* ---------- Cambiar el monto de un apartado vigente ---------- */
@@ -926,6 +947,7 @@ function editorItem() {
       <div class="kv"><label>Tasa</label>${opt('Tasa', ['', 'CORPORATIVA', 'BCV'], [`Automática (${String(d['Moneda']).toUpperCase() === 'VES' ? 'corporativa' : 'BCV'})`, 'Corporativa', 'BCV'])}</div>
       <div class="kv"><label>Monto fijo</label>${inp('Monto fijo', 'vacío si varía cada mes', 'type="number" step="0.01" min="0" style="max-width:160px"')}</div>
       <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
+      <div class="kv"><label>Acumula en el ejercicio</label><label class="chk"><input type="checkbox" data-k="Acumula en el ejercicio" ${String(d['Acumula en el ejercicio']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí: cada mes se reversa lo apartado del ejercicio y se aparta el acumulado (ej. auditoría)</label></div>
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
       <div class="kv"><label>Provisión semanal</label><select data-k="Provisión semanal">${[['', 'Automática (solo cuenta 7.1.3.41.1.900)'], ['SI', 'Sí, lleva provisión semanal'], ['NO', 'No']].map(([v, t]) => `<option value="${v}" ${String(d['Provisión semanal'] || '').toUpperCase() === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="kv"><label>Liberación</label>${opt('Liberación', ['MANUAL', 'AUTOMÁTICA', 'COMPENSA CON PAGO'], ['Manual (se marca a mano)', 'Automática a fin de mes', 'No se libera: se compensa con el pago (patente)'])}</div>
@@ -1443,7 +1465,7 @@ async function verBit() {
 const AY = { q: '', sel: '' };
 function cargarAyuda() {
   if (window.AYUDA) return Promise.resolve();
-  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=3'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
+  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=5'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
 }
 const sinAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 async function verAyuda() {
