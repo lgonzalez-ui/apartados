@@ -7,7 +7,7 @@ import {
   Ctx, Fila, Apartado, Linea, construirApartado, construirLiberacion, grupoArchivo, areaDe, reglaDe, resumen
 } from './motor';
 import {
-  num, esSi, listaCorreos, etiquetaFecha, fechaISO, ahoraCaracas, iso, obligatorioEnMes, liberacionAutomatica,
+  num, esSi, listaCorreos, etiquetaFecha, MESES, redondear, fechaISO, ahoraCaracas, iso, obligatorioEnMes, liberacionAutomatica,
   tocaHoy, siguienteNumero, fmtMiles, esc, prefijoEmpresa, compensaConPago, leerOficinas, oficinaDe } from './util';
 
 export const AREAS = [
@@ -271,7 +271,8 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       // Todo se coloca SIN monto (para no generar nada por error): el monto fijo y lo del mes anterior van como referencia en Observaciones.
       const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const obs = (oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}`)
-        + (mf ? ` · monto fijo ${mon}${fmtM(mf)}` : ant && (ant.usd || ant.ves) && (oblig || fijo) ? ` · en ${perAnt}: ${monAnt}` : '') + `: escriba el monto de ${per}`;
+        + (mf ? ` · monto fijo ${mon}${fmtM(mf)}` : ant && (ant.usd || ant.ves) && (oblig || fijo) ? ` · en ${perAnt}: ${monAnt}` : '') + `: escriba el monto de ${per}`
+        + (esSi(it['Acumula en el ejercicio']) ? ' (solo el del mes: se suma al acumulado vigente del ejercicio)' : '');
       const porCC = tab.porCC || reglaDe(it) === 4;   // los de «monto por centro de costo» traen una fila por centro en cualquier área
       const ccs = porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
       for (const cc of ccs) {
@@ -329,7 +330,16 @@ async function ultimosCC(q: Q, empresaId: number, cod: string): Promise<string[]
 }
 
 /* ================================================================ apartado */
-interface ApCarga extends Apartado { area: string; origen: any[] }
+interface ApCarga extends Apartado { area: string; origen: any[]; reemplaza?: { id: number; idRegistro: string; periodo: string; usd: number; ves: number }[]; acum?: { anterior: number; mes: number; total: number } }
+
+/** Meses del ejercicio en curso hasta `per` (ej. JUL.26 … NOV.26), según EJERCICIO_INICIO (JUL por defecto). */
+export function mesesEjercicio(ctx: Ctx, per = ctx.per): string[] {
+  const ini = Math.max(0, MESES.indexOf(String(ctx.cfg.EJERCICIO_INICIO || 'JUL').trim().toUpperCase().slice(0, 3)));
+  const m = MESES.indexOf(per.slice(0, 3)), y = 2000 + Number(per.slice(-2));
+  let yi = m >= ini ? y : y - 1; const out: string[] = []; let mi = ini;
+  while (true) { out.push(MESES[mi] + '.' + String(yi).slice(-2)); if (mi === m && (yi === y)) break; mi++; if (mi > 11) { mi = 0; yi++; } if (out.length > 12) break; }
+  return out;
+}
 
 export async function procesarCarga(q: Q, ctx: Ctx) {
   const errores: string[] = [], apartados: ApCarga[] = [], sinMonto: string[] = [], anulados: any[] = [];
@@ -369,7 +379,19 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
           if (!nit) throw new Error('falta el NIT del proveedor.');
           if (!ctx.terceros[nit]) throw new Error('el NIT ' + nit + ' no está en Terceros.');
         }
-        const ap = construirApartado(ctx, it, { monto: num(r0.monto), refManual: r0.ref_manual, nitManual: nit }, detalle) as ApCarga;
+        let ap = construirApartado(ctx, it, { monto: num(r0.monto), refManual: r0.ref_manual, nitManual: nit }, detalle) as ApCarga;
+        // Acumulado del ejercicio (ej. honorarios de auditoría): se reversa lo vigente del ejercicio y se aparta el acumulado nuevo.
+        if (esSi(it['Acumula en el ejercicio']) && !g.cc) {
+          const prev = await q(`SELECT id, id_registro, periodo, total_usd, total_ves FROM apartados WHERE empresa_id = $1 AND codigo = $2 AND estado = 'VIGENTE' AND NOT liberar AND periodo = ANY($3::text[]) ORDER BY id`,
+            [ctx.empresaId, g.id, mesesEjercicio(ctx)]);
+          if (prev.length) {
+            const usd = String(it['Moneda']).toUpperCase() !== 'VES';
+            const anterior = prev.reduce((t, r) => t + num(usd ? r.total_usd : r.total_ves), 0);
+            ap = construirApartado(ctx, it, { monto: redondear(anterior + num(r0.monto), ctx.dec), refManual: r0.ref_manual, nitManual: nit }, null) as ApCarga;
+            ap.reemplaza = prev.map(r => ({ id: r.id, idRegistro: r.id_registro, periodo: r.periodo, usd: num(r.total_usd), ves: num(r.total_ves) }));
+            ap.acum = { anterior: redondear(anterior, 2), mes: num(r0.monto), total: redondear(anterior + num(r0.monto), 2) };
+          }
+        }
         ap.area = areaDe(it); ap.origen = g.filas;
         apartados.push(ap);
       } catch (e: any) { errores.push(tab.area + ' · ' + g.id + ': ' + e.message); }
@@ -403,7 +425,8 @@ export async function previaApartado(q: Q, empresaId: number) {
   return {
     reversoSemanal: { total: rev.total, n: rev.aps.length }, provSinAnular: await P.sinAnular(q, ctx),
     faltanTasas: false, per: ctx.per, asiento, sinMonto: res.sinMonto, anulados: res.anulados.length, errores: res.errores, avisos: avisoMes(ctx),
-    aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref })),
+    aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref,
+      acum: ap.acum ? { ...ap.acum, reversa: (ap.reemplaza || []).map(r => r.idRegistro + ' ' + r.periodo) } : null })),
     cuadre: resumen((res.apartados as Apartado[]).concat(rev.aps)),
     porCuenta: porCuentaGasto(ctx, res.apartados)
   };
@@ -489,7 +512,15 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
   res.apartados.forEach(ap => { ap.idRegistro = ctx.prefijoId + String(seq++).padStart(4, '0'); });
   // Reverso de la provisión semanal registrada en SFL este mes: va en el mismo cargador (no usa otro número de asiento).
   const rev = await (await import('./provision')).reversoDelMes(q, ctx);
-  const { asientos, usados } = await crearAsientos(q, ctx, 'APARTADO', (res.apartados as ApRegistro[]).concat(rev.aps as ApRegistro[]), usuario, lt);
+  // Acumulados del ejercicio: el reverso de lo vigente va en el mismo cargador, antes del acumulado nuevo (misma referencia de cada línea).
+  const reversos: ApRegistro[] = [];
+  for (const ap of res.apartados) for (const r of ap.reemplaza || []) {
+    const ls = await q('SELECT nit, cc, cuenta, descripcion, referencia, d_ves, d_usd, c_ves, c_usd, tasa FROM lineas WHERE apartado_id = $1 ORDER BY n', [r.id]);
+    const fuente = ap.lineas[0]?.fuente || '';
+    reversos.push({ idRegistro: r.idRegistro, id: ap.id, clase: ap.clase, lineas: ls.map(l => ({ cc: l.cc, cuenta: l.cuenta, desc: l.descripcion, fuente, ref: l.referencia, nit: l.nit, tasa: num(l.tasa),
+      dVES: num(l.c_ves), dUSD: num(l.c_usd), cVES: num(l.d_ves), cUSD: num(l.d_usd) })) });
+  }
+  const { asientos, usados } = await crearAsientos(q, ctx, 'APARTADO', reversos.concat(res.apartados as ApRegistro[]).concat(rev.aps as ApRegistro[]), usuario, lt);
   const asientoDe = (clase: string) => asientos.find(a => a.numero === numerosDe(ctx, asientos, clase))?.id ?? asientos[0].id;
   if (rev.ids.length) await q('UPDATE provisiones_semanales SET reversada = true, reverso_asiento_id = $2 WHERE id = ANY($1::int[])', [rev.ids, asientoDe('GASTO')]);
   for (const ap of res.apartados) {
@@ -500,6 +531,12 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
     for (const l of ap.lineas) {
       await q(`INSERT INTO lineas (apartado_id, n, nit, cc, cuenta, descripcion, fuente, referencia, d_ves, d_usd, c_ves, c_usd, tasa) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
         [a.id, n++, l.nit, l.cc, l.cuenta, l.desc, l.fuente, l.ref, l.dVES, l.dUSD, l.cVES, l.cUSD, l.tasa]);
+    }
+    if (ap.reemplaza && ap.reemplaza.length) {
+      await q('UPDATE apartados SET observaciones = $2 WHERE id = $1', [a.id, `Acumulado del ejercicio: ${ap.acum!.anterior} anterior + ${ap.acum!.mes} de ${ctx.per} (reversa ${ap.reemplaza.map(r => r.idRegistro).join(', ')})`]);
+      await q(`UPDATE apartados SET estado = 'LIBERADO', liberar = false, lib_asiento_id = $2, lib_periodo = $3, lib_fecha = now(), lib_por = $4,
+          observaciones = TRIM(BOTH ' | ' FROM observaciones || ' | ' || $5) WHERE id = ANY($1::int[])`,
+        [ap.reemplaza.map(r => r.id), asientoDe(ap.clase), ctx.per, usuario, 'Reversado y reapartado en el acumulado ' + ap.idRegistro]);
     }
     for (const o of ap.origen) {
       await q(`INSERT INTO historial_cargas (empresa_id, periodo, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, id_registro, usuario)

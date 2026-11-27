@@ -72,6 +72,14 @@ window.AYUDA = [
 <li>Pulse <b>Generar</b>: sale un cargador SFL por casa con el próximo número de asiento. Lo generado pasa a Vigentes y sale de «Cargar apartados».</li></ol>
 <p><b>Apartados parciales:</b> se puede generar varias veces en el mes. Escriba solo los montos validados (ej. todo Tesorería), genere, y lo demás queda para el siguiente cargador. <b>Ojo:</b> se genera todo lo que tenga monto en todas las áreas; si no quiere que algo salga todavía, déjelo en blanco.</p>` },
 
+  { id: 'acumulado', grupo: 'Contabilidad: el apartado del mes', titulo: 'Apartados que acumulan en el ejercicio (ej. auditoría)', para: 'conta', claves: 'acumulado ejercicio anual auditoria honorarios reversa reaparta',
+    cuerpo: `<p>Para gastos anuales que se apartan por mes (ej. honorarios de auditoría externa $4,500 mensuales desde julio):</p>
+<ol><li>En el catálogo, marque <b>«Acumula en el ejercicio»</b> y ponga el monto fijo mensual. El mes de inicio del ejercicio está en Configuración (JUL).</li>
+<li>Cada mes el área escribe <b>solo el monto del mes</b> (4,500).</li>
+<li>Al generar, la herramienta <b>reversa</b> lo vigente del ejercicio (ej. 18,000 de julio a octubre) y <b>aparta el acumulado</b> nuevo (22,500) en el mismo cargador. La vista previa lo muestra: «Acumulado: 18,000 + 4,500 = 22,500».</li>
+<li>Cuando llega la factura, se libera el acumulado completo de una vez.</li></ol>
+<p class="muted">Solo suma lo vigente del ejercicio en curso. Para que tome lo de la carga inicial, ese apartado debe tener el mismo código del catálogo.</p>` },
+
   { id: 'tasa-cierre', grupo: 'Contabilidad: el apartado del mes', titulo: 'Preliminares a tasa de cierre', para: 'conta', claves: 'preliminar tasa cierre bcv corporativa reexpresar actualizar fecha sfl',
     cuerpo: `<p>Los apartados que se generan durante el mes (preliminares) salen con la tasa de ese momento. Al cierre:</p>
 <ol><li>Coloque las tasas finales en <b>Datos del mes</b>: BCV de cierre y corporativa de cierre.</li>
@@ -112,8 +120,12 @@ window.AYUDA = [
 <p>El monto nuevo se reparte en los mismos centros y cuentas, en la misma proporción y a la misma tasa. Al liberar se revierte el monto nuevo. Queda en la bitácora y en las observaciones del apartado.</p>
 <p class="muted">Si el cargador del ajuste se anula en SFL, márquelo «Anulado en SFL» en Cargadores SFL: el apartado vuelve al monto anterior. No aplica a la recuperación PRISMA ni a apartados marcados para liberar.</p>` },
 
-  { id: 'patente', grupo: 'Vigentes y liberación', titulo: 'Patente: compensado con el pago', para: 'conta', claves: 'patente compensa compensado pago pasivo',
-    cuerpo: `<p>La patente no se libera: se cierra con el pago en la cuenta de pasivo. En Vigentes, en lugar de la casilla ☑, tiene el botón <b>Compensado con pago</b>. Al pulsarlo sale de Vigentes sin generar cargador.</p>` },
+  { id: 'patente', grupo: 'Vigentes y liberación', titulo: 'Patente: compensado con el pago (y alcance)', para: 'conta', claves: 'patente compensa compensado pago pasivo alcance diferencia mayor menor',
+    cuerpo: `<p>La patente no se libera: se cierra con el pago en la cuenta de pasivo. En Vigentes, en lugar de la casilla ☑, tiene el botón <b>Compensado con pago</b>:</p>
+<ol><li>Escriba el <b>pago real</b> (viene con el monto apartado) y el asiento o referencia del pago.</li>
+<li>Si es igual, se compensa sin cargador.</li>
+<li>Si es distinto, sale un <b>cargador de alcance</b> por la diferencia, con las mismas cuentas, centros y referencia: pago mayor = más gasto contra el pasivo; pago menor = se reversa gasto. Descárguelo en Cargadores SFL y súbalo.</li></ol>
+<p class="muted">Si ese alcance se anula en SFL, márquelo «Anulado en SFL»: la patente vuelve a Vigentes sin compensar.</p>` },
 
   { id: 'nomina', grupo: 'Vigentes y liberación', titulo: 'Liberación automática (nómina) y avisos de pago', para: 'conta', claves: 'nomina bono utilidades seguros automatica correo pago robot',
     cuerpo: `<ul><li>Los apartados con liberación <b>automática</b> (bono, utilidades, seguros) se liberan solos el día configurado (ej. FIN). También puede hacerlo a mano en <b>Contabilidad › Liberar nómina ahora</b>.</li>
