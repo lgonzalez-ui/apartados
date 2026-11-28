@@ -161,11 +161,27 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   const opciones = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])).sort().map(c => {
     const it = ctx.cat[c];
     return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || '') || ctx.cuentas[String(it['Cuenta gasto/ingreso'] || '').trim()] || '', oblig: obligatorioEnMes(it, hoyD), fijo: esSi(it['Recurrente (fijo)']),
-      regla: reglaDe(it), instr: String(it['Instrucciones'] || '') };
+      regla: reglaDe(it), instr: String(it['Instrucciones'] || ''), acum: esSi(it['Acumula en el ejercicio']), ant: null as number | null, vigente: null as number | null };
   });
+  // Referencia para el área: lo apartado el mes anterior (en la moneda del apartado), total y por centro de costo, y el saldo vigente hoy.
+  const perAnt = ctx.perAnt, cods = [...new Set(filas.map(f => f.codigo).concat(opciones.map(o => o.cod)))];
+  const ant: Record<string, { usd: number; ves: number; cc: Record<string, { usd: number; ves: number }> }> = {}, vig: Record<string, { usd: number; ves: number }> = {};
+  if (cods.length) {
+    (await q(`SELECT codigo, SUM(total_usd) usd, SUM(total_ves) ves FROM apartados WHERE empresa_id = $1 AND periodo = $2 AND estado <> 'ANULADO' AND codigo = ANY($3) GROUP BY codigo`, [empresaId, perAnt, cods]))
+      .forEach(r => { ant[r.codigo] = { usd: num(r.usd), ves: num(r.ves), cc: {} }; });
+    (await q(`SELECT a.codigo, l.cc, SUM(ABS(l.d_usd - l.c_usd)) usd, SUM(ABS(l.d_ves - l.c_ves)) ves FROM apartados a JOIN lineas l ON l.apartado_id = a.id
+      WHERE a.empresa_id = $1 AND a.periodo = $2 AND a.estado <> 'ANULADO' AND a.codigo = ANY($3) AND l.cuenta !~ '^[12]\\.' AND l.cc <> '' GROUP BY 1, 2`, [empresaId, perAnt, cods]))
+      .forEach(r => { if (ant[r.codigo]) ant[r.codigo].cc[r.cc] = { usd: num(r.usd), ves: num(r.ves) }; });
+    (await q(`SELECT codigo, SUM(total_usd) usd, SUM(total_ves) ves FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' AND codigo = ANY($2) GROUP BY codigo`, [empresaId, cods]))
+      .forEach(r => { vig[r.codigo] = { usd: num(r.usd), ves: num(r.ves) }; });
+  }
+  const enMon = (cod: string, x?: { usd: number; ves: number }) => x ? (String(ctx.cat[cod]?.['Moneda'] || '').toUpperCase() === 'VES' ? x.ves : x.usd) : null;
+  const refAnt = (cod: string, cc: string) => { const x = ant[cod]; if (!x) return null; return cc && Object.keys(x.cc).length ? enMon(cod, x.cc[cc] || { usd: 0, ves: 0 }) : enMon(cod, x); };
+  opciones.forEach(o => { o.ant = enMon(o.cod, ant[o.cod]); o.vigente = enMon(o.cod, vig[o.cod]); });
   return {
-    area, porCC: tab.porCC, nit: tab.nit, conta: a.conta, opciones,
-    filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4, nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
+    area, porCC: tab.porCC, nit: tab.nit, conta: a.conta, opciones, perAnt,
+    filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4,
+      ant: refAnt(f.codigo, f.cc), antTotal: enMon(f.codigo, ant[f.codigo]), vigente: enMon(f.codigo, vig[f.codigo]), acum: esSi(ctx.cat[f.codigo]?.['Acumula en el ejercicio']), nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
       cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], hoyD) })),
     ccs: ctx.ccs.map(c => c.cc),
     ccsInfo: (tab.porCC || opciones.some(o => o.regla === 4)) ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
