@@ -290,6 +290,14 @@ function pintarCarga() {
   const d = S.carga, opts = d.opciones, emp = S.cargaEmp;
   const emps = empsVista().filter(e => empInfo(e).areas.length);
   const cols = d.porCC ? COLS.porCC : d.nit ? COLS.nit : COLS.normal;
+  const thAnt = `<th class="num" title="Lo que se apartó en ${esc(d.perAnt || '')} (en la moneda del apartado). Debajo: el saldo que sigue vigente hoy, si es distinto.">Apartado ${esc(d.perAnt || 'mes anterior')}</th>`;
+  // Referencia del mes anterior: monto apartado, saldo vigente hoy si cambió y aviso de acumulado del ejercicio.
+  const celAnt = (f, nuevo) => {
+    if (nuevo) { const o = opts.find(x => x.cod === f.codigo); if (!o) return '<td></td>'; f = { codigo: o.cod, ant: o.ant, antTotal: o.ant, vigente: o.vigente, acum: o.acum }; }
+    const sim = /^VES$/i.test((opts.find(o => o.cod === f.codigo) || {}).moneda || '') ? 'Bs ' : '$ ';
+    const vig = f.vigente != null && Math.abs((f.vigente || 0) - (f.antTotal || 0)) >= 0.005 ? `<div class="muted" style="font-size:12px" title="Saldo de este apartado que sigue vigente hoy">vigente hoy ${sim}${fmt(f.vigente)}</div>` : '';
+    return `<td class="num" style="white-space:nowrap">${f.ant != null ? `<b>${sim}${fmt(f.ant)}</b>` : '<span class="muted" title="No se apartó el mes anterior">—</span>'}${f.acum ? '<div><span class="pill p-blue" title="Acumula en el ejercicio: este es el acumulado; escriba solo el monto del mes y la herramienta suma">acumulado</span></div>' : ''}${vig}</td>`;
+  };
   let h = (emps.length > 1 ? `<div class="row tabs-area emps">${emps.map(e => `<button class="${e === emp ? 'on' : ''}" data-emp="${esc(e)}">${esc(e)}</button>`).join('')}</div>` : '') +
     `<div class="row tabs-area">${empInfo(emp).areas.map(a => `<button class="${a === d.area ? 'on' : ''}" data-area="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <h2>${tag(emp)} ${esc(d.area)}</h2>
@@ -297,14 +305,14 @@ function pintarCarga() {
     <datalist id="dlCod">${opts.map(o => `<option value="${esc(o.cod)}">${esc(o.moneda)} · ${esc(o.cuenta)}</option>`).join('')}</datalist>
     ${(d.ccsInfo || []).length ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
     ${d.nit ? `<datalist id="dlNit">${d.terceros.map(t => `<option value="${esc(t.nit)}">${esc(t.nombre)}</option>`).join('')}</datalist>` : ''}
-    <div class="tw"><table><thead><tr><th>Apartado</th>${cols.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>`;
+    <div class="tw"><table><thead><tr><th>Apartado</th>${thAnt}${cols.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>`;
   const fila = (f, k, nuevo, cols) => {
     const ch = nuevo ? f : Object.assign({}, f, S.cambios[k] || {});
     const op = opts.find(o => o.cod === ch.codigo) || {};
     const lock = f.obligatorio && !d.conta && !nuevo;
     const borrado = S.cambios[k] && S.cambios[k]._borrar;
     let r = `<tr class="${(S.cambios[k] || nuevo) ? 'dirty' : ''}" ${borrado ? 'style="opacity:.4;text-decoration:line-through"' : ''}>
-      <td>${lock ? `<b>${esc(ch.codigo)}</b><br><span class="lock">Obligatorio</span>` : `<input list="dlCod" value="${esc(ch.codigo)}" data-k="${k}" data-c="codigo" style="min-width:230px">${f.obligatorio ? '<br><span class="lock">Obligatorio</span>' : ''}`}</td>`;
+      <td>${lock ? `<b>${esc(ch.codigo)}</b><br><span class="lock">Obligatorio</span>` : `<input list="dlCod" value="${esc(ch.codigo)}" data-k="${k}" data-c="codigo" style="min-width:230px">${f.obligatorio ? '<br><span class="lock">Obligatorio</span>' : ''}`}</td>${celAnt(nuevo ? ch : f, nuevo)}`;
     cols.forEach(([c]) => {
       const v = ch[c];
       if (c === 'monto') r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmtIn(v) : v)}" data-k="${k}" data-c="${c}" placeholder="0.00"></td>`;
@@ -324,7 +332,8 @@ function pintarCarga() {
       const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
       const tot = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
       const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
-      h += `<tr class="grupo"><td colspan="${cols.length + 3}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}</span><div class="instr">${esc(instr)}</div></td></tr>`;
+      const f0 = fs[0] || {}, sm = op.moneda === 'VES' ? 'Bs ' : '$ ';
+      h += `<tr class="grupo"><td colspan="${cols.length + 4}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}${f0.antTotal != null ? ` · en ${esc(d.perAnt)}: ${sm}${fmt(f0.antTotal)}` : ''}${f0.vigente != null && Math.abs((f0.vigente || 0) - (f0.antTotal || 0)) >= 0.005 ? ` · vigente hoy ${sm}${fmt(f0.vigente)}` : ''}</span><div class="instr">${esc(instr)}</div></td></tr>`;
       fs.forEach(f => h += fila(f, 'r' + f.id, false, cols));
     });
     return h;
@@ -334,10 +343,10 @@ function pintarCarga() {
   if (d.porCC) h += grupoCC(d.filas, cols);
   else filasN.forEach(f => h += fila(f, 'r' + f.id, false, cols));
   S.nuevos.forEach((f, i) => h += fila(f, 'n' + i, true, cols));
-  if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 3}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
+  if (!d.filas.length && !S.nuevos.length) h += `<tr><td colspan="${cols.length + 4}" class="empty">No hay apartados en esta área. Use "Agregar apartado".</td></tr>`;
   h += `</tbody></table></div>`;
   if (filasCC.length) h += `<h3 style="margin:18px 0 4px">Por centro de costo</h3><p class="muted">Estos apartados traen una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.</p>
-    <div class="tw"><table><thead><tr><th>Apartado</th>${COLS.porCC.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>${grupoCC(filasCC, COLS.porCC)}</tbody></table></div>`;
+    <div class="tw"><table><thead><tr><th>Apartado</th>${thAnt}${COLS.porCC.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>${grupoCC(filasCC, COLS.porCC)}</tbody></table></div>`;
   h += `<div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${(d.porCC || filasCC.length) && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
   v.querySelectorAll('input[data-k],select[data-k],textarea[data-k]').forEach(el => el.addEventListener('change', () => editar(el)));
@@ -356,6 +365,7 @@ function editar(el) {
   if (c === 'monto') { const n = parseNum(v); if (isNaN(n)) { msg('Monto inválido: ' + v, 'err'); el.focus(); return; } v = n; }
   if (k[0] === 'n') S.nuevos[+k.slice(1)][c] = v; else (S.cambios[k] = S.cambios[k] || {})[c] = v;
   el.closest('tr').classList.add('dirty'); barraCarga();
+  if (c === 'codigo' && k[0] === 'n') pintarCarga();   // muestra lo apartado el mes anterior del apartado elegido
 }
 function quitar(k) {
   if (k[0] === 'n') S.nuevos.splice(+k.slice(1), 1);
@@ -1465,7 +1475,7 @@ async function verBit() {
 const AY = { q: '', sel: '' };
 function cargarAyuda() {
   if (window.AYUDA) return Promise.resolve();
-  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=5'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
+  return new Promise((ok, mal) => { const x = document.createElement('script'); x.src = '/ayuda-contenido.js?v=44'; x.onload = ok; x.onerror = () => mal(new Error('No se pudo cargar la ayuda.')); document.head.appendChild(x); });
 }
 const sinAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 async function verAyuda() {

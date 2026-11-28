@@ -31,6 +31,7 @@ window.AYUDA = [
   { id: 'cargar', grupo: 'Cargar apartados (áreas)', titulo: 'Cargar los montos del mes', para: 'todos', claves: 'monto guardar escribir pestaña area tesoreria fijos personal fletes rebate observaciones anular quitar agregar',
     cuerpo: `<ol><li>Menú <b>Cargar apartados</b> → elija la pestaña de su área (FIJOS, TESORERIA, PERSONAL, FLETES, REBATE…).</li>
 <li>Cada fila es un apartado. Las casillas de monto vienen <b>vacías</b>: en <b>Observaciones</b> verá de referencia el monto fijo o lo que se apartó el mes anterior.</li>
+<li>La columna <b>«Apartado» del mes anterior</b> (ej. «Apartado OCT.26») muestra cuánto se apartó ese mes, en la moneda del apartado (en los de centro de costo, lo de cada centro). Si el saldo que sigue vigente hoy es distinto, aparece debajo como «vigente hoy». Los que acumulan en el ejercicio llevan la marca <b>acumulado</b>: ese monto es el acumulado y usted escribe solo lo del mes. «—» = no se apartó el mes anterior.</li>
 <li>Escriba el monto (en la moneda que indica la columna Moneda: $ o Bs).</li>
 <li>Pulse <b>Guardar</b> (barra de abajo). Hasta guardar, la fila se ve resaltada.</li></ol>
 <ul><li><b>Obligatorio</b>: no se puede quitar ni anular (solo Contabilidad).</li>
@@ -75,7 +76,7 @@ window.AYUDA = [
   { id: 'acumulado', grupo: 'Contabilidad: el apartado del mes', titulo: 'Apartados que acumulan en el ejercicio (ej. auditoría)', para: 'conta', claves: 'acumulado ejercicio anual auditoria honorarios reversa reaparta',
     cuerpo: `<p>Para gastos anuales que se apartan por mes (ej. honorarios de auditoría externa $4,500 mensuales desde julio):</p>
 <ol><li>En el catálogo, marque <b>«Acumula en el ejercicio»</b> y ponga el monto fijo mensual. El mes de inicio del ejercicio está en Configuración (JUL).</li>
-<li>Cada mes el área escribe <b>solo el monto del mes</b> (4,500).</li>
+<li>Cada mes el área escribe <b>solo el monto del mes</b> (4,500). En Cargar apartados, la columna del mes anterior muestra el acumulado hasta ese mes (ej. $18,000) con la marca <b>acumulado</b>.</li>
 <li>Al generar, la herramienta <b>reversa</b> lo vigente del ejercicio (ej. 18,000 de julio a octubre) y <b>aparta el acumulado</b> nuevo (22,500) en el mismo cargador. La vista previa lo muestra: «Acumulado: 18,000 + 4,500 = 22,500».</li>
 <li>Cuando llega la factura, se libera el acumulado completo de una vez.</li></ol>
 <p class="muted">Solo suma lo vigente del ejercicio en curso. Para que tome lo de la carga inicial, ese apartado debe tener el mismo código del catálogo.</p>` },
