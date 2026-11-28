@@ -157,7 +157,7 @@ export async function leerBitacora(q: Q, empresaId: number, a: Acceso, f: { desd
 export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   exigirArea(a, area);
   const ctx = await contexto(q, empresaId), tab = tabDe(area), hoyD = ahoraCaracas();
-  const filas = await q('SELECT id, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, estado FROM cargas WHERE empresa_id = $1 AND area = $2 ORDER BY orden, id', [empresaId, area]);
+  const filas = await q('SELECT id, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, estado FROM cargas WHERE empresa_id = $1 AND area = $2 ORDER BY orden, id', [empresaId, area]);
   const opciones = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])).sort().map(c => {
     const it = ctx.cat[c];
     return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || '') || ctx.cuentas[String(it['Cuenta gasto/ingreso'] || '').trim()] || '', oblig: obligatorioEnMes(it, hoyD), fijo: esSi(it['Recurrente (fijo)']),
@@ -182,7 +182,7 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
     area, porCC: tab.porCC, nit: tab.nit, conta: a.conta, opciones, perAnt,
     filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4,
       ant: refAnt(f.codigo, f.cc), antTotal: enMon(f.codigo, ant[f.codigo]), vigente: enMon(f.codigo, vig[f.codigo]), acum: esSi(ctx.cat[f.codigo]?.['Acumula en el ejercicio']), nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
-      cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], hoyD) })),
+      cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, sugerenciaFijo: f.sugerencia_fijo === null ? null : num(f.sugerencia_fijo), estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], hoyD) })),
     ccs: ctx.ccs.map(c => c.cc),
     ccsInfo: (tab.porCC || opciones.some(o => o.regla === 4)) ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
     terceros: tab.nit ? Object.keys(ctx.terceros).sort().map(n => ({ nit: n, nombre: ctx.terceros[n] })) : []
@@ -219,7 +219,7 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
         validar(ctx, tab, v);
         const campos: string[] = [], vals: unknown[] = [];
         const poner = (k: string, val: unknown) => { vals.push(val); campos.push(k + ' = $' + vals.length); };
-        if (v.codigo !== undefined) poner('codigo', cod);
+        if (v.codigo !== undefined) { poner('codigo', cod); if (cod !== r.codigo) poner('sugerencia_fijo', null); }
         if (v.cc !== undefined) poner('cc', String(v.cc).trim());
         if (v.nit !== undefined) poner('nit', String(v.nit).trim().toUpperCase());
         if (v.monto !== undefined) poner('monto', monto(v.monto));
@@ -257,11 +257,27 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
   const hoyD = ahoraCaracas(), per = etiquetaFecha(hoyD), hechos = await gestionadosDelMes(q, empresaId, per);
   // Áreas de gastos fijos: además de los marcados «se repite cada mes», se colocan los que se apartaron el mes anterior.
   const perAnt = etiquetaFecha(new Date(hoyD.getFullYear(), hoyD.getMonth() - 1, 1));
-  const anterior: Record<string, { usd: number; ves: number }> = {};
-  (await q('SELECT codigo, SUM(total_usd) usd, SUM(total_ves) ves FROM apartados WHERE empresa_id = $1 AND periodo = $2 GROUP BY codigo', [empresaId, perAnt]))
-    .forEach(r => { anterior[r.codigo] = { usd: num(r.usd), ves: num(r.ves) }; });
-  (await q('SELECT DISTINCT codigo FROM historial_cargas WHERE empresa_id = $1 AND periodo = $2', [empresaId, perAnt]))
-    .forEach(r => { anterior[r.codigo] = anterior[r.codigo] || { usd: 0, ves: 0 }; });
+  const anterior: Record<string, { usd: number; ves: number; fijo: number; cc: Record<string, { monto: number; fijo: number }> }> = {};
+  (await q("SELECT codigo, SUM(total_usd) usd, SUM(total_ves) ves FROM apartados WHERE empresa_id = $1 AND periodo = $2 AND estado <> 'ANULADO' GROUP BY codigo", [empresaId, perAnt]))
+    .forEach(r => { anterior[r.codigo] = { usd: num(r.usd), ves: num(r.ves), fijo: 0, cc: {} }; });
+  // La metadata del historial permite separar el fijo ya incluido el mes pasado del componente variable.
+  // Así, si noviembre fue 18.000 + 4.500, diciembre vuelve a sugerir 18.000 + 4.500 y no 27.000.
+  (await q("SELECT codigo, cc, monto, sugerencia_fijo FROM historial_cargas WHERE empresa_id = $1 AND periodo = $2 AND id_registro <> 'ANULADO'", [empresaId, perAnt]))
+    .forEach(r => {
+      const x = anterior[r.codigo] || (anterior[r.codigo] = { usd: 0, ves: 0, fijo: 0, cc: {} });
+      const m = num(r.monto), f = num(r.sugerencia_fijo);
+      x.fijo += f;
+      const cc = String(r.cc || '');
+      if (cc) x.cc[cc] = { monto: (x.cc[cc]?.monto || 0) + m, fijo: (x.cc[cc]?.fijo || 0) + f };
+    });
+  // Completa la distribución por CC desde las líneas contables cuando el historial no tiene CC (por ejemplo, cargas antiguas).
+  (await q(`SELECT a.codigo, l.cc, SUM(ABS(l.d_usd - l.c_usd)) usd, SUM(ABS(l.d_ves - l.c_ves)) ves
+    FROM apartados a JOIN lineas l ON l.apartado_id = a.id
+    WHERE a.empresa_id = $1 AND a.periodo = $2 AND a.estado <> 'ANULADO' AND l.cuenta !~ '^[12]\\.' AND l.cc <> ''
+    GROUP BY a.codigo, l.cc`, [empresaId, perAnt])).forEach(r => {
+      const x = anterior[r.codigo] || (anterior[r.codigo] = { usd: 0, ves: 0, fijo: 0, cc: {} });
+      if (!x.cc[r.cc]) x.cc[r.cc] = { monto: num(String(ctx.cat[r.codigo]?.['Moneda']).toUpperCase() === 'VES' ? r.ves : r.usd), fijo: 0 };
+    });
   const AREAS_FIJAS = ['FIJOS', 'FIJOS OPERACIONAL'];
   let total = 0; const detalle: string[] = [], omitidos: { area: string; codigo: string; motivo: string; tipo: string }[] = [];
   const genMes: Record<string, string> = {};
@@ -283,17 +299,35 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
       }
       const delMesAnterior = AREAS_FIJAS.indexOf(tab.area) >= 0 && !!anterior[cod];
       if (!fijo && !oblig && !delMesAnterior) continue;
-      const ant = anterior[cod], monAnt = ant ? (String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' + ant.ves.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
-      // Todo se coloca SIN monto (para no generar nada por error): el monto fijo y lo del mes anterior van como referencia en Observaciones.
-      const mf = num(it['Monto fijo']), mon = String(it['Moneda']).toUpperCase() === 'VES' ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const obs = (oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${ant && (ant.usd || ant.ves) ? ' por ' + monAnt : ''}`)
-        + (mf ? ` · monto fijo ${mon}${fmtM(mf)}` : ant && (ant.usd || ant.ves) && (oblig || fijo) ? ` · en ${perAnt}: ${monAnt}` : '') + `: escriba el monto de ${per}`
-        + (esSi(it['Acumula en el ejercicio']) ? ' (solo el del mes: se suma al acumulado vigente del ejercicio)' : '');
-      const porCC = tab.porCC || reglaDe(it) === 4;   // los de «monto por centro de costo» traen una fila por centro en cualquier área
+      const ant = anterior[cod], esVES = String(it['Moneda']).toUpperCase() === 'VES';
+      const montoAnt = ant ? (esVES ? ant.ves : ant.usd) : 0;
+      const monAnt = ant ? (esVES ? 'Bs ' + ant.ves.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '$ ' + ant.usd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : '';
+      const mf = Math.max(0, num(it['Monto fijo'])), mon = esVES ? 'Bs ' : '$ ', fmtM = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const porCC = tab.porCC || reglaDe(it) === 4;
       const ccs = porCC ? await centrosPara(q, ctx, empresaId, cod) : [''];
+      const tieneAnterior = !!ant && montoAnt > 0;
+      const totalVariable = Math.max(0, montoAnt - num(ant?.fijo));
+      const totalSugerido = mf > 0 ? totalVariable + mf : montoAnt;
+      const obsBase = (oblig ? 'Obligatorio del mes' : fijo ? 'Fijo del mes' : `Se apartó en ${perAnt}${tieneAnterior ? ' por ' + monAnt : ''}`);
       for (const cc of ccs) {
-        await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, monto, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-          [empresaId, tab.area, cod, cc, null, obs, orden++, usuario]);
+        let sugerido: number | null = null, fijoFila: number | null = null;
+        if (mf > 0 && (tieneAnterior || fijo)) {
+          if (!porCC) { sugerido = totalSugerido || mf; fijoFila = mf; }
+          else {
+            const pesos = ccs.map(k => Math.max(0, num(ant?.cc[k]?.monto)));
+            const sumaPesos = pesos.reduce((a, b) => a + b, 0);
+            const i = ccs.indexOf(cc), pct = sumaPesos > 0 ? pesos[i] / sumaPesos : 1 / Math.max(ccs.length, 1);
+            const variableCC = sumaPesos > 0 ? Math.max(0, num(ant?.cc[cc]?.monto) - num(ant?.cc[cc]?.fijo)) : totalVariable / Math.max(ccs.length, 1);
+            sugerido = variableCC + mf * pct;
+            fijoFila = mf * pct;
+          }
+        }
+        const obs = obsBase + (sugerido !== null
+          ? ` · sugerencia ${mon}${fmtM(sugerido)} (variable ${mon}${fmtM(Math.max(0, sugerido - (fijoFila || 0)))} + fijo ${mon}${fmtM(fijoFila || 0)}) · revise o ajuste antes de generar`
+          : mf ? ` · monto fijo de referencia ${mon}${fmtM(mf)}` : '')
+          + (esSi(it['Acumula en el ejercicio']) ? ' (solo el del mes: se suma al acumulado vigente del ejercicio)' : '');
+        await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, monto, sugerencia_fijo, observaciones, orden, actualizado_por) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+          [empresaId, tab.area, cod, cc, sugerido, fijoFila, obs, orden++, usuario]);
         n++;
       }
     }
@@ -555,9 +589,9 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
         [ap.reemplaza.map(r => r.id), asientoDe(ap.clase), ctx.per, usuario, 'Reversado y reapartado en el acumulado ' + ap.idRegistro]);
     }
     for (const o of ap.origen) {
-      await q(`INSERT INTO historial_cargas (empresa_id, periodo, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, id_registro, usuario)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-        [empresaId, ctx.per, ap.area, ap.id, o.cc, o.nit, o.monto, o.ref_manual, o.cuenta_manual, o.observaciones, ap.idRegistro, usuario]);
+      await q(`INSERT INTO historial_cargas (empresa_id, periodo, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, id_registro, usuario)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        [empresaId, ctx.per, ap.area, ap.id, o.cc, o.nit, o.monto, o.ref_manual, o.cuenta_manual, o.observaciones, o.sugerencia_fijo, ap.idRegistro, usuario]);
       await q('DELETE FROM cargas WHERE id = $1', [o.id]);
     }
   }

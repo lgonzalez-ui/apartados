@@ -88,12 +88,31 @@ CREATE TABLE IF NOT EXISTS cargas (
   ref_manual     text NOT NULL DEFAULT '',
   cuenta_manual  text NOT NULL DEFAULT '',
   observaciones  text NOT NULL DEFAULT '',
+  sugerencia_fijo numeric,              -- componente fijo incluido en el monto sugerido; permite evitar duplicarlo al mes siguiente
   estado         text NOT NULL DEFAULT 'PENDIENTE',   -- PENDIENTE | ANULADO
   orden          int  NOT NULL DEFAULT 0,
   actualizado_por text NOT NULL DEFAULT '',
   actualizado_en timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS cargas_emp_area ON cargas (empresa_id, area);
+ALTER TABLE cargas ADD COLUMN IF NOT EXISTS sugerencia_fijo numeric;
+
+
+-- Trazabilidad de sugerencias mensuales: separa componente variable y fijo
+-- para no volver a sumar el fijo sobre un total que ya lo contiene.
+CREATE TABLE IF NOT EXISTS sugerencias_apartado (
+  empresa_id       int NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo          text NOT NULL,
+  codigo           text NOT NULL,
+  monto_variable   numeric NOT NULL DEFAULT 0,
+  monto_fijo       numeric NOT NULL DEFAULT 0,
+  monto_sugerido   numeric NOT NULL DEFAULT 0,
+  moneda           text NOT NULL DEFAULT 'USD',
+  creado_por       text NOT NULL DEFAULT '',
+  creado_en        timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (empresa_id, periodo, codigo)
+);
+CREATE INDEX IF NOT EXISTS sugerencias_apartado_periodo ON sugerencias_apartado (empresa_id, periodo);
 
 -- Asientos generados (uno por número SFL). Sus líneas son las del cargador.
 CREATE TABLE IF NOT EXISTS asientos (
@@ -198,11 +217,13 @@ CREATE TABLE IF NOT EXISTS historial_cargas (
   ref_manual    text NOT NULL DEFAULT '',
   cuenta_manual text NOT NULL DEFAULT '',
   observaciones text NOT NULL DEFAULT '',
+  sugerencia_fijo numeric,              -- componente fijo que quedó incluido en el monto final del período
   id_registro   text NOT NULL,                  -- o ANULADO
   usuario       text NOT NULL DEFAULT '',
   fecha         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS historial_emp_per ON historial_cargas (empresa_id, periodo);
+ALTER TABLE historial_cargas ADD COLUMN IF NOT EXISTS sugerencia_fijo numeric;
 
 CREATE TABLE IF NOT EXISTS bitacora (
   id          serial PRIMARY KEY,

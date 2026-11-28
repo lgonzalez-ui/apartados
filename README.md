@@ -132,3 +132,19 @@ npm run dev                     # http://localhost:3000
 | `public/portal.js` | Pantallas. |
 | `db/schema.sql` | Tablas. |
 | `tests/motor.test.ts` | Comparación contra el script de Google Sheets. |
+
+## Sugerencia de apartado con componente fijo (actualización v45)
+
+Al ejecutar **Preparar mes**, los códigos del catálogo que tengan un **Monto fijo** configurado pueden recibir un monto sugerido en la carga mensual:
+
+- Componente variable: monto del apartado del mes anterior, menos el componente fijo que ya se había incorporado mediante esta función.
+- Componente fijo: valor vigente de `Monto fijo` en el catálogo.
+- Monto sugerido: componente variable + componente fijo vigente.
+
+La carga queda precargada, pero no genera asientos por sí sola. Contabilidad puede revisar o modificar el importe antes de ejecutar **Generar apartado**. La observación de la fila identifica la composición del importe sugerido.
+
+Para evitar que el fijo se sume repetidamente, la aplicación conserva el componente fijo aplicado en `cargas.sugerencia_fijo` y `historial_cargas.sugerencia_fijo`. Si se modifica el monto sugerido manualmente, se conserva el fijo configurado y el siguiente período toma como variable la diferencia entre el monto final y ese fijo. Si se cambia el código de una fila, se limpia esa metadata.
+
+En códigos distribuidos por centro de costo, el componente fijo se reparte según la participación de los montos del período anterior; si no hay distribución anterior disponible, se reparte en partes iguales. No se cambia la regla contable, las cuentas, las tasas, la generación de asientos ni el mecanismo de liberación.
+
+La base de datos aplica las columnas nuevas automáticamente al iniciar la aplicación, mediante el esquema idempotente de `lib/db.ts`.
