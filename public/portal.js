@@ -315,7 +315,12 @@ function pintarCarga() {
       <td>${lock ? `<b>${esc(ch.codigo)}</b><br><span class="lock">Obligatorio</span>` : `<input list="dlCod" value="${esc(ch.codigo)}" data-k="${k}" data-c="codigo" style="min-width:230px">${f.obligatorio ? '<br><span class="lock">Obligatorio</span>' : ''}`}</td>${celAnt(nuevo ? ch : f, nuevo)}`;
     cols.forEach(([c]) => {
       const v = ch[c];
-      if (c === 'monto') r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmtIn(v) : v)}" data-k="${k}" data-c="${c}" placeholder="0.00"></td>`;
+      if (c === 'monto') {
+        const primera = d.filas.find(x => x.codigo === ch.codigo);
+        const esPrimera = nuevo ? !primera : (primera && primera.id === f.id);
+        const ccAd = op.cuentaAdicional && esPrimera ? `<div style="margin-top:5px"><label class="muted" title="Línea única; no se distribuye por centro de costo">${esc(op.etiquetaAdicional || 'Retenciones HCM')} · ${esc(op.cuentaAdicional)}</label><input class="monto" inputmode="decimal" value="${f.monto_adicional === '' || f.monto_adicional == null ? '' : esc(fmtIn(f.monto_adicional))}" data-k="${k}" data-c="monto_adicional" placeholder="Monto único USD"></div>` : '';
+        r += `<td><input class="monto" inputmode="decimal" value="${v === '' || v == null ? '' : esc(typeof v === 'number' ? fmtIn(v) : v)}" data-k="${k}" data-c="${c}" placeholder="0.00">${ccAd}</td>`;
+      }
       else if (c === 'estado') r += `<td><select data-k="${k}" data-c="${c}">${['PENDIENTE', 'ANULADO'].map(o => `<option ${String(v || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''} ${o === 'ANULADO' && lock ? 'disabled' : ''}>${o}</option>`).join('')}</select></td>`;
       else if (c === 'cc') { const ci = (d.ccsInfo || []).find(x => x.cc === v); r += `<td><input list="dlCC" value="${esc(v)}" data-k="${k}" data-c="${c}">${ci && ci.nombre ? `<div class="muted" style="font-size:12px">${esc(ci.nombre)}</div>` : ''}</td>`; }
       else if (c === 'nit') r += `<td><input list="dlNit" value="${esc(v)}" data-k="${k}" data-c="${c}" placeholder="J-00000000-0"></td>`;
@@ -330,10 +335,12 @@ function pintarCarga() {
     let h = '';
     [...new Set(filas.map(f => f.codigo))].forEach(cod => {
       const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
-      const tot = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
+      const totGasto = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
+      const f0 = fs[0] || {}, c0 = S.cambios['r' + (f0.id || '')] || {};
+      const ret = c0.monto_adicional !== undefined ? Number(c0.monto_adicional || 0) : Number(f0.monto_adicional || 0); const tot = totGasto + ret;
       const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
-      const f0 = fs[0] || {}, sm = op.moneda === 'VES' ? 'Bs ' : '$ ';
-      h += `<tr class="grupo"><td colspan="${cols.length + 4}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · total ${fmt(tot)}${f0.antTotal != null ? ` · en ${esc(d.perAnt)}: ${sm}${fmt(f0.antTotal)}` : ''}${f0.vigente != null && Math.abs((f0.vigente || 0) - (f0.antTotal || 0)) >= 0.005 ? ` · vigente hoy ${sm}${fmt(f0.vigente)}` : ''}</span><div class="instr">${esc(instr)}</div></td></tr>`;
+      const sm = op.moneda === 'VES' ? 'Bs ' : '$ ';
+      h += `<tr class="grupo"><td colspan="${cols.length + 4}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · gasto ${fmt(totGasto)}${op.cuentaAdicional ? ` + ${esc(op.etiquetaAdicional || 'Retenciones HCM')} ${fmt(ret)} = total ${fmt(tot)}` : ` · total ${fmt(tot)}`}${f0.antTotal != null ? ` · en ${esc(d.perAnt)}: ${sm}${fmt(f0.antTotal)}` : ''}${f0.vigente != null && Math.abs((f0.vigente || 0) - (f0.antTotal || 0)) >= 0.005 ? ` · vigente hoy ${sm}${fmt(f0.vigente)}` : ''}</span><div class="instr">${esc(instr)}</div></td></tr>`;
       fs.forEach(f => h += fila(f, 'r' + f.id, false, cols));
     });
     return h;
@@ -379,7 +386,7 @@ function cambiarCarga(emp, area) {
 }
 function barraCarga() {
   const n = Object.keys(S.cambios).length + S.nuevos.filter(x => x.codigo).length;
-  const total = sum(S.carga.filas, f => { const c = S.cambios['r' + f.id] || {}; if (c._borrar) return 0; return c.monto !== undefined ? c.monto : f.monto; }) + sum(S.nuevos, f => f.monto);
+  const total = sum(S.carga.filas, f => { const c = S.cambios['r' + f.id] || {}; if (c._borrar) return 0; return Number(c.monto !== undefined ? c.monto || 0 : f.monto || 0) + Number(c.monto_adicional !== undefined ? c.monto_adicional || 0 : f.monto_adicional || 0); }) + sum(S.nuevos, f => Number(f.monto || 0) + Number(f.monto_adicional || 0));
   const bar = $('#bar'); bar.style.display = 'flex';
   // Se arma una sola vez: si se reconstruye al perder el foco un campo, el clic en "Guardar" se pierde.
   if (bar.dataset.modo !== 'carga') {
@@ -946,7 +953,7 @@ function editorItem() {
     <div id="catPrev">${previaItem()}</div>
     <h4>Cuentas</h4>
     <div class="kvs"><div class="kv"><label>Cuenta de ${String(d['Tipo']).toUpperCase() === 'INGRESO' ? 'ingreso' : 'gasto'}</label><div>${cta('Cuenta gasto/ingreso')}</div></div>
-      <div class="kv"><label>Cuenta del apartado (contrapartida)</label><div>${cta('Cuenta contrapartida')}</div></div></div>
+      <div class="kv"><label>Cuenta del apartado (contrapartida)</label><div>${cta('Cuenta contrapartida')}</div></div><div class="kv"><label>Cuenta de línea adicional (opcional)</label><div>${cta('Cuenta línea adicional')}</div><div class="muted">Ej. 1.1.4.01.1.015 para retenciones HCM</div></div><div class="kv"><label>Nombre de línea adicional</label>${inp('Etiqueta línea adicional', 'Retenciones HCM')}</div></div>
     <datalist id="dlRif">${(c.terceros || []).map(x => `<option value="${esc(x.nit)}">${esc(x.nombre)}</option>`).join('')}</datalist>
     <datalist id="dlCtas">${c.cuentas.map(x => `<option value="${esc(x.cuenta)}">${esc(x.nombre)}</option>`).join('')}</datalist>
     <h4>Datos del apartado</h4>

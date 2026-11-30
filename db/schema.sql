@@ -89,6 +89,7 @@ CREATE TABLE IF NOT EXISTS cargas (
   cuenta_manual  text NOT NULL DEFAULT '',
   observaciones  text NOT NULL DEFAULT '',
   sugerencia_fijo numeric,              -- componente fijo incluido en el monto sugerido; permite evitar duplicarlo al mes siguiente
+  monto_adicional numeric,              -- importe manual de una línea adicional única configurada en el catálogo
   estado         text NOT NULL DEFAULT 'PENDIENTE',   -- PENDIENTE | ANULADO
   orden          int  NOT NULL DEFAULT 0,
   actualizado_por text NOT NULL DEFAULT '',
@@ -96,6 +97,7 @@ CREATE TABLE IF NOT EXISTS cargas (
 );
 CREATE INDEX IF NOT EXISTS cargas_emp_area ON cargas (empresa_id, area);
 ALTER TABLE cargas ADD COLUMN IF NOT EXISTS sugerencia_fijo numeric;
+ALTER TABLE cargas ADD COLUMN IF NOT EXISTS monto_adicional numeric;
 
 
 -- Trazabilidad de sugerencias mensuales: separa componente variable y fijo

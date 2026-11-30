@@ -75,6 +75,7 @@ function normalizar(d: Fila): Fila {
     'Código': t('Código').toUpperCase(), 'Área': t('Área').toUpperCase(), 'Tipo': t('Tipo').toUpperCase() || 'GASTO',
     'Moneda': t('Moneda').toUpperCase(), 'Tasa': t('Tasa').toUpperCase(), 'NIT': limpiarRif(t('NIT')),
     'Cuenta gasto/ingreso': t('Cuenta gasto/ingreso'), 'Cuenta contrapartida': t('Cuenta contrapartida'),
+    'Cuenta línea adicional': t('Cuenta línea adicional'), 'Etiqueta línea adicional': t('Etiqueta línea adicional') || 'Retenciones HCM',
     'Regla distribución': REGLAS[regla] || '', 'Código distribución': regla === 2 || regla === 3 ? t('Código distribución').toUpperCase() : '',
     'CC único': regla === 1 ? t('CC único') : '', '% Logística': regla === 3 ? logPct(d['% Logística']) : '',
     'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
@@ -95,6 +96,8 @@ function normalizar(d: Fila): Fila {
   if (!REGLAS[regla]) throw new Error('Elija cómo se reparte el apartado.');
   if (regla === 3 && !(o['% Logística'] > 0 && o['% Logística'] < 1)) throw new Error('El % para Logística debe estar entre 0 y 100.');
   if (o['Monto fijo'] !== '' && (isNaN(o['Monto fijo']) || o['Monto fijo'] < 0)) throw new Error('El monto fijo no puede ser negativo.');
+  if (o['Cuenta línea adicional'] && !ctx.cuentas[o['Cuenta línea adicional']]) throw new Error('La cuenta de la línea adicional no existe en el plan de cuentas.');
+  if (o['Cuenta línea adicional'] && o['Tipo'] !== 'GASTO') throw new Error('La línea adicional solo está disponible para apartados de tipo GASTO.');
   return o;
 }
 
@@ -141,6 +144,18 @@ export async function guardarItem(q: Q, empresaId: number, a: Acceso, datos: Fil
   // Si cambió de área, lo que ya estaba en «Cargar apartados» del mes se muda a la pestaña nueva (con su monto).
   if (ant && previo['Área'] && String(previo['Área']).toUpperCase() !== String(it['Área']).toUpperCase())
     await q('UPDATE cargas SET area = $3 WHERE empresa_id = $1 AND codigo = $2', [empresaId, it['Código'], it['Área']]);
+  // Al pasar un apartado del área PERSONAL de captura por centro a reparto automático por HC_TOTAL/HC_SIN_LOG,
+  // consolida las antiguas filas por CC en una sola carga total, preservando la suma del gasto y el adicional si existiera.
+  if (reglaDe(it) === 2 && ['HC_TOTAL', 'HC_SIN_LOG'].includes(String(it['Código distribución'] || '').toUpperCase())) {
+    const filasCarga = await q('SELECT id, monto, monto_adicional FROM cargas WHERE empresa_id = $1 AND codigo = $2 ORDER BY orden, id', [empresaId, it['Código']]);
+    if (filasCarga.length > 1) {
+      const primera = filasCarga[0];
+      const totalGasto = filasCarga.reduce((s, f) => s + num(f.monto), 0);
+      const adicional = filasCarga.find(f => num(f.monto_adicional) !== 0)?.monto_adicional ?? null;
+      await q("UPDATE cargas SET cc = '', monto = $2, monto_adicional = $3 WHERE id = $1", [primera.id, totalGasto, adicional]);
+      await q('DELETE FROM cargas WHERE empresa_id = $1 AND codigo = $2 AND id <> $3', [empresaId, it['Código'], primera.id]);
+    }
+  }
   const cambios = Object.keys(it).filter(k => String(previo[k] ?? '') !== String(it[k] ?? '')).map(k => `${k}: ${String(previo[k] ?? '') || '∅'} → ${String(it[k] ?? '') || '∅'}`);
   await bitacora(q, empresaId, a.email, ant ? 'CATALOGO' : 'CATALOGO NUEVO', it['Código'] + (cambios.length ? ' · ' + cambios.join(' · ') : ' · sin cambios'));
   return leerCatalogo(q, empresaId, a);
