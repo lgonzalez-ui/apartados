@@ -68,7 +68,7 @@ export async function leerCatalogo(q: Q, empresaId: number, a: Acceso) {
 }
 
 /** Limpia y valida lo que viene de la pantalla. */
-function normalizar(d: Fila): Fila {
+function normalizar(d: Fila, ctx: Ctx): Fila {
   const t = (k: string) => String(d[k] ?? '').trim();
   const regla = parseInt(t('Regla distribución').charAt(0), 10);
   const o: Fila = {
@@ -124,14 +124,14 @@ function probar(ctx: Ctx, it: Fila, nombres: Record<string, string>) {
 export async function simularItem(q: Q, empresaId: number, a: Acceso, datos: Fila) {
   exigirConta(a);
   const { ctx, nombres } = await base(q, empresaId);
-  try { return { ok: true, ...probar(ctx, normalizar(datos), nombres) }; }
+  try { return { ok: true, ...probar(ctx, normalizar(datos, ctx), nombres) }; }
   catch (e: any) { return { ...explicar(ctx, { ...datos, 'Regla distribución': String(datos['Regla distribución'] || '') }, nombres), ok: false, error: e.message as string }; }
 }
 
 export async function guardarItem(q: Q, empresaId: number, a: Acceso, datos: Fila, codigoAnterior: string) {
   exigirConta(a);
   const { ctx, nombres } = await base(q, empresaId);
-  const it = normalizar(datos);
+  const it = normalizar(datos, ctx);
   const ant = String(codigoAnterior || '').trim();
   if (ant && ant !== it['Código']) throw new Error('El código no se puede cambiar. Si hace falta otro nombre, cree un apartado nuevo y desactive este.');
   if (!ant && ctx.cat[it['Código']]) throw new Error('Ya existe un apartado con el código ' + it['Código'] + '.');
@@ -322,7 +322,7 @@ export async function importarSimples(q: Q, empresaId: number, usuario: string, 
     const cod = String(s.codigo || '').trim().toUpperCase(); if (!cod) continue;
     try {
       if (ctx.cat[cod]) { avisos.push(`Fila ${i + 2} · ${cod}: ya existe en el catálogo; no se cambió (edítelo en la pantalla).`); continue; }
-      const it = normalizar(desdeSimple(ctx, s, resp));
+      const it = normalizar(desdeSimple(ctx, s, resp), ctx);
       probar(ctx, it, nombres);
       await q('INSERT INTO catalogo (empresa_id, codigo, area, activo, datos) VALUES ($1,$2,$3,true,$4)', [empresaId, cod, it['Área'], JSON.stringify(it)]);
       ctx.cat[cod] = it; creados++;
