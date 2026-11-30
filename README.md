@@ -161,3 +161,12 @@ Esta versión incorpora una línea adicional única y configurable para apartado
 6. La vista previa y el asiento deben mostrar el gasto distribuido por colaboradores, una sola línea de retenciones y la contrapartida por el total combinado. La liberación invierte las líneas guardadas del apartado.
 
 Al guardar el catálogo con `HC_TOTAL` o `HC_SIN_LOG`, si el código tenía filas antiguas por centro de costo, la aplicación consolida esas filas en una sola carga y suma los importes existentes de gasto para conservar el total previo. Revise la carga resultante antes de generar el asiento.
+
+## Novedad de la versión 48 · Antigüedad de apartados vigentes
+
+En **Apartados vigentes** se incorpora un resumen interactivo de antigüedad, calculado por diferencia de meses calendario entre el período del apartado y el mes actual del navegador:
+- 0–1 meses
+- 2 meses
+- 3 o más meses
+
+Cada tarjeta muestra cantidad de apartados y saldos en USD y Bs. Al seleccionarla, filtra la tabla sin perder los demás filtros activos (casa, área, período, moneda, tipo, cuenta y búsqueda). La tabla también muestra la antigüedad individual. El filtro es solo de consulta: no modifica estados, importes ni liberaciones.
