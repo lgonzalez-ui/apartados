@@ -37,7 +37,7 @@ export function sustituciones(ctx: Ctx, usd: number, ves: number): Record<string
 }
 
 export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; refManual?: string; nitManual?: string },
-  detalle: { cc: string; cuenta: string; monto: unknown }[] | null): Apartado {
+  detalle: { cc: string; cuenta: string; monto: unknown }[] | null, adicional?: { cuenta: string; monto: unknown; descripcion?: string }): Apartado {
   const clase = String(it['Tipo'] || 'GASTO').trim().toUpperCase();
   const moneda = String(it['Moneda'] ?? '').trim().toUpperCase();
   if (moneda !== 'VES' && moneda !== 'USD') throw new Error('moneda inválida en el catálogo (use VES o USD).');
@@ -69,8 +69,15 @@ export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; 
     p.ves = moneda === 'VES' ? p.monto : c;
     p.usd = moneda === 'USD' ? p.monto : c;
   });
-  const totalVES = redondear(suma(partes.map(p => p.ves as number)), ctx.dec);
-  const totalUSD = redondear(suma(partes.map(p => p.usd as number)), ctx.dec);
+  const totalGastoVES = redondear(suma(partes.map(p => p.ves as number)), ctx.dec);
+  const totalGastoUSD = redondear(suma(partes.map(p => p.usd as number)), ctx.dec);
+  const montoAdicional = num(adicional?.monto);
+  if (montoAdicional < 0) throw new Error('el monto adicional no puede ser negativo.');
+  const adicionalVES = moneda === 'VES' ? montoAdicional : redondear(montoAdicional * tasa, ctx.dec);
+  const adicionalUSD = moneda === 'USD' ? montoAdicional : redondear(montoAdicional / tasa, ctx.dec);
+  if (montoAdicional > 0 && (!adicional?.cuenta || !ctx.cuentas[adicional.cuenta])) throw new Error('la cuenta de la línea adicional no existe en el plan de cuentas.');
+  const totalVES = redondear(totalGastoVES + adicionalVES, ctx.dec);
+  const totalUSD = redondear(totalGastoUSD + adicionalUSD, ctx.dec);
 
   const subs = sustituciones(ctx, totalUSD, totalVES);
   subs.NIT = String(carga.nitManual || it['NIT'] || '').trim();
@@ -88,10 +95,13 @@ export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; 
     if (p.cc !== ctx.ccContra && !ctx.ccValido[p.cc]) throw new Error('el centro de costo ' + p.cc + ' no existe.');
     return linea(p.cc, p.cuenta, p.ves as number, p.usd as number, clase === 'GASTO');
   });
+  const adicionalLinea = montoAdicional > 0 ? linea(ctx.ccContra, String(adicional!.cuenta), adicionalVES, adicionalUSD, clase === 'GASTO') : null;
+  if (adicionalLinea && adicional?.descripcion) adicionalLinea.desc = adicional.descripcion;
   const contra = linea(ctx.ccContra, ctaContra, totalVES, totalUSD, clase !== 'GASTO');
+  const debitos = adicionalLinea ? dist.concat([adicionalLinea]) : dist;
   return {
     id: String(it['Código']).trim(), clase, moneda, tasa, ref, totalVES, totalUSD, responsable: String(it['Responsable'] || ''),
-    lineas: clase === 'GASTO' ? dist.concat([contra]) : [contra].concat(dist)
+    lineas: clase === 'GASTO' ? debitos.concat([contra]) : [contra].concat(debitos)
   };
 }
 

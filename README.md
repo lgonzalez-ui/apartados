@@ -132,3 +132,32 @@ npm run dev                     # http://localhost:3000
 | `public/portal.js` | Pantallas. |
 | `db/schema.sql` | Tablas. |
 | `tests/motor.test.ts` | Comparación contra el script de Google Sheets. |
+
+## Sugerencia de apartado con componente fijo (actualización v45)
+
+Al ejecutar **Preparar mes**, los códigos del catálogo que tengan un **Monto fijo** configurado pueden recibir un monto sugerido en la carga mensual:
+
+- Componente variable: monto del apartado del mes anterior, menos el componente fijo que ya se había incorporado mediante esta función.
+- Componente fijo: valor vigente de `Monto fijo` en el catálogo.
+- Monto sugerido: componente variable + componente fijo vigente.
+
+La carga queda precargada, pero no genera asientos por sí sola. Contabilidad puede revisar o modificar el importe antes de ejecutar **Generar apartado**. La observación de la fila identifica la composición del importe sugerido.
+
+Para evitar que el fijo se sume repetidamente, la aplicación conserva el componente fijo aplicado en `cargas.sugerencia_fijo` y `historial_cargas.sugerencia_fijo`. Si se modifica el monto sugerido manualmente, se conserva el fijo configurado y el siguiente período toma como variable la diferencia entre el monto final y ese fijo. Si se cambia el código de una fila, se limpia esa metadata.
+
+En códigos distribuidos por centro de costo, el componente fijo se reparte según la participación de los montos del período anterior; si no hay distribución anterior disponible, se reparte en partes iguales. No se cambia la regla contable, las cuentas, las tasas, la generación de asientos ni el mecanismo de liberación.
+
+La base de datos aplica las columnas nuevas automáticamente al iniciar la aplicación, mediante el esquema idempotente de `lib/db.ts`.
+
+## Cambio de pruebas: Seguros Caracas / HCM
+
+Esta versión incorpora una línea adicional única y configurable para apartados de gasto:
+
+1. En **Distribuciones → Catálogo**, edite el código de Seguros Caracas.
+2. Configure **Regla distribución** como `2-DISTRIBUCIÓN FIJA` y **Código distribución** como `HC_TOTAL` para distribuir el gasto según colaboradores de todos los centros participantes (o `HC_SIN_LOG` si Logística debe excluirse).
+3. En **Cuenta de línea adicional**, indique `1.1.4.01.1.015` y en **Nombre de línea adicional**, `Retenciones HCM`.
+4. Verifique que esa cuenta exista en **Plan de cuentas**.
+5. En **Cargar apartados**, introduzca el importe total del gasto en el campo **Monto**. En el campo **Retenciones HCM** introduzca el importe único en dólares informado por Nómina.
+6. La vista previa y el asiento deben mostrar el gasto distribuido por colaboradores, una sola línea de retenciones y la contrapartida por el total combinado. La liberación invierte las líneas guardadas del apartado.
+
+Al guardar el catálogo con `HC_TOTAL` o `HC_SIN_LOG`, si el código tenía filas antiguas por centro de costo, la aplicación consolida esas filas en una sola carga y suma los importes existentes de gasto para conservar el total previo. Revise la carga resultante antes de generar el asiento.
