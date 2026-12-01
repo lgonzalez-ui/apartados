@@ -751,33 +751,42 @@ function compensarPatente(f) {
 /* ---------- Cambiar el monto de un apartado vigente ---------- */
 async function modificarMonto(f) {
   const mon = f.moneda === 'VES' ? 'Bs' : '$', actual = f.moneda === 'VES' ? f.ves : f.usd;
-  const st = { nuevo: '', motivo: '', modo: '', prev: null };
+  const compuesto = !!f.cuentaAdicional;
+  const adicionalActual = f.moneda === 'VES' ? (f.montoAdicionalVes || 0) : (f.montoAdicionalUsd || 0);
+  const gastoActual = Math.max(0, actual - adicionalActual);
+  const st = { nuevo: compuesto ? gastoActual : '', adicional: compuesto ? adicionalActual : 0, motivo: '', modo: '', prev: null };
   const pintar = () => {
     const p = st.prev;
     modal(`<h2>Modificar monto · ${esc(f.apartado)}</h2>
-      <p class="muted">${esc(f.id)} · ${esc(f.per)} · ${esc(f.ref)}<br>Monto actual: <b>${mon} ${fmt(actual)}</b>. El monto nuevo se reparte en los mismos centros y cuentas, en la misma proporción y a la misma tasa.</p>
+      <p class="muted">${esc(f.id)} · ${esc(f.per)} · ${esc(f.ref)}<br>Monto actual total: <b>${mon} ${fmt(actual)}</b>. ${compuesto ? 'El gasto se redistribuye entre los centros de costo y las retenciones se mantienen en una línea independiente.' : 'El monto nuevo se reparte en los mismos centros y cuentas, en la misma proporción y a la misma tasa.'}</p>
       <div class="kvs" style="grid-template-columns:minmax(0,1fr)">
-        <div class="kv"><label>Monto nuevo (${mon})</label><input id="mmNuevo" inputmode="decimal" value="${st.nuevo === '' ? '' : fmtIn(st.nuevo)}" placeholder="0.00" style="max-width:220px"></div>
+        ${compuesto ? `<div class="kv"><label>Gasto HCM – distribución por personal (${mon})</label><input id="mmNuevo" inputmode="decimal" value="${fmtIn(st.nuevo)}" placeholder="0.00" style="max-width:240px"></div>
+        <div class="kv"><label>${esc(f.etiquetaAdicional || 'Retenciones HCM')} – línea única (${mon})</label><input id="mmAdicional" inputmode="decimal" value="${fmtIn(st.adicional)}" placeholder="0.00" style="max-width:240px"><small class="muted">Cuenta contable: ${esc(f.cuentaAdicional)}</small></div>
+        <div class="kv"><label>Nuevo total (${mon})</label><b id="mmTotal">${fmt(st.nuevo + st.adicional)}</b></div>` : `<div class="kv"><label>Monto nuevo (${mon})</label><input id="mmNuevo" inputmode="decimal" value="${st.nuevo === '' ? '' : fmtIn(st.nuevo)}" placeholder="0.00" style="max-width:220px"></div>`}
         <div class="kv"><label>Motivo</label><input id="mmMot" value="${esc(st.motivo)}" placeholder="ej. Decisión de gerencia, aprobado por …"></div>
         <div class="kv"><label>¿Dónde está el asiento en SFL?</label><div>
-          <label class="chk" style="display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;margin:4px 0"><input type="radio" name="mmModo" value="DIARIO" style="width:auto;flex:none" ${st.modo === 'DIARIO' ? 'checked' : ''}><span>En el <b>diario</b>: lo corrijo a mano en SFL (aquí se corrige el apartado y su cargador, sin asiento nuevo)</span></label>
-          <label class="chk" style="display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;margin:4px 0"><input type="radio" name="mmModo" value="MAYOR" style="width:auto;flex:none" ${st.modo === 'MAYOR' ? 'checked' : ''}><span>En el <b>mayor</b>: sale un cargador nuevo con el reverso de lo asentado y el monto correcto (misma referencia)</span></label></div></div>
+          <label class="chk" style="display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;margin:4px 0"><input type="radio" name="mmModo" value="DIARIO" style="width:auto;flex:none" ${st.modo === 'DIARIO' ? 'checked' : ''}><span>En el <b>diario</b>: lo corrijo a mano en SFL (aquí se corrige el apartado y su cargador)</span></label>
+          <label class="chk" style="display:flex;gap:8px;align-items:flex-start;justify-content:flex-start;text-align:left;margin:4px 0"><input type="radio" name="mmModo" value="MAYOR" style="width:auto;flex:none" ${st.modo === 'MAYOR' ? 'checked' : ''}><span>En el <b>mayor</b>: sale un cargador nuevo con el reverso de lo asentado y el monto correcto</span></label></div></div>
       </div>
       ${p ? `<div class="tw" style="margin-top:10px"><table><thead><tr><th>Cuenta</th><th>Centro</th><th class="num">Antes $</th><th class="num">Ahora $</th><th class="num">Antes Bs</th><th class="num">Ahora Bs</th></tr></thead><tbody>
         ${p.lineas.map(l => `<tr><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td class="num">${fmt(l.antesUsd)}</td><td class="num"><b>${fmt(l.usd)}</b></td><td class="num">${fmt(l.antesVes)}</td><td class="num"><b>${fmt(l.ves)}</b></td></tr>`).join('')}</tbody></table></div>
+        ${p.compuesto ? `<p><b>Gasto:</b> ${mon} ${fmt(p.gastoNuevo)} · <b>${esc(f.etiquetaAdicional || 'Retenciones HCM')}:</b> ${mon} ${fmt(p.adicionalNuevo)} · <b>Total:</b> ${mon} ${fmt(p.gastoNuevo + p.adicionalNuevo)}</p>` : ''}
         <p class="muted">Asiento original: ${esc(p.asiento)}${!p.puedeDiario ? ' · vino de la carga inicial: solo se puede con «reverso y nuevo asiento».' : ''}</p>` : ''}
       <div class="acts"><button class="btn" id="mCerrar">Cancelar</button><button class="btn" id="mmVer">Ver cálculo</button>${p ? '<button class="btn warn" id="mmOk">Aplicar</button>' : ''}</div>`);
-    const leer = () => { const n = parseNum($('#mmNuevo').value); st.nuevo = isNaN(n) ? '' : n; st.motivo = $('#mmMot').value.trim(); const r = document.querySelector('input[name=mmModo]:checked'); st.modo = r ? r.value : ''; };
-    $('#mmNuevo').onchange = () => { leer(); st.prev = null; pintar(); };
+    const leer = () => { const n = parseNum($('#mmNuevo').value); st.nuevo = isNaN(n) ? '' : n; if (compuesto) { const ad = parseNum($('#mmAdicional').value); st.adicional = isNaN(ad) ? 0 : ad; $('#mmTotal').textContent = fmt((Number(st.nuevo)||0) + st.adicional); } st.motivo = $('#mmMot').value.trim(); const r = document.querySelector('input[name=mmModo]:checked'); st.modo = r ? r.value : ''; };
+    const invalidarPrevia = () => { leer(); st.prev = null; if ($('#mmOk')) $('#mmOk').disabled = true; };
+    $('#mmNuevo').oninput = invalidarPrevia;
+    if (compuesto) $('#mmAdicional').oninput = invalidarPrevia;
     document.querySelectorAll('input[name=mmModo]').forEach(r => r.onchange = leer); $('#mmMot').oninput = leer;
     $('#mCerrar').onclick = cerrar;
-    $('#mmVer').onclick = async () => { leer(); if (!(st.nuevo > 0)) { msg('Escriba el monto nuevo.', 'err'); return; } try { st.prev = await call(f.emp, 'montoPrevia', f.id, st.nuevo); pintar(); } catch (x) { fallo(x); } };
+    $('#mmVer').onclick = async () => { leer(); if (!(st.nuevo > 0) || (compuesto && st.adicional < 0)) { msg('Revise el monto del gasto y las retenciones.', 'err'); return; } try { st.prev = await call(f.emp, 'montoPrevia', f.id, st.nuevo, compuesto ? st.adicional : 0); pintar(); } catch (x) { fallo(x); } };
     if ($('#mmOk')) $('#mmOk').onclick = async () => {
       leer();
       if (!st.modo) { alert('Elija si el asiento está en el diario o en el mayor de SFL.'); return; }
       if (!st.motivo) { alert('Escriba el motivo.'); return; }
-      if (!confirm(`¿Cambiar ${f.apartado} de ${mon} ${fmt(actual)} a ${mon} ${fmt(st.nuevo)}?`)) return;
-      try { const r = await call(f.emp, 'montoAplicar', f.id, st.nuevo, st.modo, st.motivo); cerrar(); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
+      const totalNuevo = st.nuevo + (compuesto ? st.adicional : 0);
+      if (!confirm(`¿Cambiar ${f.apartado} de ${mon} ${fmt(actual)} a ${mon} ${fmt(totalNuevo)}?`)) return;
+      try { const r = await call(f.emp, 'montoAplicar', f.id, st.nuevo, compuesto ? st.adicional : 0, st.modo, st.motivo); cerrar(); msg(r.mensaje); await verVig(); } catch (x) { fallo(x); }
     };
   };
   pintar();

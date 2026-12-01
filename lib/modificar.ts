@@ -22,8 +22,12 @@ async function cargar(q: Q, empresaId: number, idRegistro: string) {
   if (ap.liberar) throw new Error(idRegistro + ' está marcado para liberar: desmárquelo primero.');
   if (String(ap.codigo).startsWith('RECUP ')) throw new Error('La recuperación PRISMA se ajusta desde su módulo (ajustes / complemento).');
   const ls = await q('SELECT id, n, nit, cc, cuenta, descripcion, fuente, referencia, d_ves, d_usd, c_ves, c_usd, tasa FROM lineas WHERE apartado_id = $1 ORDER BY n', [ap.id]);
-  if (ls.filter(l => esBalance(l.cuenta)).length !== 1) throw new Error(idRegistro + ': tiene más de una línea de balance; ajústelo a mano.');
-  return { ap, ls };
+  const ctx = await contexto(q, empresaId);
+  const cuentaAdicional = String(ctx.cat[ap.codigo]?.['Cuenta línea adicional'] || '').trim();
+  const balances = ls.filter(l => esBalance(l.cuenta) && l.cuenta !== cuentaAdicional);
+  if (balances.length !== 1) throw new Error(idRegistro + ': no se identifica una única cuenta de contrapartida; ajústelo a mano.');
+  if (cuentaAdicional && ls.filter(l => l.cuenta === cuentaAdicional).length > 1) throw new Error(idRegistro + ': la línea adicional aparece más de una vez; requiere revisión manual.');
+  return { ap, ls, cuentaAdicional };
 }
 
 /** Reparte el monto nuevo en las mismas líneas (misma proporción y tasa). Devuelve las líneas nuevas (mismo orden). */
@@ -51,26 +55,65 @@ function recalcular(ap: any, ls: any[], nuevo: number, dec: number) {
   return { nuevas, totalVes: redondear(Math.abs(sv), dec), totalUsd: redondear(Math.abs(su), dec), antes: Math.abs(viejo) };
 }
 
-export async function previa(q: Q, empresaId: number, a: Acceso, idRegistro: string, nuevo: number) {
+/** Recalcula apartados con una línea adicional independiente (p. ej. Retenciones HCM). */
+function recalcularCompuesto(ap: any, ls: any[], cuentaAdicional: string, nuevoGasto: number, nuevoAdicional: number, dec: number) {
+  const usd = String(ap.moneda).toUpperCase() === 'USD';
+  const base = (l: any) => usd ? num(l.d_usd) - num(l.c_usd) : num(l.d_ves) - num(l.c_ves);
+  const adicional = ls.find(l => l.cuenta === cuentaAdicional);
+  const contra = ls.find(l => esBalance(l.cuenta) && l.cuenta !== cuentaAdicional);
+  const distOriginal = ls.filter(l => !esBalance(l.cuenta));
+  if (!adicional) throw new Error('No se encontró la línea de retenciones ' + cuentaAdicional + ' en el apartado. No se puede modificar sin reconstruir su asiento original.');
+  if (!contra || !distOriginal.length) throw new Error('La estructura del apartado compuesto está incompleta.');
+  if (!(nuevoGasto > 0) || nuevoAdicional < 0) throw new Error('El gasto debe ser mayor que cero y las retenciones no pueden ser negativas.');
+  const viejoGasto = distOriginal.reduce((s,l)=>s+base(l),0);
+  if (Math.abs(viejoGasto) < 0.0000001) throw new Error('El gasto original es cero; no se puede redistribuir.');
+  const signoGasto = Math.sign(viejoGasto), objetivo = signoGasto * Math.abs(nuevoGasto), factor = objetivo / viejoGasto;
+  const nuevas = ls.map(l => ({ ...l, d_ves:num(l.d_ves), d_usd:num(l.d_usd), c_ves:num(l.c_ves), c_usd:num(l.c_usd), tasa:num(l.tasa) }));
+  const dist = nuevas.filter(l => !esBalance(l.cuenta));
+  let acum = 0;
+  dist.forEach((l,i)=>{
+    const b = i === dist.length-1 ? redondear(objetivo-acum,dec) : redondear(base(l)*factor,dec); acum += b;
+    const t = l.tasa || num(ap.tasa) || (usd ? Math.abs((num(l.d_ves)-num(l.c_ves))/(base(l)||1)) : Math.abs(base(l)/((num(l.d_usd)-num(l.c_usd))||1)));
+    const otra = usd ? redondear(Math.abs(b)*t,dec) : redondear(Math.abs(b)/t,dec), deb=b>=0;
+    if(usd){l.d_usd=deb?Math.abs(b):0;l.c_usd=deb?0:Math.abs(b);l.d_ves=deb?otra:0;l.c_ves=deb?0:otra;}
+    else {l.d_ves=deb?Math.abs(b):0;l.c_ves=deb?0:Math.abs(b);l.d_usd=deb?otra:0;l.c_usd=deb?0:otra;}
+    l.tasa=t;
+  });
+  const ad = nuevas.find(l=>l.cuenta===cuentaAdicional)!;
+  const adSign = Math.sign(base(ad)) || 1, adBase = adSign * nuevoAdicional;
+  const adTasa = ad.tasa || num(ap.tasa) || (usd ? Math.abs((num(ad.d_ves)-num(ad.c_ves))/(base(ad)||1)) : Math.abs(base(ad)/((num(ad.d_usd)-num(ad.c_usd))||1)));
+  const adOtra = usd ? redondear(Math.abs(adBase)*adTasa,dec) : redondear(Math.abs(adBase)/adTasa,dec), adDeb=adBase>=0;
+  if(usd){ad.d_usd=adDeb?Math.abs(adBase):0;ad.c_usd=adDeb?0:Math.abs(adBase);ad.d_ves=adDeb?adOtra:0;ad.c_ves=adDeb?0:adOtra;}
+  else {ad.d_ves=adDeb?Math.abs(adBase):0;ad.c_ves=adDeb?0:Math.abs(adBase);ad.d_usd=adDeb?adOtra:0;ad.c_usd=adDeb?0:adOtra;}
+  ad.tasa=adTasa;
+  const sumV = nuevas.filter(l=>!esBalance(l.cuenta) || l.cuenta===cuentaAdicional).reduce((s,l)=>s+l.d_ves-l.c_ves,0);
+  const sumU = nuevas.filter(l=>!esBalance(l.cuenta) || l.cuenta===cuentaAdicional).reduce((s,l)=>s+l.d_usd-l.c_usd,0);
+  const bl=nuevas.find(l=>l.cuenta===contra.cuenta)!, deb=sumV<0;
+  bl.d_ves=deb?redondear(-sumV,dec):0; bl.c_ves=deb?0:redondear(sumV,dec); bl.d_usd=deb?redondear(-sumU,dec):0; bl.c_usd=deb?0:redondear(sumU,dec);
+  const totalV=redondear(Math.abs(sumV),dec), totalU=redondear(Math.abs(sumU),dec);
+  return { nuevas, totalVes:totalV, totalUsd:totalU, antes:Math.abs(viejoGasto)+Math.abs(base(adicional)), gastoAntes:Math.abs(viejoGasto), adicionalAntes:Math.abs(base(adicional)), gastoNuevo:Math.abs(nuevoGasto), adicionalNuevo:Math.abs(nuevoAdicional) };
+}
+
+export async function previa(q: Q, empresaId: number, a: Acceso, idRegistro: string, nuevo: number, nuevoAdicional?: number) {
   exigirConta(a);
   const ctx = await contexto(q, empresaId);
-  const { ap, ls } = await cargar(q, empresaId, idRegistro);
+  const { ap, ls, cuentaAdicional } = await cargar(q, empresaId, idRegistro);
   if (!(num(nuevo) > 0)) throw new Error('Escriba el monto nuevo (mayor que 0). Para dejarlo en 0, libérelo.');
-  const r = recalcular(ap, ls, num(nuevo), ctx.dec);
+  const r = cuentaAdicional ? recalcularCompuesto(ap, ls, cuentaAdicional, num(nuevo), num(nuevoAdicional), ctx.dec) : recalcular(ap, ls, num(nuevo), ctx.dec);
   const [s] = ap.asiento_id ? await q('SELECT numero FROM asientos WHERE id = $1', [ap.asiento_id]) : [null];
-  return { idRegistro, codigo: ap.codigo, ref: ap.referencia, moneda: ap.moneda, periodo: ap.periodo, asiento: s?.numero || '(carga inicial)', antes: r.antes, nuevo: num(nuevo),
+  return { idRegistro, codigo: ap.codigo, ref: ap.referencia, moneda: ap.moneda, periodo: ap.periodo, asiento: s?.numero || '(carga inicial)', antes: r.antes, nuevo: num(nuevo), compuesto: !!cuentaAdicional, cuentaAdicional, gastoAntes: (r as any).gastoAntes, adicionalAntes: (r as any).adicionalAntes, gastoNuevo: (r as any).gastoNuevo, adicionalNuevo: (r as any).adicionalNuevo,
     lineas: r.nuevas.map((l, i) => ({ cuenta: l.cuenta, cc: l.cc, antesUsd: num(ls[i].d_usd) - num(ls[i].c_usd), antesVes: num(ls[i].d_ves) - num(ls[i].c_ves), usd: l.d_usd - l.c_usd, ves: l.d_ves - l.c_ves })),
     puedeDiario: !!ap.asiento_id };
 }
 
-export async function aplicar(q: Q, empresaId: number, a: Acceso, idRegistro: string, nuevo: number, modo: string, motivo: string) {
+export async function aplicar(q: Q, empresaId: number, a: Acceso, idRegistro: string, nuevo: number, nuevoAdicional: number | undefined, modo: string, motivo: string) {
   exigirConta(a);
   if (!String(motivo || '').trim()) throw new Error('Escriba el motivo (ej. decisión de gerencia, quién lo aprobó).');
   const ctx = await contexto(q, empresaId);
-  const { ap, ls } = await cargar(q, empresaId, idRegistro);
+  const { ap, ls, cuentaAdicional } = await cargar(q, empresaId, idRegistro);
   if (!(num(nuevo) > 0)) throw new Error('Escriba el monto nuevo (mayor que 0).');
-  const r = recalcular(ap, ls, num(nuevo), ctx.dec);
-  if (Math.abs(r.antes - num(nuevo)) < 0.00005) throw new Error('El monto nuevo es igual al actual.');
+  const r = cuentaAdicional ? recalcularCompuesto(ap, ls, cuentaAdicional, num(nuevo), num(nuevoAdicional), ctx.dec) : recalcular(ap, ls, num(nuevo), ctx.dec);
+  if (cuentaAdicional ? (Math.abs((r as any).gastoAntes - num(nuevo)) < 0.00005 && Math.abs((r as any).adicionalAntes - num(nuevoAdicional)) < 0.00005) : Math.abs(r.antes - num(nuevo)) < 0.00005) throw new Error('Los montos nuevos son iguales a los actuales.' );
   const lineasAntes = ls.map(l => ({ id: l.id, d_ves: num(l.d_ves), d_usd: num(l.d_usd), c_ves: num(l.c_ves), c_usd: num(l.c_usd), tasa: l.tasa }));
   let asientoId: number | null = null, numero = '';
   if (modo === 'MAYOR') {
@@ -90,13 +133,14 @@ export async function aplicar(q: Q, empresaId: number, a: Acceso, idRegistro: st
   } else throw new Error('Elija cómo se corrige en SFL.');
   for (const l of r.nuevas) await q('UPDATE lineas SET d_ves = $2, d_usd = $3, c_ves = $4, c_usd = $5, tasa = $6 WHERE id = $1', [l.id, l.d_ves, l.d_usd, l.c_ves, l.c_usd, l.tasa || null]);
   const mon = String(ap.moneda).toUpperCase() === 'USD' ? '$' : 'Bs';
-  const nota = `${new Date().toISOString().slice(0, 10)} monto ${mon} ${r.antes.toFixed(2)} → ${num(nuevo).toFixed(2)} (${modo === 'MAYOR' ? 'reverso y nuevo asiento ' + numero : 'corregido en el diario, asiento ' + numero}): ${String(motivo).trim()}`;
+  const nota = `${new Date().toISOString().slice(0, 10)} monto ${mon} ${r.antes.toFixed(2)} → ${(cuentaAdicional ? num(nuevo) + num(nuevoAdicional) : num(nuevo)).toFixed(2)} (${modo === 'MAYOR' ? 'reverso y nuevo asiento ' + numero : 'corregido en el diario, asiento ' + numero}): ${String(motivo).trim()}`;
   await q('UPDATE apartados SET total_ves = $2, total_usd = $3, observaciones = TRIM(BOTH \' | \' FROM observaciones || \' | \' || $4) WHERE id = $1', [ap.id, r.totalVes, r.totalUsd, nota]);
   await q(`INSERT INTO ajustes_apartado (empresa_id, apartado_id, modo, asiento_id, monto_antes, monto_nuevo, lineas_antes, totales_antes, motivo, usuario) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-    [empresaId, ap.id, modo, asientoId, r.antes, num(nuevo), JSON.stringify(lineasAntes), JSON.stringify({ ves: num(ap.total_ves), usd: num(ap.total_usd), obs: ap.observaciones || '' }), String(motivo).trim(), a.email]);
+    [empresaId, ap.id, modo, asientoId, r.antes, (cuentaAdicional ? num(nuevo) + num(nuevoAdicional) : num(nuevo)), JSON.stringify(lineasAntes), JSON.stringify({ ves: num(ap.total_ves), usd: num(ap.total_usd), obs: ap.observaciones || '' }), String(motivo).trim(), a.email]);
   await bitacora(q, empresaId, a.email, 'CAMBIO DE MONTO', `${ap.id_registro} ${ap.codigo} · ${nota}`);
-  return { mensaje: modo === 'MAYOR' ? `Listo: ${ap.codigo} queda en ${mon} ${num(nuevo).toFixed(2)}. Cargador ${numero} (reverso + nuevo monto): descárguelo en Cargadores SFL y súbalo.`
-    : `Listo: ${ap.codigo} queda en ${mon} ${num(nuevo).toFixed(2)}. Corrija a mano el asiento ${numero} en el diario de SFL con estos montos (o descargue de nuevo el cargador ${numero} para comparar).`, asiento: numero };
+  const totalFinal = cuentaAdicional ? num(nuevo) + num(nuevoAdicional) : num(nuevo);
+  return { mensaje: modo === 'MAYOR' ? `Listo: ${ap.codigo} queda en ${mon} ${totalFinal.toFixed(2)}${cuentaAdicional ? ` (gasto ${num(nuevo).toFixed(2)} + retenciones ${num(nuevoAdicional).toFixed(2)})` : ''}. Cargador ${numero} (reverso + nuevo monto): descárguelo en Cargadores SFL y súbalo.`
+    : `Listo: ${ap.codigo} queda en ${mon} ${totalFinal.toFixed(2)}${cuentaAdicional ? ` (gasto ${num(nuevo).toFixed(2)} + retenciones ${num(nuevoAdicional).toFixed(2)})` : ''}. Corrija a mano el asiento ${numero} en el diario de SFL con estos montos (o descargue de nuevo el cargador ${numero} para comparar).`, asiento: numero };
 }
 
 /**
