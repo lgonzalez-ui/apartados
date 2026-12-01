@@ -117,13 +117,17 @@ async function gestionadosDelMes(q: Q, empresaId: number, per: string): Promise<
 
 export async function inicio(q: Q, empresaId: number, a: Acceso) {
   const ctx = await contexto(q, empresaId);
-  const hoyD = ahoraCaracas(), hoy = etiquetaFecha(hoyD), hechos = await gestionadosDelMes(q, empresaId, hoy);
+  // El período de trabajo lo determina «Mes del asiento» en Datos del mes,
+  // no el calendario del servidor. La fecha actual se conserva solo como referencia visual.
+  const hoyD = ahoraCaracas(), hoy = etiquetaFecha(hoyD);
+  const fechaTrabajo = ctx.periodo, perTrabajo = ctx.per;
+  const hechos = await gestionadosDelMes(q, empresaId, perTrabajo);
   const cargas = await q("SELECT area, codigo, monto FROM cargas WHERE empresa_id = $1 AND estado <> 'ANULADO'", [empresaId]);
   const vig = await q("SELECT area, codigo, total_ves, total_usd, liberar FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE'", [empresaId]);
   const areas = AREAS.filter(t => a.areas.indexOf(t.area) >= 0).map(t => {
     const conMonto: Record<string, boolean> = {};
     cargas.filter(c => c.area === t.area && c.monto !== null).forEach(c => { conMonto[c.codigo] = true; });
-    const oblig = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === t.area && esSi(ctx.cat[c]['Activo']) && obligatorioEnMes(ctx.cat[c], hoyD));
+    const oblig = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === t.area && esSi(ctx.cat[c]['Activo']) && obligatorioEnMes(ctx.cat[c], fechaTrabajo));
     const v = vig.filter(x => x.area === t.area);
     return {
       area: t.area, obligatorios: oblig.length, faltan: oblig.filter(c => !hechos[c] && !conMonto[c]).sort(), listos: Object.keys(conMonto).length,
@@ -156,11 +160,11 @@ export async function leerBitacora(q: Q, empresaId: number, a: Acceso, f: { desd
 /* ================================================================ carga por área */
 export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   exigirArea(a, area);
-  const ctx = await contexto(q, empresaId), tab = tabDe(area), hoyD = ahoraCaracas();
+  const ctx = await contexto(q, empresaId), tab = tabDe(area), fechaTrabajo = ctx.periodo;
   const filas = await q('SELECT id, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, monto_adicional, estado FROM cargas WHERE empresa_id = $1 AND area = $2 ORDER BY orden, id', [empresaId, area]);
   const opciones = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])).sort().map(c => {
     const it = ctx.cat[c];
-    return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || '') || ctx.cuentas[String(it['Cuenta gasto/ingreso'] || '').trim()] || '', oblig: obligatorioEnMes(it, hoyD), fijo: esSi(it['Recurrente (fijo)']),
+    return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || '') || ctx.cuentas[String(it['Cuenta gasto/ingreso'] || '').trim()] || '', oblig: obligatorioEnMes(it, fechaTrabajo), fijo: esSi(it['Recurrente (fijo)']),
       regla: reglaDe(it), instr: String(it['Instrucciones'] || ''), cuentaAdicional: String(it['Cuenta línea adicional'] || ''), etiquetaAdicional: String(it['Etiqueta línea adicional'] || 'Retenciones HCM'), acum: esSi(it['Acumula en el ejercicio']), ant: null as number | null, vigente: null as number | null };
   });
   // Referencia para el área: lo apartado el mes anterior (en la moneda del apartado), total y por centro de costo, y el saldo vigente hoy.
@@ -182,7 +186,7 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
     area, porCC: false, nit: tab.nit, conta: a.conta, opciones, perAnt,
     filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4,
       ant: refAnt(f.codigo, f.cc), antTotal: enMon(f.codigo, ant[f.codigo]), vigente: enMon(f.codigo, vig[f.codigo]), acum: esSi(ctx.cat[f.codigo]?.['Acumula en el ejercicio']), nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
-      cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, monto_adicional: f.monto_adicional === null ? '' : num(f.monto_adicional), sugerenciaFijo: f.sugerencia_fijo === null ? null : num(f.sugerencia_fijo), estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], hoyD) })),
+      cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, monto_adicional: f.monto_adicional === null ? '' : num(f.monto_adicional), sugerenciaFijo: f.sugerencia_fijo === null ? null : num(f.sugerencia_fijo), estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], fechaTrabajo) })),
     ccs: ctx.ccs.map(c => c.cc),
     ccsInfo: (tab.porCC || opciones.some(o => o.regla === 4)) ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
     terceros: tab.nit ? Object.keys(ctx.terceros).sort().map(n => ({ nit: n, nombre: ctx.terceros[n] })) : []
@@ -196,7 +200,7 @@ export interface CambioCarga {
 
 export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: string, cambios: CambioCarga[]) {
   exigirArea(a, area);
-  const ctx = await contexto(q, empresaId), tab = tabDe(area), hoyD = ahoraCaracas();
+  const ctx = await contexto(q, empresaId), tab = tabDe(area), fechaTrabajo = ctx.periodo;
   const validos: Record<string, boolean> = {};
   Object.keys(ctx.cat).forEach(c => { if (areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])) validos[c] = true; });
   const actuales: Record<number, any> = {};
@@ -213,7 +217,7 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
         if (!r || r.codigo !== String(c.original || '').trim()) throw new Error('la fila cambió desde que abrió la pantalla. Recargue.');
         const cod = String(v.codigo ?? r.codigo).trim();
         const quita = c.borrar || cod !== r.codigo || String(v.estado || '').toUpperCase() === 'ANULADO';
-        if (quita && !a.conta && obligatorioEnMes(ctx.cat[r.codigo], hoyD) && esSi(ctx.cat[r.codigo]?.['Activo'])) throw new Error('"' + r.codigo + '" es obligatorio este mes. Solo Contabilidad puede quitarlo o anularlo.');
+        if (quita && !a.conta && obligatorioEnMes(ctx.cat[r.codigo], fechaTrabajo) && esSi(ctx.cat[r.codigo]?.['Activo'])) throw new Error('"' + r.codigo + '" es obligatorio este mes. Solo Contabilidad puede quitarlo o anularlo.');
         if (c.borrar) { await q('DELETE FROM cargas WHERE id = $1', [c.id]); hechos++; continue; }
         if (!validos[cod]) throw new Error('"' + cod + '" no es un apartado activo de ' + area + '.');
         validar(ctx, tab, v);
@@ -255,9 +259,14 @@ function validar(ctx: Ctx, tab: { nit: boolean; porCC: boolean }, v: CambioCarga
 /** Coloca en cada área los fijos y obligatorios del mes que falten (no duplica). */
 export async function prepararMes(q: Q, empresaId: number, usuario: string) {
   const ctx = await contexto(q, empresaId);
-  const hoyD = ahoraCaracas(), per = etiquetaFecha(hoyD), hechos = await gestionadosDelMes(q, empresaId, per);
+  // Preparar siempre el período seleccionado en «Datos del mes» (PERIODO).
+  // No usar ahoraCaracas(): al cambiar de mes calendario no debe saltar de período
+  // si Contabilidad todavía está cerrando el mes anterior.
+  const fechaTrabajo = ctx.periodo;
+  const per = ctx.per;
+  const hechos = await gestionadosDelMes(q, empresaId, per);
   // Áreas de gastos fijos: además de los marcados «se repite cada mes», se colocan los que se apartaron el mes anterior.
-  const perAnt = etiquetaFecha(new Date(hoyD.getFullYear(), hoyD.getMonth() - 1, 1));
+  const perAnt = ctx.perAnt;
   const anterior: Record<string, { usd: number; ves: number; fijo: number; cc: Record<string, { monto: number; fijo: number }> }> = {};
   (await q("SELECT codigo, SUM(total_usd) usd, SUM(total_ves) ves FROM apartados WHERE empresa_id = $1 AND periodo = $2 AND estado <> 'ANULADO' GROUP BY codigo", [empresaId, perAnt]))
     .forEach(r => { anterior[r.codigo] = { usd: num(r.usd), ves: num(r.ves), fijo: 0, cc: {} }; });
@@ -291,7 +300,7 @@ export async function prepararMes(q: Q, empresaId: number, usuario: string) {
     for (const cod of Object.keys(ctx.cat).sort()) {
       const it = ctx.cat[cod];
       if (areaDe(it) !== tab.area) continue;
-      const fijo = esSi(it['Recurrente (fijo)']), oblig = obligatorioEnMes(it, hoyD);
+      const fijo = esSi(it['Recurrente (fijo)']), oblig = obligatorioEnMes(it, fechaTrabajo);
       // Fijos/obligatorios que NO se colocan: se informa el motivo para que Contabilidad lo vea.
       if (!esSi(it['Activo']) || ya[cod] || hechos[cod]) {
         if ((fijo || oblig) && !ya[cod]) omitidos.push({ area: tab.area, codigo: cod, tipo: !esSi(it['Activo']) ? 'otro' : 'hecho', motivo: !esSi(it['Activo']) ? 'está inactivo en el catálogo'
@@ -619,9 +628,13 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
   // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la contrapartida, que es la línea de balance de mayor monto.
   // (Ej.: SEG CCS debita una parte a 1.1.4.01.1.015 prepagado y acredita el total a 2.1.2.09.6.900: la cuenta del apartado es la segunda.)
   const ofs = leerOficinas(ctx.cfg.OFICINAS);
-  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos, oc.ofis FROM apartados a
+  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos, oc.ofis, ad.usd AS monto_adicional_usd, ad.ves AS monto_adicional_ves FROM apartados a
     LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' GROUP BY l.cuenta ORDER BY ABS(SUM(l.d_ves - l.c_ves)) + ABS(SUM(l.d_usd - l.c_usd)) DESC, MIN(l.n) LIMIT 1) c ON true
     LEFT JOIN plan_cuentas pc ON pc.empresa_id = a.empresa_id AND pc.cuenta = c.cuenta
+    LEFT JOIN catalogo cat ON cat.empresa_id = a.empresa_id AND cat.codigo = a.codigo
+    LEFT JOIN LATERAL (SELECT ABS(SUM(l.d_usd - l.c_usd)) AS usd, ABS(SUM(l.d_ves - l.c_ves)) AS ves
+      FROM lineas l WHERE l.apartado_id = a.id AND NULLIF(TRIM(cat.datos->>'Cuenta línea adicional'), '') IS NOT NULL
+      AND l.cuenta = TRIM(cat.datos->>'Cuenta línea adicional')) ad ON true
     LEFT JOIN LATERAL (SELECT json_agg(json_build_object('cuenta', g.cuenta, 'usd', g.usd, 'ves', g.ves)) AS gastos FROM (
       SELECT l.cuenta, ABS(SUM(l.d_usd - l.c_usd)) usd, ABS(SUM(l.d_ves - l.c_ves)) ves FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta !~ '^[12]\\.' GROUP BY l.cuenta) g) gs ON true
     LEFT JOIN LATERAL (SELECT json_agg(json_build_object('cc', o.cc, 'usd', o.usd, 'ves', o.ves)) AS ofis FROM (
@@ -639,6 +652,7 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
     filas: filas.filter(r => a.conta || a.areas.indexOf(r.area) >= 0).map(r => {
       const it = ctx.cat[r.codigo];
       return { id: r.id_registro, area: r.area, per: r.periodo, apartado: r.codigo, ref: r.referencia, moneda: r.moneda, ves: num(r.total_ves), usd: num(r.total_usd),
+        cuentaAdicional: String(it?.['Cuenta línea adicional'] || '').trim(), etiquetaAdicional: String(it?.['Etiqueta línea adicional'] || 'Retenciones HCM'), montoAdicionalUsd: num(r.monto_adicional_usd), montoAdicionalVes: num(r.monto_adicional_ves),
         cuenta: r.cta || String(it?.['Cuenta contrapartida'] ?? ''), cuentaNombre: r.cta_nombre || '',
         gastos: (typeof r.gastos === 'string' ? JSON.parse(r.gastos) : r.gastos || []).map((g: any) => ({ cuenta: g.cuenta, nombre: ctx.cuentas[g.cuenta] || '', usd: num(g.usd), ves: num(g.ves) })),
         cuentaCatalogo: String(it?.['Cuenta gasto/ingreso'] ?? '').trim(), ofis: porOfi(r),
