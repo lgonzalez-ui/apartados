@@ -34,3 +34,11 @@ Se incorpora en el catálogo la opción **Registro en doble moneda**. Al activar
 - Transpilación sintáctica de los archivos TypeScript: sin diagnósticos.
 - Prueba aislada del motor: distribución porcentual, captura por centro de costo y reversión mantienen ambos importes exactos.
 - No se pudo ejecutar `npm ci` ni completar `npm run build` en este entorno; por tanto, esta versión no se declara compilada integralmente ni validada contra Neon/SFL real.
+
+
+### Corrección 51.1 — recurrencia mensual en doble moneda
+
+- Se permite mantener activada la opción «Se repite cada mes» en conceptos de doble moneda.
+- Esa opción controla que el concepto aparezca al preparar cada mes; no significa que tenga un monto fijo.
+- Se mantiene la restricción para «Monto fijo» cuando contiene un importe y para «Acumula en el ejercicio».
+- No se modifican los importes duales, la distribución ni la generación del asiento.

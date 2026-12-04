@@ -99,7 +99,7 @@ function normalizar(d: Fila, ctx: Ctx): Fila {
   if (o['Cuenta línea adicional'] && !ctx.cuentas[o['Cuenta línea adicional']]) throw new Error('La cuenta de la línea adicional no existe en el plan de cuentas.');
   if (o['Cuenta línea adicional'] && o['Tipo'] !== 'GASTO') throw new Error('La línea adicional solo está disponible para apartados de tipo GASTO.');
   if (o['Registro doble moneda'] === 'SI' && o['Cuenta línea adicional']) throw new Error('El registro en doble moneda no se combina con líneas adicionales en esta versión.');
-  if (o['Registro doble moneda'] === 'SI' && (o['Monto fijo'] !== '' || o['Recurrente (fijo)'] === 'SI' || o['Acumula en el ejercicio'] === 'SI')) throw new Error('El registro en doble moneda requiere importes independientes recibidos cada mes; no admite monto fijo ni acumulación automática.');
+  if (o['Registro doble moneda'] === 'SI' && (o['Monto fijo'] !== '' || o['Acumula en el ejercicio'] === 'SI')) throw new Error('El registro en doble moneda requiere importes independientes recibidos cada mes; no admite monto fijo ni acumulación automática. La opción «Se repite cada mes» sí puede permanecer activada.');
   return o;
 }
 
