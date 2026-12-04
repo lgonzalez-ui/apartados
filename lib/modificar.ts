@@ -24,6 +24,7 @@ async function cargar(q: Q, empresaId: number, idRegistro: string) {
   const ls = await q('SELECT id, n, nit, cc, cuenta, descripcion, fuente, referencia, d_ves, d_usd, c_ves, c_usd, tasa FROM lineas WHERE apartado_id = $1 ORDER BY n', [ap.id]);
   const ctx = await contexto(q, empresaId);
   const cuentaAdicional = String(ctx.cat[ap.codigo]?.['Cuenta línea adicional'] || '').trim();
+  if (String(ctx.cat[ap.codigo]?.['Registro doble moneda'] || '').toUpperCase() === 'SI') throw new Error(idRegistro + ': este apartado está configurado en doble moneda. La modificación conjunta de Bs y USD debe realizarse mediante un ajuste específico; no use el modificador de una sola moneda.');
   const balances = ls.filter(l => esBalance(l.cuenta) && l.cuenta !== cuentaAdicional);
   if (balances.length !== 1) throw new Error(idRegistro + ': no se identifica una única cuenta de contrapartida; ajústelo a mano.');
   if (cuentaAdicional && ls.filter(l => l.cuenta === cuentaAdicional).length > 1) throw new Error(idRegistro + ': la línea adicional aparece más de una vez; requiere revisión manual.');

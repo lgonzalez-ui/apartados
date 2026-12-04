@@ -98,6 +98,8 @@ CREATE TABLE IF NOT EXISTS cargas (
 CREATE INDEX IF NOT EXISTS cargas_emp_area ON cargas (empresa_id, area);
 ALTER TABLE cargas ADD COLUMN IF NOT EXISTS sugerencia_fijo numeric;
 ALTER TABLE cargas ADD COLUMN IF NOT EXISTS monto_adicional numeric;
+ALTER TABLE cargas ADD COLUMN IF NOT EXISTS monto_ves numeric;
+ALTER TABLE cargas ADD COLUMN IF NOT EXISTS monto_usd numeric;
 
 
 -- Trazabilidad de sugerencias mensuales: separa componente variable y fijo
@@ -226,6 +228,8 @@ CREATE TABLE IF NOT EXISTS historial_cargas (
 );
 CREATE INDEX IF NOT EXISTS historial_emp_per ON historial_cargas (empresa_id, periodo);
 ALTER TABLE historial_cargas ADD COLUMN IF NOT EXISTS sugerencia_fijo numeric;
+ALTER TABLE historial_cargas ADD COLUMN IF NOT EXISTS monto_ves numeric;
+ALTER TABLE historial_cargas ADD COLUMN IF NOT EXISTS monto_usd numeric;
 
 CREATE TABLE IF NOT EXISTS bitacora (
   id          serial PRIMARY KEY,

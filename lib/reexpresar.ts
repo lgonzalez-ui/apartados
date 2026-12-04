@@ -18,8 +18,9 @@ async function plan(q: Q, empresaId: number) {
   const ctx = await contexto(q, empresaId);
   const aps = await q(`SELECT a.id, a.id_registro, a.codigo, a.referencia, a.moneda, a.clase, a.tasa, a.total_ves, a.total_usd, a.asiento_id, s.numero
     FROM apartados a JOIN asientos s ON s.id = a.asiento_id
+    JOIN catalogo c ON c.empresa_id = a.empresa_id AND c.codigo = a.codigo
     WHERE a.empresa_id = $1 AND a.periodo = $2 AND a.estado = 'VIGENTE' AND NOT a.liberar AND a.lib_asiento_id IS NULL
-      AND a.codigo NOT LIKE 'RECUP %' AND s.tipo = 'APARTADO' AND s.anulado_en IS NULL ORDER BY a.id_registro`, [empresaId, ctx.per]);
+      AND COALESCE(c.datos->>'Registro doble moneda', 'NO') <> 'SI' AND a.codigo NOT LIKE 'RECUP %' AND s.tipo = 'APARTADO' AND s.anulado_en IS NULL ORDER BY a.id_registro`, [empresaId, ctx.per]);
   const avisos: string[] = [], filas: any[] = [];
   if (!(ctx.tasaBcv > 0) || !(ctx.tasaCorp > 0)) avisos.push('Faltan las tasas de cierre del mes (BCV y corporativa) en Datos del mes.');
   for (const a of aps) {
