@@ -170,3 +170,7 @@ En **Apartados vigentes** se incorpora un resumen interactivo de antigüedad, ca
 - 3 o más meses
 
 Cada tarjeta muestra cantidad de apartados y saldos en USD y Bs. Al seleccionarla, filtra la tabla sin perder los demás filtros activos (casa, área, período, moneda, tipo, cuenta y búsqueda). La tabla también muestra la antigüedad individual. El filtro es solo de consulta: no modifica estados, importes ni liberaciones.
+
+## Versión 51: registro independiente en Bs y USD
+
+Consulte `CAMBIOS_VERSION_51.md`. La opción se activa por concepto desde Catálogo → Registro en doble moneda. Al activarla, la pantalla de carga presenta campos separados para Bs y USD; ambos importes se distribuyen de forma independiente con los mismos porcentajes y se conservan en el gasto, la contrapartida y la liberación. SFL mantiene la responsabilidad de revalorizar el pasivo.

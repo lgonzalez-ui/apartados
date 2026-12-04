@@ -316,6 +316,9 @@ function pintarCarga() {
     cols.forEach(([c]) => {
       const v = ch[c];
       if (c === 'monto') {
+        if (op.dobleMoneda) {
+          r += `<td><div class="muted" style="font-size:11px">Bs</div><input class="monto" inputmode="decimal" value="${ch.monto_ves === '' || ch.monto_ves == null ? '' : esc(fmtIn(ch.monto_ves))}" data-k="${k}" data-c="monto_ves" placeholder="Importe Bs"><div class="muted" style="font-size:11px;margin-top:4px">USD</div><input class="monto" inputmode="decimal" value="${ch.monto_usd === '' || ch.monto_usd == null ? '' : esc(fmtIn(ch.monto_usd))}" data-k="${k}" data-c="monto_usd" placeholder="Importe USD"></td>`; return;
+        }
         const primera = d.filas.find(x => x.codigo === ch.codigo);
         const esPrimera = nuevo ? !primera : (primera && primera.id === f.id);
         const ccAd = op.cuentaAdicional && esPrimera ? `<div style="margin-top:5px"><label class="muted" title="Línea única; no se distribuye por centro de costo">${esc(op.etiquetaAdicional || 'Retenciones HCM')} · ${esc(op.cuentaAdicional)}</label><input class="monto" inputmode="decimal" value="${f.monto_adicional === '' || f.monto_adicional == null ? '' : esc(fmtIn(f.monto_adicional))}" data-k="${k}" data-c="monto_adicional" placeholder="Monto único USD"></div>` : '';
@@ -327,7 +330,7 @@ function pintarCarga() {
       else if (c === 'observaciones') r += `<td><textarea class="obs" rows="2" data-k="${k}" data-c="${c}" title="${esc(v)}">${esc(v)}</textarea></td>`;
       else r += `<td><input value="${esc(v)}" data-k="${k}" data-c="${c}"></td>`;
     });
-    return r + `<td class="muted">${esc(op.moneda || '')}</td><td>${lock ? '' : `<button class="btn sm" title="Quitar" data-quitar="${k}">✕</button>`}</td></tr>`;
+    return r + `<td class="muted">${esc(op.dobleMoneda ? 'Bs + USD' : op.moneda || '')}</td><td>${lock ? '' : `<button class="btn sm" title="Quitar" data-quitar="${k}">✕</button>`}</td></tr>`;
   };
   // Agrupado por apartado: encabezado con instrucciones y subtotal; los centros en el orden de la tabla de centros.
   const grupoCC = (filas, cols) => {
@@ -335,12 +338,14 @@ function pintarCarga() {
     let h = '';
     [...new Set(filas.map(f => f.codigo))].forEach(cod => {
       const op = opts.find(o => o.cod === cod) || {}, fs = d.filas.filter(f => f.codigo === cod).sort((a, b) => ordenCC(a.cc) - ordenCC(b.cc));
-      const totGasto = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : (c.monto !== undefined ? c.monto : f.monto); });
+      const totGasto = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : Number(c.monto !== undefined ? c.monto : f.monto || 0); });
+      const totVES = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : Number(c.monto_ves !== undefined ? c.monto_ves : f.monto_ves || 0); });
+      const totUSD = sum(fs, f => { const c = S.cambios['r' + f.id] || {}; return c._borrar ? 0 : Number(c.monto_usd !== undefined ? c.monto_usd : f.monto_usd || 0); });
       const f0 = fs[0] || {}, c0 = S.cambios['r' + (f0.id || '')] || {};
       const ret = c0.monto_adicional !== undefined ? Number(c0.monto_adicional || 0) : Number(f0.monto_adicional || 0); const tot = totGasto + ret;
       const instr = op.instr || `Escriba en ${op.moneda === 'VES' ? 'bolívares' : 'dólares'} el monto de cada centro de costo. Deje en blanco los que no apliquen (no se toman en cuenta). Si una parte va a otra cuenta, escríbala en «Cuenta (opcional)». Al terminar pulse Guardar.`;
       const sm = op.moneda === 'VES' ? 'Bs ' : '$ ';
-      h += `<tr class="grupo"><td colspan="${cols.length + 4}"><b>${esc(cod)}</b> <span class="muted">${esc(op.moneda === 'VES' ? 'Bs' : '$')} · gasto ${fmt(totGasto)}${op.cuentaAdicional ? ` + ${esc(op.etiquetaAdicional || 'Retenciones HCM')} ${fmt(ret)} = total ${fmt(tot)}` : ` · total ${fmt(tot)}`}${f0.antTotal != null ? ` · en ${esc(d.perAnt)}: ${sm}${fmt(f0.antTotal)}` : ''}${f0.vigente != null && Math.abs((f0.vigente || 0) - (f0.antTotal || 0)) >= 0.005 ? ` · vigente hoy ${sm}${fmt(f0.vigente)}` : ''}</span><div class="instr">${esc(instr)}</div></td></tr>`;
+      h += `<tr class="grupo"><td colspan="${cols.length + 4}"><b>${esc(cod)}</b> <span class="muted">${op.dobleMoneda ? 'Doble moneda · gasto Bs ' + fmt(totVES) + ' / USD ' + fmt(totUSD) : esc(op.moneda === 'VES' ? 'Bs' : '$') + ' · gasto ' + fmt(totGasto)}${op.cuentaAdicional ? ` + ${esc(op.etiquetaAdicional || 'Retenciones HCM')} ${fmt(ret)} = total ${fmt(tot)}` : ` · total ${fmt(tot)}`}${f0.antTotal != null ? ` · en ${esc(d.perAnt)}: ${sm}${fmt(f0.antTotal)}` : ''}${f0.vigente != null && Math.abs((f0.vigente || 0) - (f0.antTotal || 0)) >= 0.005 ? ` · vigente hoy ${sm}${fmt(f0.vigente)}` : ''}</span><div class="instr">${esc(instr)}</div></td></tr>`;
       fs.forEach(f => h += fila(f, 'r' + f.id, false, cols));
     });
     return h;
@@ -369,7 +374,7 @@ function pintarCarga() {
 }
 function editar(el) {
   const k = el.dataset.k, c = el.dataset.c; let v = el.value;
-  if (c === 'monto') { const n = parseNum(v); if (isNaN(n)) { msg('Monto inválido: ' + v, 'err'); el.focus(); return; } v = n; }
+  if (c === 'monto' || c === 'monto_ves' || c === 'monto_usd') { const n = parseNum(v); if (isNaN(n)) { msg('Monto inválido: ' + v, 'err'); el.focus(); return; } v = n; }
   if (k[0] === 'n') S.nuevos[+k.slice(1)][c] = v; else (S.cambios[k] = S.cambios[k] || {})[c] = v;
   el.closest('tr').classList.add('dirty'); barraCarga();
   if (c === 'codigo' && k[0] === 'n') pintarCarga();   // muestra lo apartado el mes anterior del apartado elegido
@@ -386,7 +391,7 @@ function cambiarCarga(emp, area) {
 }
 function barraCarga() {
   const n = Object.keys(S.cambios).length + S.nuevos.filter(x => x.codigo).length;
-  const total = sum(S.carga.filas, f => { const c = S.cambios['r' + f.id] || {}; if (c._borrar) return 0; return Number(c.monto !== undefined ? c.monto || 0 : f.monto || 0) + Number(c.monto_adicional !== undefined ? c.monto_adicional || 0 : f.monto_adicional || 0); }) + sum(S.nuevos, f => Number(f.monto || 0) + Number(f.monto_adicional || 0));
+  const total = sum(S.carga.filas, f => { const c = S.cambios['r' + f.id] || {}; if (c._borrar) return 0; return Number(c.monto !== undefined ? c.monto || 0 : f.monto || 0) + Number(c.monto_ves !== undefined ? c.monto_ves || 0 : f.monto_ves || 0) + Number(c.monto_usd !== undefined ? c.monto_usd || 0 : f.monto_usd || 0) + Number(c.monto_adicional !== undefined ? c.monto_adicional || 0 : f.monto_adicional || 0); }) + sum(S.nuevos, f => Number(f.monto || 0) + Number(f.monto_ves || 0) + Number(f.monto_usd || 0) + Number(f.monto_adicional || 0));
   const bar = $('#bar'); bar.style.display = 'flex';
   // Se arma una sola vez: si se reconstruye al perder el foco un campo, el clic en "Guardar" se pierde.
   if (bar.dataset.modo !== 'carga') {
@@ -999,6 +1004,7 @@ function editorItem() {
       <div class="kv"><label>Moneda</label>${opt('Moneda', ['USD', 'VES'], ['$ (dólares)', 'Bs (bolívares)'])}</div>
       <div class="kv"><label>Tasa</label>${opt('Tasa', ['', 'CORPORATIVA', 'BCV'], [`Automática (${String(d['Moneda']).toUpperCase() === 'VES' ? 'corporativa' : 'BCV'})`, 'Corporativa', 'BCV'])}</div>
       <div class="kv"><label>Monto fijo</label>${inp('Monto fijo', 'vacío si varía cada mes', 'type="number" step="0.01" min="0" style="max-width:160px"')}</div>
+      <div class="kv"><label>Registro en doble moneda</label><label class="chk"><input type="checkbox" data-k="Registro doble moneda" ${String(d['Registro doble moneda']).toUpperCase() === 'SI' ? 'checked' : ''}> Recibir importes independientes en Bs y USD; no convertirlos. SFL revaloriza el pasivo</label></div>
       <div class="kv"><label>Se repite cada mes</label><label class="chk"><input type="checkbox" data-k="Recurrente (fijo)" ${String(d['Recurrente (fijo)']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí, es fijo</label></div>
       <div class="kv"><label>Acumula en el ejercicio</label><label class="chk"><input type="checkbox" data-k="Acumula en el ejercicio" ${String(d['Acumula en el ejercicio']).toUpperCase() === 'SI' ? 'checked' : ''}> Sí: cada mes se reversa lo apartado del ejercicio y se aparta el acumulado (ej. auditoría)</label></div>
       <div class="kv"><label>Obligatorio</label><select data-k="Obligatorio">${oblig.map(v => `<option ${v === obv ? 'selected' : ''}>${v}</option>`).join('')}${oblig.indexOf(obv) < 0 ? `<option selected>${esc(obv)}</option>` : ''}</select></div>
@@ -1060,7 +1066,7 @@ function ligarCat() {
   }
   $('#bNuevoIt').onclick = () => {
     if (D.catEd && D.catEd.sucio && !confirm('Hay cambios sin guardar. ¿Continuar?')) return;
-    D.catRapido = null; D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': '', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
+    D.catRapido = null; D.catSel = ''; D.catEd = { datos: { 'Área': D.catArea || D.cat.areas[0], 'Tipo': 'GASTO', 'Moneda': 'USD', 'Tasa': '', 'Regla distribución': '3', '% Logística': 75, 'Código distribución': 'HC_SIN_LOG', 'Activo': 'SI', 'Obligatorio': 'NO', 'Liberación': 'MANUAL', 'Recurrente (fijo)': 'NO', 'Registro doble moneda': 'NO', 'Cuenta contrapartida': '2.1.2.09.6.900' }, anterior: '', nuevo: true, sucio: true };
     D.catPrev = null; repintar(); simular(); const i = v.querySelector('[data-k="Código"]'); if (i) i.focus();
   };
   if (!D.catEd) return;

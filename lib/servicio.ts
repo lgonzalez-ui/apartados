@@ -161,11 +161,11 @@ export async function leerBitacora(q: Q, empresaId: number, a: Acceso, f: { desd
 export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   exigirArea(a, area);
   const ctx = await contexto(q, empresaId), tab = tabDe(area), fechaTrabajo = ctx.periodo;
-  const filas = await q('SELECT id, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, monto_adicional, estado FROM cargas WHERE empresa_id = $1 AND area = $2 ORDER BY orden, id', [empresaId, area]);
+  const filas = await q('SELECT id, codigo, cc, nit, monto, monto_ves, monto_usd, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, monto_adicional, estado FROM cargas WHERE empresa_id = $1 AND area = $2 ORDER BY orden, id', [empresaId, area]);
   const opciones = Object.keys(ctx.cat).filter(c => areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])).sort().map(c => {
     const it = ctx.cat[c];
     return { cod: c, moneda: String(it['Moneda'] || ''), cuenta: String(it['Descripción cuenta'] || '') || ctx.cuentas[String(it['Cuenta gasto/ingreso'] || '').trim()] || '', oblig: obligatorioEnMes(it, fechaTrabajo), fijo: esSi(it['Recurrente (fijo)']),
-      regla: reglaDe(it), instr: String(it['Instrucciones'] || ''), cuentaAdicional: String(it['Cuenta línea adicional'] || ''), etiquetaAdicional: String(it['Etiqueta línea adicional'] || 'Retenciones HCM'), acum: esSi(it['Acumula en el ejercicio']), ant: null as number | null, vigente: null as number | null };
+      dobleMoneda: esSi(it['Registro doble moneda']), regla: reglaDe(it), instr: String(it['Instrucciones'] || ''), cuentaAdicional: String(it['Cuenta línea adicional'] || ''), etiquetaAdicional: String(it['Etiqueta línea adicional'] || 'Retenciones HCM'), acum: esSi(it['Acumula en el ejercicio']), ant: null as number | null, vigente: null as number | null };
   });
   // Referencia para el área: lo apartado el mes anterior (en la moneda del apartado), total y por centro de costo, y el saldo vigente hoy.
   const perAnt = ctx.perAnt, cods = [...new Set(filas.map(f => f.codigo).concat(opciones.map(o => o.cod)))];
@@ -185,7 +185,7 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   return {
     area, porCC: false, nit: tab.nit, conta: a.conta, opciones, perAnt,
     filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4,
-      ant: refAnt(f.codigo, f.cc), antTotal: enMon(f.codigo, ant[f.codigo]), vigente: enMon(f.codigo, vig[f.codigo]), acum: esSi(ctx.cat[f.codigo]?.['Acumula en el ejercicio']), nit: f.nit, monto: f.monto === null ? '' : num(f.monto), ref_manual: f.ref_manual,
+      ant: refAnt(f.codigo, f.cc), antTotal: enMon(f.codigo, ant[f.codigo]), vigente: enMon(f.codigo, vig[f.codigo]), acum: esSi(ctx.cat[f.codigo]?.['Acumula en el ejercicio']), nit: f.nit, monto: f.monto === null ? '' : num(f.monto), monto_ves: f.monto_ves === null ? '' : num(f.monto_ves), monto_usd: f.monto_usd === null ? '' : num(f.monto_usd), ref_manual: f.ref_manual,
       cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, monto_adicional: f.monto_adicional === null ? '' : num(f.monto_adicional), sugerenciaFijo: f.sugerencia_fijo === null ? null : num(f.sugerencia_fijo), estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], fechaTrabajo) })),
     ccs: ctx.ccs.map(c => c.cc),
     ccsInfo: (tab.porCC || opciones.some(o => o.regla === 4)) ? (await q('SELECT cc, descripcion, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId])).map(c => ({ cc: c.cc, nombre: c.descripcion, participa: !!c.participa })) : [],
@@ -195,7 +195,7 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
 
 export interface CambioCarga {
   id: number | null; original?: string; borrar?: boolean;
-  valores: Partial<{ codigo: string; cc: string; nit: string; monto: number | string | null; ref_manual: string; cuenta_manual: string; observaciones: string; monto_adicional: number | string | null; estado: string }>;
+  valores: Partial<{ codigo: string; cc: string; nit: string; monto: number | string | null; monto_ves: number | string | null; monto_usd: number | string | null; ref_manual: string; cuenta_manual: string; observaciones: string; monto_adicional: number | string | null; estado: string }>;
 }
 
 export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: string, cambios: CambioCarga[]) {
@@ -227,6 +227,8 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
         if (v.cc !== undefined) poner('cc', String(v.cc).trim());
         if (v.nit !== undefined) poner('nit', String(v.nit).trim().toUpperCase());
         if (v.monto !== undefined) poner('monto', monto(v.monto));
+        if (v.monto_ves !== undefined) poner('monto_ves', monto(v.monto_ves));
+        if (v.monto_usd !== undefined) poner('monto_usd', monto(v.monto_usd));
         if (v.ref_manual !== undefined) poner('ref_manual', String(v.ref_manual).trim());
         if (v.cuenta_manual !== undefined) poner('cuenta_manual', String(v.cuenta_manual).trim());
         if (v.observaciones !== undefined) poner('observaciones', String(v.observaciones).trim());
@@ -240,10 +242,10 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
         if (!cod) continue;
         if (!validos[cod]) throw new Error('"' + cod + '" no es un apartado activo de ' + area + '.');
         validar(ctx, tab, v);
-        await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, monto_adicional, estado, orden, actualizado_por)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+        await q(`INSERT INTO cargas (empresa_id, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, monto_adicional, monto_ves, monto_usd, estado, orden, actualizado_por)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
           [empresaId, area, cod, String(v.cc || '').trim(), String(v.nit || '').trim().toUpperCase(), monto(v.monto), String(v.ref_manual || '').trim(),
-            String(v.cuenta_manual || '').trim(), String(v.observaciones || '').trim(), monto(v.monto_adicional), String(v.estado || '').toUpperCase() === 'ANULADO' ? 'ANULADO' : 'PENDIENTE', orden++, a.email]);
+            String(v.cuenta_manual || '').trim(), String(v.observaciones || '').trim(), monto(v.monto_adicional), monto(v.monto_ves), monto(v.monto_usd), String(v.estado || '').toUpperCase() === 'ANULADO' ? 'ANULADO' : 'PENDIENTE', orden++, a.email]);
         hechos++;
       }
     } catch (e: any) { errores.push('Línea ' + (i + 1) + ': ' + e.message); }
@@ -411,11 +413,11 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
     const esCC = (r: any) => !!ctx.cat[r.codigo] && reglaDe(ctx.cat[r.codigo]) === 4;
     let pend = filas.filter(r => r.estado !== 'ANULADO');
     const conMonto: Record<string, boolean> = {};
-    const tieneMonto = (r: any) => (r.monto !== null && num(r.monto) !== 0) || (r.monto_adicional !== null && num(r.monto_adicional) !== 0);   // los centros en blanco o en 0 no se toman en cuenta
+    const tieneMonto = (r: any) => (r.monto !== null && num(r.monto) !== 0) || (r.monto_adicional !== null && num(r.monto_adicional) !== 0) || num(r.monto_ves) !== 0 || num(r.monto_usd) !== 0;   // los centros en blanco o en 0 no se toman en cuenta
     pend.forEach(r => { if (esCC(r) && tieneMonto(r)) conMonto[r.codigo] = true; });
     pend = pend.filter(r => {
       if (esCC(r)) { if (!conMonto[r.codigo]) { if (sinMonto.indexOf(r.codigo) < 0) sinMonto.push(r.codigo); return false; } return tieneMonto(r); }
-      if (r.monto === null && !(num(r.monto_adicional) > 0)) { sinMonto.push(r.codigo); return false; } return true;
+      if (r.monto === null && !(num(r.monto_adicional) > 0) && !(num(r.monto_ves) > 0 || num(r.monto_usd) > 0)) { sinMonto.push(r.codigo); return false; } return true;
     });
     const grupos: { id: string; filas: any[]; cc: boolean }[] = [];
     const porCod: Record<string, { id: string; filas: any[]; cc: boolean }> = {};
@@ -431,7 +433,8 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
         const r4 = reglaDe(it) === 4;
         if (areaDe(it) !== tab.area) throw new Error('es del área ' + areaDe(it) + '.');
         const r0 = g.filas[0];
-        const detalle = g.cc ? g.filas.filter(r => r.monto !== null && num(r.monto) !== 0).map(r => ({ cc: String(r.cc || '').trim(), cuenta: String(r.cuenta_manual || '').trim(), monto: num(r.monto) })) : null;
+        const doble = esSi(it['Registro doble moneda']);
+        const detalle = g.cc ? g.filas.filter(r => doble ? (num(r.monto_ves) !== 0 || num(r.monto_usd) !== 0) : r.monto !== null && num(r.monto) !== 0).map(r => ({ cc: String(r.cc || '').trim(), cuenta: String(r.cuenta_manual || '').trim(), monto: num(r.monto), montoVES: num(r.monto_ves), montoUSD: num(r.monto_usd) })) : null;
         const cuentaAdicional = String(it['Cuenta línea adicional'] || '').trim();
         const montoAdicional = num(r0.monto_adicional);
         if (montoAdicional > 0 && !cuentaAdicional) throw new Error('hay un monto adicional pero el catálogo no tiene configurada la cuenta de esa línea.');
@@ -441,7 +444,7 @@ export async function procesarCarga(q: Q, ctx: Ctx) {
           if (!nit) throw new Error('falta el NIT del proveedor.');
           if (!ctx.terceros[nit]) throw new Error('el NIT ' + nit + ' no está en Terceros.');
         }
-        let ap = construirApartado(ctx, it, { monto: num(r0.monto), refManual: r0.ref_manual, nitManual: nit }, detalle, { cuenta: cuentaAdicional, monto: montoAdicional, descripcion: String(it['Etiqueta línea adicional'] || 'Retenciones HCM') }) as ApCarga;
+        let ap = construirApartado(ctx, it, { monto: num(r0.monto), montoVES: num(r0.monto_ves), montoUSD: num(r0.monto_usd), refManual: r0.ref_manual, nitManual: nit }, detalle, { cuenta: cuentaAdicional, monto: montoAdicional, descripcion: String(it['Etiqueta línea adicional'] || 'Retenciones HCM') }) as ApCarga;
         // Acumulado del ejercicio (ej. honorarios de auditoría): se reversa lo vigente del ejercicio y se aparta el acumulado nuevo.
         if (esSi(it['Acumula en el ejercicio']) && !g.cc) {
           const prev = await q(`SELECT id, id_registro, periodo, total_usd, total_ves FROM apartados WHERE empresa_id = $1 AND codigo = $2 AND estado = 'VIGENTE' AND NOT liberar AND periodo = ANY($3::text[]) ORDER BY id`,
@@ -601,9 +604,9 @@ export async function generarApartado(q: Q, empresaId: number, usuario: string) 
         [ap.reemplaza.map(r => r.id), asientoDe(ap.clase), ctx.per, usuario, 'Reversado y reapartado en el acumulado ' + ap.idRegistro]);
     }
     for (const o of ap.origen) {
-      await q(`INSERT INTO historial_cargas (empresa_id, periodo, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, id_registro, usuario)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [empresaId, ctx.per, ap.area, ap.id, o.cc, o.nit, o.monto, o.ref_manual, o.cuenta_manual, o.observaciones, o.sugerencia_fijo, ap.idRegistro, usuario]);
+      await q(`INSERT INTO historial_cargas (empresa_id, periodo, area, codigo, cc, nit, monto, ref_manual, cuenta_manual, observaciones, sugerencia_fijo, monto_ves, monto_usd, id_registro, usuario)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+        [empresaId, ctx.per, ap.area, ap.id, o.cc, o.nit, o.monto, o.ref_manual, o.cuenta_manual, o.observaciones, o.sugerencia_fijo, o.monto_ves, o.monto_usd, ap.idRegistro, usuario]);
       await q('DELETE FROM cargas WHERE id = $1', [o.id]);
     }
   }

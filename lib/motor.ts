@@ -36,41 +36,49 @@ export function sustituciones(ctx: Ctx, usd: number, ves: number): Record<string
   return { PER: ctx.per, PER_ANT: ctx.perAnt, USD: u, USD_COMA: u.replace('.', ','), USD_ES: fmtEs(usd), VES: fmtNum(ves) };
 }
 
-export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; refManual?: string; nitManual?: string },
+export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; montoVES?: unknown; montoUSD?: unknown; refManual?: string; nitManual?: string },
   detalle: { cc: string; cuenta: string; monto: unknown }[] | null, adicional?: { cuenta: string; monto: unknown; descripcion?: string }): Apartado {
   const clase = String(it['Tipo'] || 'GASTO').trim().toUpperCase();
   const moneda = String(it['Moneda'] ?? '').trim().toUpperCase();
   if (moneda !== 'VES' && moneda !== 'USD') throw new Error('moneda inválida en el catálogo (use VES o USD).');
   const tipoTasa = String(it['Tasa'] || '').trim().toUpperCase() || (moneda === 'VES' ? 'CORPORATIVA' : 'BCV');
   if (tipoTasa !== 'CORPORATIVA' && tipoTasa !== 'BCV') throw new Error('tasa inválida en el catálogo (CORPORATIVA o BCV).');
+  const dobleMoneda = esSi(it['Registro doble moneda']);
   const tasa = tipoTasa === 'CORPORATIVA' ? ctx.tasaCorp : ctx.tasaBcv;
-  if (!(tasa > 0)) throw new Error('falta la tasa ' + tipoTasa + ' del mes.');
+  if (!dobleMoneda && !(tasa > 0)) throw new Error('falta la tasa ' + tipoTasa + ' del mes.');
   const ctaDist = String(it['Cuenta gasto/ingreso'] ?? '').trim();
   const ctaContra = String(it['Cuenta contrapartida'] ?? '').trim();
   const regla = reglaDe(it);
 
   let partes: { cc: string; cuenta: string; monto: number; ves?: number; usd?: number }[];
+  const montoVES = num(carga.montoVES), montoUSD = num(carga.montoUSD);
+  if (dobleMoneda && (montoVES < 0 || montoUSD < 0)) throw new Error('los importes en Bs y USD no pueden ser negativos.');
   if (regla === 4) {
     if (!detalle || !detalle.length) throw new Error('no hay líneas por centro de costo.');
     partes = detalle.map(d => {
       if (!d.cc) throw new Error('hay una línea sin centro de costo.');
-      if (!(num(d.monto) > 0)) throw new Error('el centro de costo ' + d.cc + ' no tiene monto.');
-      return { cc: d.cc, cuenta: d.cuenta || ctaDist, monto: redondear(num(d.monto), ctx.dec) };
+      if (dobleMoneda && (num((d as any).montoVES) < 0 || num((d as any).montoUSD) < 0)) throw new Error('los importes en Bs y USD no pueden ser negativos.');
+      if (dobleMoneda ? !(num((d as any).montoVES) > 0 || num((d as any).montoUSD) > 0) : !(num(d.monto) > 0)) throw new Error('el centro de costo ' + d.cc + ' no tiene monto.');
+      return { cc: d.cc, cuenta: d.cuenta || ctaDist, monto: redondear(num(d.monto), ctx.dec), ...(dobleMoneda ? { ves: redondear(num((d as any).montoVES), ctx.dec), usd: redondear(num((d as any).montoUSD), ctx.dec) } : {}) };
     });
   } else {
-    const total = num(carga.monto);
-    if (!(total > 0)) throw new Error('falta el monto.');
+    const total = dobleMoneda ? 1 : num(carga.monto);
+    if (dobleMoneda ? !(montoVES > 0 || montoUSD > 0) : !(total > 0)) throw new Error(dobleMoneda ? 'ingrese el importe recibido en Bs y/o USD.' : 'falta el monto.');
     const pesos = pesosRegla(ctx, it, regla);
-    const montos = repartir(total, pesos.map(p => p.pct), ctx.dec);
-    partes = pesos.map((p, i) => ({ cc: p.cc, cuenta: ctaDist, monto: montos[i] })).filter(p => p.monto !== 0);
+    const montos = dobleMoneda ? pesos.map(() => 1) : repartir(total, pesos.map(p => p.pct), ctx.dec);
+    const vesDist = dobleMoneda ? repartir(montoVES, pesos.map(p => p.pct), ctx.dec) : [];
+    const usdDist = dobleMoneda ? repartir(montoUSD, pesos.map(p => p.pct), ctx.dec) : [];
+    partes = pesos.map((p, i) => ({ cc: p.cc, cuenta: ctaDist, monto: montos[i], ...(dobleMoneda ? { ves: vesDist[i], usd: usdDist[i] } : {}) })).filter(p => dobleMoneda ? (num(p.ves) !== 0 || num(p.usd) !== 0) : p.monto !== 0);
   }
   partes.forEach(p => {
+    if (dobleMoneda) return;
     const c = moneda === 'VES' ? redondear(p.monto / tasa, ctx.dec) : redondear(p.monto * tasa, ctx.dec);
     p.ves = moneda === 'VES' ? p.monto : c;
     p.usd = moneda === 'USD' ? p.monto : c;
   });
-  const totalGastoVES = redondear(suma(partes.map(p => p.ves as number)), ctx.dec);
-  const totalGastoUSD = redondear(suma(partes.map(p => p.usd as number)), ctx.dec);
+  const totalGastoVES = redondear(suma(partes.map(p => num(p.ves))), ctx.dec);
+  const totalGastoUSD = redondear(suma(partes.map(p => num(p.usd))), ctx.dec);
+  if (dobleMoneda && (num(adicional?.monto) > 0)) throw new Error('La línea adicional no está habilitada para conceptos de doble moneda; cargue sus importes en el flujo correspondiente.');
   const montoAdicional = num(adicional?.monto);
   if (montoAdicional < 0) throw new Error('el monto adicional no puede ser negativo.');
   const adicionalVES = moneda === 'VES' ? montoAdicional : redondear(montoAdicional * tasa, ctx.dec);
@@ -89,7 +97,7 @@ export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; 
   const linea = (cc: string, cuenta: string, ves: number, usd: number, debito: boolean): Linea => {
     const desc = ctx.cuentas[cuenta];
     if (!desc) throw new Error('la cuenta ' + cuenta + ' no existe en el plan de cuentas.');
-    return { cc, cuenta, desc, fuente, ref, nit, tasa, dVES: debito ? ves : 0, dUSD: debito ? usd : 0, cVES: debito ? 0 : ves, cUSD: debito ? 0 : usd };
+    return { cc, cuenta, desc, fuente, ref, nit, tasa: dobleMoneda ? 0 : tasa, dVES: debito ? ves : 0, dUSD: debito ? usd : 0, cVES: debito ? 0 : ves, cUSD: debito ? 0 : usd };
   };
   const dist = partes.map(p => {
     if (p.cc !== ctx.ccContra && !ctx.ccValido[p.cc]) throw new Error('el centro de costo ' + p.cc + ' no existe.');
@@ -100,7 +108,7 @@ export function construirApartado(ctx: Ctx, it: Fila, carga: { monto?: unknown; 
   const contra = linea(ctx.ccContra, ctaContra, totalVES, totalUSD, clase !== 'GASTO');
   const debitos = adicionalLinea ? dist.concat([adicionalLinea]) : dist;
   return {
-    id: String(it['Código']).trim(), clase, moneda, tasa, ref, totalVES, totalUSD, responsable: String(it['Responsable'] || ''),
+    id: String(it['Código']).trim(), clase, moneda, tasa: dobleMoneda ? 0 : tasa, ref, totalVES, totalUSD, responsable: String(it['Responsable'] || ''),
     lineas: clase === 'GASTO' ? debitos.concat([contra]) : [contra].concat(debitos)
   };
 }

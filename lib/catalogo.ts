@@ -52,7 +52,7 @@ export async function leerCatalogo(q: Q, empresaId: number, a: Acceso) {
   const usados = new Set((await q('SELECT DISTINCT codigo FROM apartados WHERE empresa_id = $1 UNION SELECT DISTINCT codigo FROM cargas WHERE empresa_id = $1', [empresaId])).map(r => r.codigo));
   const vig: Record<string, number> = {}, enCarga: Record<string, boolean> = {};
   (await q("SELECT codigo, COUNT(*)::int n FROM apartados WHERE empresa_id = $1 AND estado = 'VIGENTE' GROUP BY codigo", [empresaId])).forEach(r => { vig[r.codigo] = r.n; });
-  (await q("SELECT DISTINCT codigo FROM cargas WHERE empresa_id = $1 AND estado <> 'ANULADO' AND monto IS NOT NULL", [empresaId])).forEach(r => { enCarga[r.codigo] = true; });
+  (await q("SELECT DISTINCT codigo FROM cargas WHERE empresa_id = $1 AND estado <> 'ANULADO' AND (monto IS NOT NULL OR monto_ves IS NOT NULL OR monto_usd IS NOT NULL)", [empresaId])).forEach(r => { enCarga[r.codigo] = true; });
   const items = Object.keys(ctx.cat).sort().map(k => {
     const it = ctx.cat[k];
     return { codigo: k, datos: it, usado: usados.has(k), vigentes: vig[k] || 0, enCarga: !!enCarga[k], ...explicar(ctx, it, nombres) };
@@ -78,7 +78,7 @@ function normalizar(d: Fila, ctx: Ctx): Fila {
     'Cuenta línea adicional': t('Cuenta línea adicional'), 'Etiqueta línea adicional': t('Etiqueta línea adicional') || 'Retenciones HCM',
     'Regla distribución': REGLAS[regla] || '', 'Código distribución': regla === 2 || regla === 3 ? t('Código distribución').toUpperCase() : '',
     'CC único': regla === 1 ? t('CC único') : '', '% Logística': regla === 3 ? logPct(d['% Logística']) : '',
-    'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
+    'Monto fijo': t('Monto fijo') === '' ? '' : num(d['Monto fijo']), 'Registro doble moneda': esSi(d['Registro doble moneda']) ? 'SI' : 'NO', 'Recurrente (fijo)': esSi(d['Recurrente (fijo)']) ? 'SI' : 'NO',
     'Acumula en el ejercicio': esSi(d['Acumula en el ejercicio']) ? 'SI' : 'NO',
     'Obligatorio': t('Obligatorio').toUpperCase() || 'NO', 'Liberación': t('Liberación').toUpperCase().indexOf('AUTOM') >= 0 ? 'AUTOMÁTICA' : t('Liberación').toUpperCase().indexOf('COMPENS') >= 0 ? 'COMPENSA CON PAGO' : 'MANUAL',
     'Responsable': t('Responsable'), 'Plantilla referencia': t('Plantilla referencia'), 'Observaciones': t('Observaciones'),
@@ -98,6 +98,8 @@ function normalizar(d: Fila, ctx: Ctx): Fila {
   if (o['Monto fijo'] !== '' && (isNaN(o['Monto fijo']) || o['Monto fijo'] < 0)) throw new Error('El monto fijo no puede ser negativo.');
   if (o['Cuenta línea adicional'] && !ctx.cuentas[o['Cuenta línea adicional']]) throw new Error('La cuenta de la línea adicional no existe en el plan de cuentas.');
   if (o['Cuenta línea adicional'] && o['Tipo'] !== 'GASTO') throw new Error('La línea adicional solo está disponible para apartados de tipo GASTO.');
+  if (o['Registro doble moneda'] === 'SI' && o['Cuenta línea adicional']) throw new Error('El registro en doble moneda no se combina con líneas adicionales en esta versión.');
+  if (o['Registro doble moneda'] === 'SI' && (o['Monto fijo'] !== '' || o['Recurrente (fijo)'] === 'SI' || o['Acumula en el ejercicio'] === 'SI')) throw new Error('El registro en doble moneda requiere importes independientes recibidos cada mes; no admite monto fijo ni acumulación automática.');
   return o;
 }
 
@@ -116,7 +118,7 @@ function probar(ctx: Ctx, it: Fila, nombres: Record<string, string>) {
   if (ex.error) throw new Error(ex.error.replace(/^regla \d: /, ''));
   if (regla !== 4) {   // arma el asiento de prueba (valida cuentas, centros y montos) con tasas de ejemplo si el mes no las tiene
     const c2: Ctx = { ...ctx, tasaCorp: ctx.tasaCorp || 1, tasaBcv: ctx.tasaBcv || 1 };
-    construirApartado(c2, it, { monto: num(it['Monto fijo']) || 1000 }, null);
+    construirApartado(c2, it, esSi(it['Registro doble moneda']) ? { montoVES: 1000, montoUSD: 1000 } : { monto: num(it['Monto fijo']) || 1000 }, null);
   }
   return ex;
 }
