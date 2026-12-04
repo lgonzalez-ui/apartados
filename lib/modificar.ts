@@ -9,8 +9,9 @@
  */
 import type { Q } from './db';
 import type { Linea } from './motor';
+import { sustituciones } from './motor';
 import { contexto, exigirConta, bitacora, crearAsientos, lote, compensar, type Acceso } from './servicio';
-import { num, redondear, plantilla } from './util';
+import { num, redondear, plantilla, fmtNum } from './util';
 
 const esBalance = (c: string) => /^[12]\./.test(c);
 
@@ -115,6 +116,26 @@ export async function aplicar(q: Q, empresaId: number, a: Acceso, idRegistro: st
   if (!(num(nuevo) > 0)) throw new Error('Escriba el monto nuevo (mayor que 0).');
   const r = cuentaAdicional ? recalcularCompuesto(ap, ls, cuentaAdicional, num(nuevo), num(nuevoAdicional), ctx.dec) : recalcular(ap, ls, num(nuevo), ctx.dec);
   if (cuentaAdicional ? (Math.abs((r as any).gastoAntes - num(nuevo)) < 0.00005 && Math.abs((r as any).adicionalAntes - num(nuevoAdicional)) < 0.00005) : Math.abs(r.antes - num(nuevo)) < 0.00005) throw new Error('Los montos nuevos son iguales a los actuales.' );
+
+  // La referencia del reverso conserva el USD original; la del nuevo apartado debe reflejar el USD corregido.
+  // Preferimos reconstruirla desde la plantilla del catálogo para sustituir {USD}/{VES} con los nuevos totales.
+  const primeraLinea = ls[0];
+  const plantillaRef = String(ctx.cat[ap.codigo]?.['Plantilla referencia'] || '').trim();
+  const subsRef = sustituciones(ctx, r.totalUsd, r.totalVes);
+  const nitRef = String(primeraLinea?.nit || '').trim();
+  subsRef.NIT = nitRef;
+  subsRef.PROVEEDOR = String(ctx.terceros[nitRef] || '').replace(/[.,]+\s*$/, '').trim().substring(0, 35);
+  let refNueva = plantillaRef ? plantilla(plantillaRef, subsRef) : String(ap.referencia || primeraLinea?.referencia || '');
+  if (!plantillaRef) {
+    // Para referencias manuales sin plantilla, actualiza el importe anterior si aparece literalmente.
+    const anterior = fmtNum(num(ap.total_usd));
+    const corregido = fmtNum(r.totalUsd);
+    if (anterior && anterior !== '0' && anterior !== corregido) {
+      const seguro = anterior.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      refNueva = refNueva.replace(new RegExp(`(^|[^0-9])${seguro}(?=$|[^0-9])`, 'g'), `$1${corregido}`);
+    }
+  }
+  const nuevasConRef = r.nuevas.map(l => ({ ...l, referencia: refNueva }));
   const lineasAntes = ls.map(l => ({ id: l.id, d_ves: num(l.d_ves), d_usd: num(l.d_usd), c_ves: num(l.c_ves), c_usd: num(l.c_usd), tasa: l.tasa }));
   let asientoId: number | null = null, numero = '';
   if (modo === 'MAYOR') {
@@ -123,16 +144,17 @@ export async function aplicar(q: Q, empresaId: number, a: Acceso, idRegistro: st
     const aLinea = (l: any, invertir: boolean): Linea => ({ cc: l.cc, cuenta: l.cuenta, desc: l.descripcion || ctx.cuentas[l.cuenta] || '', fuente, ref: l.referencia, nit: l.nit, tasa: num(l.tasa),
       dVES: num(invertir ? l.c_ves : l.d_ves), dUSD: num(invertir ? l.c_usd : l.d_usd), cVES: num(invertir ? l.d_ves : l.c_ves), cUSD: num(invertir ? l.d_usd : l.c_usd) });
     const lt = lote('AJ');
-    const res = await crearAsientos(q, ctx, 'AJUSTE', [{ idRegistro: ap.id_registro, id: ap.codigo, clase: ap.clase, lineas: ls.map(l => aLinea(l, true)).concat(r.nuevas.map(l => aLinea(l, false))) }], a.email, lt);
+    const res = await crearAsientos(q, ctx, 'AJUSTE', [{ idRegistro: ap.id_registro, id: ap.codigo, clase: ap.clase, lineas: ls.map(l => aLinea(l, true)).concat(nuevasConRef.map(l => aLinea(l, false))) }], a.email, lt);
     asientoId = res.asientos[0].id; numero = res.asientos[0].numero;
   } else if (modo === 'DIARIO') {
     if (!ap.asiento_id) throw new Error('Este apartado vino de la carga inicial (no tiene cargador de la herramienta): use «reverso y nuevo asiento».');
     const al = await q('SELECT id FROM asiento_lineas WHERE asiento_id = $1 AND id_registro = $2 ORDER BY consecutivo', [ap.asiento_id, ap.id_registro]);
     if (al.length !== r.nuevas.length) throw new Error('El cargador guardado no coincide línea por línea con el apartado; use «reverso y nuevo asiento».');
-    for (let i = 0; i < al.length; i++) { const l = r.nuevas[i]; await q('UPDATE asiento_lineas SET d_ves = $2, d_usd = $3, c_ves = $4, c_usd = $5 WHERE id = $1', [al[i].id, l.d_ves, l.d_usd, l.c_ves, l.c_usd]); }
+    for (let i = 0; i < al.length; i++) { const l = nuevasConRef[i]; await q('UPDATE asiento_lineas SET d_ves = $2, d_usd = $3, c_ves = $4, c_usd = $5, referencia = $6 WHERE id = $1', [al[i].id, l.d_ves, l.d_usd, l.c_ves, l.c_usd, refNueva]); }
     const [s] = await q('SELECT numero FROM asientos WHERE id = $1', [ap.asiento_id]); numero = s.numero;
   } else throw new Error('Elija cómo se corrige en SFL.');
-  for (const l of r.nuevas) await q('UPDATE lineas SET d_ves = $2, d_usd = $3, c_ves = $4, c_usd = $5, tasa = $6 WHERE id = $1', [l.id, l.d_ves, l.d_usd, l.c_ves, l.c_usd, l.tasa || null]);
+  for (const l of nuevasConRef) await q('UPDATE lineas SET d_ves = $2, d_usd = $3, c_ves = $4, c_usd = $5, tasa = $6, referencia = $7 WHERE id = $1', [l.id, l.d_ves, l.d_usd, l.c_ves, l.c_usd, l.tasa || null, refNueva]);
+  await q('UPDATE apartados SET referencia = $2 WHERE id = $1', [ap.id, refNueva]);
   const mon = String(ap.moneda).toUpperCase() === 'USD' ? '$' : 'Bs';
   const nota = `${new Date().toISOString().slice(0, 10)} monto ${mon} ${r.antes.toFixed(2)} → ${(cuentaAdicional ? num(nuevo) + num(nuevoAdicional) : num(nuevo)).toFixed(2)} (${modo === 'MAYOR' ? 'reverso y nuevo asiento ' + numero : 'corregido en el diario, asiento ' + numero}): ${String(motivo).trim()}`;
   await q('UPDATE apartados SET total_ves = $2, total_usd = $3, observaciones = TRIM(BOTH \' | \' FROM observaciones || \' | \' || $4) WHERE id = $1', [ap.id, r.totalVes, r.totalUsd, nota]);
