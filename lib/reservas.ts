@@ -113,12 +113,14 @@ export async function infoReservas(q: Q, empresaId: number) {
   return { empresa: ctx.empresa, periodo: ctx.per, centros: activos.map(c => ({ cc: c.cc, colaboradores: c.colab, descripcion: nombres.get(c.cc) || '', pct: (porCC.get(c.cc) || 0) * 100 })) };
 }
 
-export async function calcularReservas(q: Q, empresaId: number, input: { balance: Matrix; mayor714: Matrix; mayor713?: Matrix | null; fecha: string; asiento: string; moneda: 'USD'|'VES'|'AMBAS'; ejercicio: string }) {
+export async function calcularReservas(q: Q, empresaId: number, input: { balance: Matrix; mayor714: Matrix; mayor713?: Matrix | null; fecha: string; asiento: string; moneda: 'USD'|'VES'|'AMBAS'; ejercicio: string; tasaApartados?: number }) {
   const ctx = await contexto(q, empresaId);
   if (!input.fecha || !/^\d{4}-\d{2}-\d{2}$/.test(input.fecha) || Number.isNaN(new Date(input.fecha + 'T00:00:00Z').getTime())) throw new Error('Indique una fecha válida para el asiento.');
   if (!String(input.asiento || '').trim()) throw new Error('Indique el número de asiento.');
   if (!input.balance?.length) throw new Error('El Balance de comprobación es obligatorio.');
   if (!input.mayor714?.length) throw new Error('El Mayor analítico 7.1.4 es obligatorio.');
+  const tasaApartados = Number(input.tasaApartados);
+  if (!(tasaApartados > 0) || !Number.isFinite(tasaApartados)) throw new Error('Indique una tasa válida y mayor que cero para convertir Patente y LOCTI.');
   const ccs = ctx.ccs.filter(c => c.participa && c.colab > 0);
   const totalColab = ccs.reduce((s, c) => s + c.colab, 0);
   if (!(totalColab > 0)) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
@@ -128,6 +130,25 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const bal = balanceMap(input.balance);
   const ventas = getBal(bal, '4.0.0.00.0.000');
   const ventasV = ventas.creditV - ventas.debitV, ventasU = ventas.creditU - ventas.debitU;
+  // Los apartados legales utilizan el movimiento neto del mes (créditos menos débitos)
+  // del Balance de comprobación, no el saldo acumulado de apertura.
+  const movimientoMes = (cuenta: string) => {
+    const x = getBal(bal, cuenta);
+    return { ves: x.creditV - x.debitV, usd: x.creditU - x.debitU };
+  };
+  const movIngresos = movimientoMes('4.0.0.00.0.000');
+  const movOtrosIngresos = movimientoMes('6.0.0.00.0.000');
+  const movCuentaAjuste = movimientoMes('6.1.1.12.1.0.000');
+  const baseLegalV = movIngresos.ves + movOtrosIngresos.ves - movCuentaAjuste.ves;
+  const patenteRate = /BEVAL/i.test(ctx.empresa) ? 0.02 : 0.015;
+  const patenteV = baseLegalV * patenteRate;
+  const patenteU = patenteV / tasaApartados;
+  const loctiV = baseLegalV * 0.005;
+  const loctiU = loctiV / tasaApartados;
+  const serviciosRate = /FEBECA/i.test(ctx.empresa) ? 0.013 : 0.011;
+  const ventasMesUsd = ventasU;
+  const serviciosUsd = ventasMesUsd * serviciosRate;
+  const serviciosVes = 0; // El cálculo de servicios prestados se determina directamente sobre ventas en USD.
   const may714Cols = mayorColumns(input.mayor714, true);
   const may714 = input.mayor714.slice(may714Cols.start);
   const deptAccum = new Map<string, Money>();
@@ -220,14 +241,35 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   });
   const [prudV, prudU] = incluir(prudencialTotal.ves, prudencialTotal.usd);
   addPrudencialSigned('00.00.000.00', '2.9.1.01.4.001', prudV, prudU, 'Pasivo reserva prudencial total', true);
+  const periodoFecha = new Date(input.fecha + 'T00:00:00');
+  const mesNombre = `${MESES[periodoFecha.getMonth()]}.${String(periodoFecha.getFullYear()).slice(-2)}`;
+  const ccLegal = '01.01.080.01';
+  const addLegalPair = (nombre: string, gasto: string, pasivo: string, fuente: string, referencia: string, ves: number, usd: number, nit = '') => {
+    const [v, u] = incluir(ves, usd);
+    if (Math.abs(v) < .005 && Math.abs(u) < .005) return;
+    const debito = v >= 0 && u >= 0;
+    const mixed = v * u < 0;
+    const pushLegal = (cuenta: string, debit: boolean, av: number, au: number) => filas.push({ nombre, cc: ccLegal, cuenta, nit, fuente, referencia, debV: debit ? Math.abs(av) : 0, debU: debit ? Math.abs(au) : 0, creV: debit ? 0 : Math.abs(av), creU: debit ? 0 : Math.abs(au) });
+    if (mixed) {
+      pushLegal(gasto, v >= 0, v, 0); pushLegal(pasivo, v < 0, v, 0);
+      pushLegal(gasto, u >= 0, 0, u); pushLegal(pasivo, u < 0, 0, u);
+    } else {
+      pushLegal(gasto, debito, v, u); pushLegal(pasivo, !debito, v, u);
+    }
+  };
+  addLegalPair('Patente', '7.1.3.04.1.003', '2.1.2.09.2.001', 'PATENTE', `PATENTE ${mesNombre}`, patenteV, patenteU);
+  addLegalPair('LOCTI', '7.1.3.57.1.001', '2.1.3.02.5.001', 'LOCTI', `APARTADO LOCTI ${mesNombre}`, loctiV, loctiU);
+  const [cfgNit] = await q('SELECT valor FROM config WHERE empresa_id = $1 AND clave = $2', [empresaId, 'RECUP_NIT']);
+  const nitPrisma = String(cfgNit?.valor || 'J407240153').trim().toUpperCase();
+  addLegalPair('Servicios prestados PRISMA', '7.1.3.56.1.001', '2.1.2.09.8.900', 'APARTADO', `APARTADO SERVICIOS PRESTADOS PRISMA ${mesNombre}`, serviciosVes, serviciosUsd, nitPrisma);
   if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
   const fechaRef = new Date(input.fecha + 'T00:00:00');
   const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);
-  const nd = filas.map((f, i) => ({ consecutivo: i + 1, nit: '', cc: f.cc, cuenta: f.cuenta, fuente: 'APARTADO RESERVA', referencia: ref, debV: f.debV, debU: f.debU, creV: f.creV, creU: f.creU }));
+  const nd = filas.map((f, i) => ({ consecutivo: i + 1, nit: f.nit || '', cc: f.cc, cuenta: f.cuenta, fuente: f.fuente || 'APARTADO RESERVA', referencia: f.referencia || ref, debV: f.debV, debU: f.debU, creV: f.creV, creU: f.creU }));
   return {
     empresa: ctx.empresa, periodo: ctx.per, ejercicio: input.ejercicio, fecha: input.fecha, asiento: input.asiento, referencia: ref, moneda: input.moneda,
     cabecera: { paquete: 'CG', tipo: 'CG', contabilidad: 'A' },
-    ventas: { ves: ventasV, usd: ventasU }, bonus, prudBase: { ves: prudBaseV, usd: prudBaseU },
+    ventas: { ves: ventasV, usd: ventasU }, apartadosLegales: { tasa: tasaApartados, baseV: baseLegalV, patente: { tasa: patenteRate * 100, ves: patenteV, usd: patenteU }, locti: { tasa: 0.5, ves: loctiV, usd: loctiU }, servicios: { tasa: serviciosRate * 100, ventasUsd: ventasMesUsd, ves: serviciosVes, usd: serviciosUsd, nit: nitPrisma } }, bonus, prudBase: { ves: prudBaseV, usd: prudBaseU },
     prudencialDetalle: [
       { descripcion: 'VENTAS NETAS (BASE 100%)', ves: ventasV, usd: ventasU },
       { descripcion: 'Gastos 7.1.1.03.1.001', ves: social1V, usd: social1U },

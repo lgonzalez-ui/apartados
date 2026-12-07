@@ -43,7 +43,8 @@ export async function POST(req: NextRequest) {
       fecha: String(body.fecha || ''),
       asiento: String(body.asiento || 'CG000000'),
       moneda: body.moneda === 'USD' || body.moneda === 'VES' ? body.moneda : 'AMBAS',
-      ejercicio: String(body.ejercicio || '')
+      ejercicio: String(body.ejercicio || ''),
+      tasaApartados: Number(body.tasaApartados)
     });
 
     const ExcelJS = (await import('exceljs')).default;
@@ -56,7 +57,7 @@ export async function POST(req: NextRequest) {
     const wsN = wb.addWorksheet('ND');
     wsN.addRow(['Asiento', 'Consecutivo', 'Nit', 'Centro De Costo', 'Cuenta Contable', 'Fuente', 'Referencia', 'Débito Local', 'Débito Dólar', 'Crédito Local', 'Crédito Dólar']);
     wsN.getRow(1).font = { bold: true };
-    resultado.lineas.forEach((l: any) => wsN.addRow([resultado.asiento, l.consecutivo, l.nit, l.cc, l.cuenta, 'APARTADO RESERVA', l.referencia, l.debV || null, l.debU || null, l.creV || null, l.creU || null]));
+    resultado.lineas.forEach((l: any) => wsN.addRow([resultado.asiento, l.consecutivo, l.nit, l.cc, l.cuenta, l.fuente || 'APARTADO RESERVA', l.referencia, l.debV || null, l.debU || null, l.creV || null, l.creU || null]));
     [14, 12, 14, 18, 20, 22, 42, 16, 16, 16, 16].forEach((w, i) => wsN.getColumn(i + 1).width = w);
     for (let c = 8; c <= 11; c++) wsN.getColumn(c).numFmt = '#,##0.00';
     const loader = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
@@ -158,6 +159,24 @@ export async function POST(req: NextRequest) {
     p.getCell(p.rowCount, 3).numFmt = '#,##0.00;[Red](#,##0.00);-';
     p.getCell(p.rowCount, 4).numFmt = '#,##0.00;[Red](#,##0.00);-';
     for (let ri = distDataStart; ri < p.rowCount; ri++) p.getCell(ri, 2).numFmt = '0.00"%"';
+
+    const al = wr.addWorksheet('APARTADOS LEGALES');
+    prepareSheet(al, 'REPORTE DE APARTADOS LEGALES', [38, 20, 22, 22, 24]);
+    al.addRow(['CONCEPTO', 'ALÍCUOTA', 'BASE / VENTAS USD', 'MONTO BS.', 'MONTO USD']); styleHeader(al.getRow(5));
+    const legal = resultado.apartadosLegales;
+    const legalRows = [
+      ['PATENTE', `${legal.patente.tasa.toFixed(2)}%`, legal.baseV, legal.patente.ves, legal.patente.usd],
+      ['LOCTI', `${legal.locti.tasa.toFixed(2)}%`, legal.baseV, legal.locti.ves, legal.locti.usd],
+      ['SERVICIOS PRESTADOS PRISMA', `${legal.servicios.tasa.toFixed(2)}%`, legal.servicios.ventasUsd, legal.servicios.ves, legal.servicios.usd]
+    ];
+    legalRows.forEach(row => al.addRow(row));
+    styleBody(al, 6, al.rowCount, 3);
+    for (let ri = 6; ri <= al.rowCount; ri++) for (let ci = 3; ci <= 5; ci++) al.getCell(ri, ci).numFmt = '#,##0.00;[Red](#,##0.00);-';
+    const legalTotal = al.addRow(['TOTALES', '', '', legal.patente.ves + legal.locti.ves + legal.servicios.ves, legal.patente.usd + legal.locti.usd + legal.servicios.usd]);
+    legalTotal.eachCell((c: any) => c.style = totalStyle);
+    legalTotal.getCell(4).numFmt = '#,##0.00;[Red](#,##0.00);-'; legalTotal.getCell(5).numFmt = '#,##0.00;[Red](#,##0.00);-';
+    al.addRow([]); al.addRow(['TASA DE CONVERSIÓN PATENTE / LOCTI', legal.tasa]); al.getCell(al.rowCount, 2).numFmt = '#,##0.0000';
+    al.addRow(['VENTAS DEL MES USD', legal.servicios.ventasUsd]); al.getCell(al.rowCount, 2).numFmt = '#,##0.00';
 
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
