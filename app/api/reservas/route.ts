@@ -90,27 +90,31 @@ export async function POST(req: NextRequest) {
       }
     };
     const f = wr.addWorksheet('RESERVAS FIJAS');
-    // Se conserva la estructura tabular del reporte Streamlit: primero todas las
-    // columnas en Bs y luego el bloque equivalente en USD.
-    const fixedHeaders = [
-      'CONCEPTO', 'ALÍCUOTA', 'PROVISIÓN BS', 'CONTABILIZADO BS', 'ACUM. ANTERIOR BS', 'RESERVA (714.01) BS', 'ACUM. ACTUAL BS',
-      'PROVISIÓN USD', 'CONTABILIZADO USD', 'ACUM. ANTERIOR USD', 'RESERVA (714.01) USD', 'ACUM. ACTUAL USD'
-    ];
-    prepareSheet(f, 'REPORTE DE RESERVAS FIJAS', [38, 12, 17, 19, 19, 19, 19, 17, 19, 19, 19, 19]);
-    f.addRow([]); f.addRow(fixedHeaders); styleHeader(f.getRow(5));
-    resultado.reservasFijas.forEach((x: any) => f.addRow([
-      x.nombre, x.alicuota, x.provisionV, x.contabilizadoV, x.acumuladoAnteriorV, x.deltaV, x.acumuladoActualV,
-      x.provisionU, x.contabilizadoU, x.acumuladoAnteriorU, x.deltaU, x.acumuladoActualU
-    ]));
-    const totalF = f.addRow(['TOTALES', null,
-      ...['provisionV','contabilizadoV','acumuladoAnteriorV','deltaV','acumuladoActualV'].map(k => resultado.reservasFijas.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0)),
-      ...['provisionU','contabilizadoU','acumuladoAnteriorU','deltaU','acumuladoActualU'].map(k => resultado.reservasFijas.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))
-    ]);
-    totalF.eachCell((c: any) => c.style = totalStyle);
-    styleBody(f, 6, f.rowCount, 3);
-    f.getRow(5).eachCell((c: any) => c.style = headerStyle);
-    totalF.eachCell((c: any) => c.style = totalStyle);
-    f.getColumn(2).numFmt = '0.00"%"';
+    prepareSheet(f, 'REPORTE DE RESERVAS FIJAS', [42, 23, 18, 19, 19, 19, 19]);
+    const headersReservas = ['CONCEPTO', 'ALÍCUOTA', 'PROVISIÓN', 'CONTABILIZADO', 'ACUM. ANTERIOR', 'RESERVA (714.01)', 'ACUM. ACTUAL'];
+    const addCurrencyBlock = (label: string, ventas: number, rows: any[]) => {
+      const band = f.addRow([label]); f.mergeCells(band.number, 1, band.number, 7);
+      band.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF344B63' } };
+      band.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+      const sales = f.addRow(['VENTAS NETAS (BASE 100%)', null, ventas]);
+      sales.eachCell((c: any) => { c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF344B63' } }; });
+      sales.getCell(3).numFmt = '#,##0.00;[Red](#,##0.00);-';
+      const header = f.addRow(headersReservas); styleHeader(header);
+      const first = f.rowCount + 1;
+      rows.forEach((x: any) => f.addRow([x.nombre, x.alicuota, x.provision, x.contabilizado, x.acumuladoAnterior, x.delta, x.acumuladoActual]));
+      const total = f.addRow(['TOTALES', '', ...['provision','contabilizado','acumuladoAnterior','delta','acumuladoActual'].map(k => rows.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))]);
+      total.eachCell((c: any) => c.style = totalStyle);
+      if (first <= f.rowCount) styleBody(f, first, f.rowCount, 3);
+      total.eachCell((c: any) => c.style = totalStyle);
+      for (let ri = first; ri < f.rowCount; ri++) f.getCell(ri, 2).alignment = { horizontal: 'center' };
+      f.addRow([]);
+    };
+    addCurrencyBlock('DETALLE EN BOLÍVARES', resultado.ventas.ves, resultado.reservasReporteBs || []);
+    addCurrencyBlock('DETALLE EN DÓLARES', resultado.ventas.usd, resultado.reservasReporteUsd || []);
+    f.getColumn(2).width = 24;
+    f.getColumn(2).alignment = { horizontal: 'center' };
+    f.getColumn(2).numFmt = '@';
+    f.views = [{ state: 'frozen', ySplit: 5 }];
 
     const p = wr.addWorksheet('BASE PRUDENCIAL');
     prepareSheet(p, 'CÁLCULO DE RESERVA PRUDENCIAL', [52, 22, 22, 22]);

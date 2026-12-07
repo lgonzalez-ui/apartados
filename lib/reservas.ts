@@ -40,8 +40,11 @@ function getBal(m: ReturnType<typeof balanceMap>, account: string) {
   return m.get(keyAccount(account)) || { openV: 0, debitV: 0, creditV: 0, openU: 0, debitU: 0, creditU: 0 };
 }
 function calcDelta(provision: number, accounted: number, previous: number) {
+  // Réplica exacta de calcular_reserva_714_01 del Streamlit original.
   if (provision > accounted) return provision - accounted;
-  return -Math.min(accounted - provision, Math.max(0, previous));
+  const dif = accounted - provision;
+  const liberacion = dif < previous ? dif : previous;
+  return -liberacion;
 }
 const normHeader = (s: unknown) => text(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
 function headerIndex(rows: Matrix, needsCC: boolean) {
@@ -89,9 +92,11 @@ function bonusFromMayor(rows?: Matrix | null): Money {
   const c = mayorColumns(rows, false);
   const ref = colIndex(c.headers, ['referencia']);
   const desc = colIndex(c.headers, ['descripcion', 'descripción']);
+  // Streamlit utiliza Referencia si existe; solo si no existe utiliza Descripción.
+  const markerCol = ref >= 0 ? ref : desc;
   let ves = 0, usd = 0;
   for (const r of rows.slice(c.start)) {
-    const marker = (ref >= 0 ? text(r[ref]) : '') + ' ' + (desc >= 0 ? text(r[desc]) : '');
+    const marker = markerCol >= 0 ? text(r[markerCol]) : '';
     if (!/EGRESO/i.test(marker)) continue;
     ves += n(r[c.debV]) - n(r[c.creV]);
     if (c.debU >= 0 && c.creU >= 0) usd += n(r[c.debU]) - n(r[c.creU]);
@@ -164,8 +169,10 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     const ccExpense = `01.01.0${ccDept}.01`;
     const accumulated = deptAccum.get(ccExpense) || { ves: 0, usd: 0 };
     const pV = prudBaseV * d.pct, pU = prudBaseU * d.pct;
-    const deltaV = calcDelta(pV, accumulated.ves, Math.max(0, accumulated.ves));
-    const deltaU = calcDelta(pU, accumulated.usd, Math.max(0, accumulated.usd));
+    // Streamlit compara la provisión distribuida contra contabilizado CERO.
+    // El acumulado del Mayor 7.1.4 únicamente limita una eventual liberación.
+    const deltaV = calcDelta(pV, 0, accumulated.ves);
+    const deltaU = calcDelta(pU, 0, accumulated.usd);
     return { cc: d.cc, ccExpense, colaboradores: d.colaboradores, pct: d.pct * 100, provisionV: pV, provisionU: pU, acumuladoV: accumulated.ves, acumuladoU: accumulated.usd, deltaV, deltaU };
   });
   const filas: any[] = [];
@@ -213,6 +220,14 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     ],
     distribucion: distrib.map(d => ({ cc: d.cc, colaboradores: d.colaboradores, pct: d.pct * 100 })),
     reservasFijas: fixedDeltas.map(x => ({ nombre: x.def.nombre, alicuota: x.def.rate * 100, provisionV: x.provisionV, provisionU: x.provisionU, contabilizadoV: x.accountedV, contabilizadoU: x.accountedU, acumuladoAnteriorV: x.previousV, acumuladoAnteriorU: x.previousU, deltaV: x.ves, deltaU: x.usd, acumuladoActualV: x.previousV + x.ves, acumuladoActualU: x.previousU + x.usd })),
+    reservasReporteBs: [
+      ...fixedDeltas.map(x => ({ nombre: x.def.nombre, alicuota: `${(x.def.rate * 100).toFixed(2)}%`, provision: x.provisionV, contabilizado: x.accountedV, acumuladoAnterior: x.previousV, delta: x.ves, acumuladoActual: x.previousV + x.ves })),
+      ...prudRows.map(x => ({ nombre: `RESERVA PRUDENCIAL Dep. ${String(x.ccExpense.split('.').at(-2) || '').replace(/^0+/, '')}`, alicuota: `${x.pct.toFixed(2)}% RETROACTIVIDAD`, provision: x.provisionV, contabilizado: 0, acumuladoAnterior: x.acumuladoV, delta: x.deltaV, acumuladoActual: x.acumuladoV + x.deltaV }))
+    ],
+    reservasReporteUsd: [
+      ...fixedDeltas.map(x => ({ nombre: x.def.nombre, alicuota: `${(x.def.rate * 100).toFixed(2)}%`, provision: x.provisionU, contabilizado: x.accountedU, acumuladoAnterior: x.previousU, delta: x.usd, acumuladoActual: x.previousU + x.usd })),
+      ...prudRows.map(x => ({ nombre: `RESERVA PRUDENCIAL Dep. ${String(x.ccExpense.split('.').at(-2) || '').replace(/^0+/, '')}`, alicuota: `${x.pct.toFixed(2)}% RETROACTIVIDAD`, provision: x.provisionU, contabilizado: 0, acumuladoAnterior: x.acumuladoU, delta: x.deltaU, acumuladoActual: x.acumuladoU + x.deltaU }))
+    ],
     prudencial: prudRows, prudencialTotal, lineas: nd
   };
 }
