@@ -25,7 +25,7 @@ El motor de cálculo es el mismo del script de Google Sheets. Se probó con los 
 2. Cree un proyecto con estos datos:
    - Nombre: `apartados`.
    - Región: la más cercana. *AWS US East* funciona bien desde Venezuela.
-3. Pulse **Connect** y copie la *connection string*. Empieza por `postgresql://` y termina en `?sslmode=require`. La necesitará en el paso 3.
+3. Pulse **Connect** y copie la *connection string*. Empieza por `postgresql://` y termina en `?sslmode=verify-full`. La necesitará en el paso 3.
 4. Cree las tablas: en **SQL Editor**, pegue todo el archivo `db/schema.sql` y pulse **Run**. También puede hacerlo después, desde la app, con el botón **Crear las tablas**.
 
 ## 2. Entrada con Google (15 min)

@@ -119,7 +119,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -166,6 +166,7 @@ function elegirCasa() {
 }
 function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
+  $('#navCorreos').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
@@ -637,8 +638,8 @@ async function accion(i) {
 }
 const hace = t => { if (!t) return ''; const m = Math.round((Date.now() - new Date(t).getTime()) / 60000); return m < 1 ? 'hace un momento' : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} día(s)`; };
 const fechaCorreo = t => t ? new Date(t).toLocaleString('es-VE', { timeZone: 'America/Caracas', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-async function verBandeja() {
-  const caja = $('#bandeja'); if (!caja) return;
+async function verBandeja(selector = '#bandeja', titulo = 'Correos · bandeja de salida') {
+  const caja = $(selector); if (!caja) return;
   const rs = await callAll('bandeja', contaEmps());
   const ok = rs.filter(x => x.r), ult = ok.map(x => x.r.ultimoEnvio).filter(Boolean).sort().pop();
   const atasco = ok.filter(x => x.r.pendientes && x.r.minutosEnCola > 20);
@@ -649,13 +650,18 @@ async function verBandeja() {
       : `<div class="msg info">Todavía no se ha enviado ningún correo. ${pend ? `Hay ${pend} en cola: si en 10 minutos no salen, revise el robot en Apps Script.` : 'Pruebe con «Probar recordatorios».'}</div>`;
   const filas = ok.flatMap(x => x.r.correos.map(c => Object.assign({ emp: x.emp }, c))).sort((a, b) => new Date(b.creado) - new Date(a.creado)).slice(0, 30);
   const pill = c => c.estado === 'ENVIADO' ? '<span class="pill p-green">Enviado</span>' : c.estado === 'ERROR' ? '<span class="pill p-red">Error</span>' : '<span class="pill p-amber">En cola</span>';
-  caja.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">Correos · bandeja de salida</h3><span style="flex:1"></span><button class="btn sm" id="bBand">Actualizar</button></div>${estado}
+  caja.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">${esc(titulo)}</h3><span style="flex:1"></span><button class="btn sm" id="bBand">Actualizar</button></div>${estado}
     <div class="tw"><table><thead><tr>${todas() ? '<th>Casa</th>' : ''}<th>Creado</th><th>Para</th><th>Asunto</th><th>Estado</th><th>Enviado</th></tr></thead><tbody>
     ${filas.length ? filas.map(c => `<tr>${todas() ? `<td>${tag(c.emp)}</td>` : ''}<td style="white-space:nowrap">${fechaCorreo(c.creado)}</td><td>${esc(c.para).replace(/,/g, ', ')}</td><td>${esc(c.asunto)}${c.error ? `<br><span class="muted" style="color:#b3261e">${esc(c.error)}</span>` : ''}</td>
       <td>${pill(c)}${c.estado === 'ERROR' ? ` <button class="btn sm" data-rein="${esc(c.emp)}|${c.id}">Reintentar</button>` : ''}</td><td style="white-space:nowrap">${fechaCorreo(c.enviado)}</td></tr>`).join('') : `<tr><td colspan="6" class="empty">No hay correos.</td></tr>`}
     </tbody></table></div></div>`;
-  $('#bBand').onclick = () => verBandeja().catch(fallo);
-  caja.querySelectorAll('[data-rein]').forEach(b => b.onclick = async () => { const [e, id] = b.dataset.rein.split('|'); await call(e, 'reintentarCorreo', +id); verBandeja().catch(fallo); });
+  $('#bBand').onclick = () => verBandeja(selector, titulo).catch(fallo);
+  caja.querySelectorAll('[data-rein]').forEach(b => b.onclick = async () => { const [e, id] = b.dataset.rein.split('|'); await call(e, 'reintentarCorreo', +id); verBandeja(selector, titulo).catch(fallo); });
+}
+async function verCorreos() {
+  const v = $('#v-correos');
+  v.innerHTML = `<h2>Correos enviados</h2><p class="muted">Historial de los correos generados por el sistema y gestionados por el robot. Aquí puede verificar destinatarios, asunto, estado, fecha de envío y errores. La vista incluye también los correos pendientes y fallidos para facilitar su seguimiento.</p><div id="correosListado"></div>`;
+  await verBandeja('#correosListado', 'Historial de correos');
 }
 async function previaApartado() {
   const rs = await callAll('previaApartado', contaEmps());
