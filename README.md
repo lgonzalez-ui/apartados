@@ -174,3 +174,9 @@ Cada tarjeta muestra cantidad de apartados y saldos en USD y Bs. Al seleccionarl
 ## Versión 51: registro independiente en Bs y USD
 
 Consulte `CAMBIOS_VERSION_51.md`. La opción se activa por concepto desde Catálogo → Registro en doble moneda. Al activarla, la pantalla de carga presenta campos separados para Bs y USD; ambos importes se distribuyen de forma independiente con los mismos porcentajes y se conservan en el gasto, la contrapartida y la liberación. SFL mantiene la responsabilidad de revalorizar el pasivo.
+
+## Nueva sección · Reservas y contingencias (versión 52)
+
+La sección **Reservas y contingencias** permite cargar el Balance de comprobación y el Mayor analítico 7.1.4; el Mayor 7.1.3.19 es opcional. La distribución de la reserva prudencial se toma directamente del motor existente `HC_TOTAL`, alimentado por **Distribuciones → Colaboradores por centro de costo**. No se mantienen porcentajes paralelos ni se guardan archivos o resultados de procesamiento en la base de datos.
+
+El módulo genera un reporte Excel y un cargador SFL con hojas `Asiento` y `ND`. La cabecera del cargador siempre utiliza `CG / CG / A`, incluso para BEVAL en USD. Consulte `CAMBIOS_VERSION_52_RESERVAS.md` para el detalle y las limitaciones de validación.

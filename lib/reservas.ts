@@ -1,0 +1,177 @@
+import type { Q } from './db';
+import { contexto } from './servicio';
+import { num, MESES } from './util';
+import { distribucion as obtenerDistribucion } from './motor';
+
+export type Matrix = unknown[][];
+type CC = { cc: string; pct: number; colaboradores: number; descripcion: string };
+type Money = { ves: number; usd: number };
+type Reserva = { nombre: string; cuentaReserva: string; cuentaCalculo: string; cuentaGasto: string; cuentaSfl: string; ccGasto: string; rate: number; tipo: 'A'|'P' };
+
+const FIJAS: Reserva[] = [
+  { nombre: 'Apartado P/Deudores Por Ventas', cuentaReserva: '1.1.3.09.6.001', cuentaCalculo: '7.1.3.01.1.001', cuentaGasto: '7.1.4.01.1.033', cuentaSfl: '1.1.3.09.6.001', ccGasto: '01.01.091.01', rate: .01, tipo: 'A' },
+  { nombre: 'Reserva P/Merma', cuentaReserva: '1.1.5.09.1.002', cuentaCalculo: '5.1.1.14.1.998', cuentaGasto: '7.1.4.01.2.012', cuentaSfl: '1.1.5.09.1.002', ccGasto: '01.01.089.01', rate: .005, tipo: 'A' },
+  { nombre: 'Reserva P/Liquidacion', cuentaReserva: '2.9.1.01.2.030', cuentaCalculo: '7.1.1.03.1.004', cuentaGasto: '7.1.4.01.1.045', cuentaSfl: '2.9.1.01.2.030', ccGasto: '01.01.080.01', rate: .003, tipo: 'P' },
+  { nombre: 'Contingencias Gastos', cuentaReserva: '2.9.1.01.2.033', cuentaCalculo: '7.1.3.06.1.003', cuentaGasto: '7.1.4.01.1.037', cuentaSfl: '2.9.1.01.2.033', ccGasto: '01.01.080.01', rate: .0025, tipo: 'P' },
+  { nombre: 'Reserva P/Reparac. Edificios', cuentaReserva: '2.9.1.01.3.001', cuentaCalculo: '7.1.3.11.0.000', cuentaGasto: '7.1.4.01.1.031', cuentaSfl: '2.9.1.01.3.001', ccGasto: '01.01.080.01', rate: .003, tipo: 'P' },
+];
+const digits = (v: unknown) => String(v ?? '').replace(/[^0-9]/g, '');
+const text = (v: unknown) => String(v ?? '').trim();
+const n = (v: unknown) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  let s = text(v).replace(/\s|\$/g, ''); if (!s || s === '-') return 0;
+  const c = s.lastIndexOf(','), p = s.lastIndexOf('.');
+  if (c >= 0 && p >= 0) s = c > p ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+  else if (c >= 0) s = /^-?\d{1,3}(,\d{3})+$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+  const x = Number(s); return Number.isFinite(x) ? x : 0;
+};
+const keyAccount = (v: unknown) => digits(v).replace(/^0+/, '');
+function balanceMap(rows: Matrix) {
+  const m = new Map<string, { openV: number; debitV: number; creditV: number; openU: number; debitU: number; creditU: number }>();
+  for (const r of rows || []) {
+    const k = keyAccount(r?.[0]); if (!k || k.length < 8) continue;
+    const old = m.get(k) || { openV: 0, debitV: 0, creditV: 0, openU: 0, debitU: 0, creditU: 0 };
+    old.openV += n(r[3]); old.debitV += n(r[4]); old.creditV += n(r[5]);
+    old.openU += n(r[8]); old.debitU += n(r[9]); old.creditU += n(r[10]); m.set(k, old);
+  }
+  return m;
+}
+function getBal(m: ReturnType<typeof balanceMap>, account: string) {
+  return m.get(keyAccount(account)) || { openV: 0, debitV: 0, creditV: 0, openU: 0, debitU: 0, creditU: 0 };
+}
+function calcDelta(provision: number, accounted: number, previous: number) {
+  if (provision > accounted) return provision - accounted;
+  return -Math.min(accounted - provision, Math.max(0, previous));
+}
+function headerIndex(rows: Matrix, words: string[]) {
+  for (let i = 0; i < Math.min(rows.length, 30); i++) {
+    const line = (rows[i] || []).map(x => text(x).toLowerCase()).join('|');
+    if (words.every(w => line.includes(w))) return i;
+  }
+  return -1;
+}
+function colIndex(headers: unknown[], candidates: string[]) {
+  const norm = (s: unknown) => text(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const h = headers.map(norm);
+  for (const c of candidates.map(norm)) { const ix = h.findIndex(x => x === c || x.includes(c)); if (ix >= 0) return ix; }
+  return -1;
+}
+function mayorColumns(rows: Matrix, needsCC: boolean) {
+  const i = headerIndex(rows, needsCC ? ['cuenta', 'centro'] : ['cuenta']);
+  if (i < 0) throw new Error('No se identificó la fila de encabezados del Mayor. Verifique que el archivo incluya Cuenta y Centro de Costo cuando corresponda.');
+  const h = rows[i] || [];
+  const cuenta = colIndex(h, ['cuenta contable', 'cuenta']);
+  const cc = needsCC ? colIndex(h, ['centro de costo', 'centro costo', 'centro']) : -1;
+  const debV = colIndex(h, ['debito local', 'debitos local', 'debito bs', 'debitos bs', 'debito']);
+  const creV = colIndex(h, ['credito local', 'creditos local', 'credito bs', 'creditos bs', 'credito']);
+  const debU = colIndex(h, ['debito dolar', 'debitos dolar', 'debito usd', 'debitos usd']);
+  const creU = colIndex(h, ['credito dolar', 'creditos dolar', 'credito usd', 'creditos usd']);
+  if (cuenta < 0 || (needsCC && cc < 0) || debV < 0 || creV < 0) throw new Error('El Mayor debe incluir Cuenta, Débito Local y Crédito Local' + (needsCC ? ', además de Centro de Costo' : '') + '.');
+  return { start: i + 1, cuenta, cc, debV, creV, debU, creU, headers: h };
+}
+function bonusFromMayor(rows?: Matrix | null): Money {
+  if (!rows?.length) return { ves: 0, usd: 0 };
+  const c = mayorColumns(rows, false);
+  const ref = colIndex(c.headers, ['referencia']);
+  const desc = colIndex(c.headers, ['descripcion', 'descripción']);
+  let ves = 0, usd = 0;
+  for (const r of rows.slice(c.start)) {
+    const marker = (ref >= 0 ? text(r[ref]) : '') + ' ' + (desc >= 0 ? text(r[desc]) : '');
+    if (!/EGRESO/i.test(marker)) continue;
+    ves += n(r[c.debV]) - n(r[c.creV]);
+    if (c.debU >= 0 && c.creU >= 0) usd += n(r[c.debU]) - n(r[c.creU]);
+  }
+  return { ves, usd };
+}
+export async function infoReservas(q: Q, empresaId: number) {
+  const ctx = await contexto(q, empresaId);
+  const activos = ctx.ccs.filter(c => c.participa && c.colab > 0);
+  if (!activos.length) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
+  const pct = obtenerDistribucion(ctx, 'HC_TOTAL');
+  const porCC = new Map<string, number>(pct.map(x => [x.cc, x.pct] as [string, number]));
+  const nombres = new Map<string, string>((await q('SELECT cc, descripcion FROM centros_costo WHERE empresa_id = $1', [empresaId])).map(x => [String(x.cc), String(x.descripcion || '')] as [string, string]));
+  return { empresa: ctx.empresa, periodo: ctx.per, centros: activos.map(c => ({ cc: c.cc, colaboradores: c.colab, descripcion: nombres.get(c.cc) || '', pct: (porCC.get(c.cc) || 0) * 100 })) };
+}
+
+export async function calcularReservas(q: Q, empresaId: number, input: { balance: Matrix; mayor714: Matrix; mayor713?: Matrix | null; fecha: string; asiento: string; moneda: 'USD'|'VES'|'AMBAS'; ejercicio: string }) {
+  const ctx = await contexto(q, empresaId);
+  if (!input.fecha || !/^\d{4}-\d{2}-\d{2}$/.test(input.fecha) || Number.isNaN(new Date(input.fecha + 'T00:00:00Z').getTime())) throw new Error('Indique una fecha válida para el asiento.');
+  if (!String(input.asiento || '').trim()) throw new Error('Indique el número de asiento.');
+  if (!input.balance?.length) throw new Error('El Balance de comprobación es obligatorio.');
+  if (!input.mayor714?.length) throw new Error('El Mayor analítico 7.1.4 es obligatorio.');
+  const ccs = ctx.ccs.filter(c => c.participa && c.colab > 0);
+  const totalColab = ccs.reduce((s, c) => s + c.colab, 0);
+  if (!(totalColab > 0)) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
+  const pctExistente = obtenerDistribucion(ctx, 'HC_TOTAL');
+  const pctPorCC = new Map<string, number>(pctExistente.map(x => [x.cc, x.pct] as [string, number]));
+  const distrib = ccs.map(c => ({ cc: c.cc, descripcion: '', colaboradores: c.colab, pct: pctPorCC.get(c.cc) || 0 })).filter(c => c.pct > 0);
+  const bal = balanceMap(input.balance);
+  const ventas = getBal(bal, '4.0.0.00.0.000');
+  const ventasV = ventas.creditV - ventas.debitV, ventasU = ventas.creditU - ventas.debitU;
+  const may714Cols = mayorColumns(input.mayor714, true);
+  const may714 = input.mayor714.slice(may714Cols.start);
+  const deptAccum = new Map<string, Money>();
+  const targetPru = keyAccount('7.1.4.01.1.032');
+  for (const r of may714) {
+    if (keyAccount(r[may714Cols.cuenta]) !== targetPru) continue;
+    const cc = text(r[may714Cols.cc]);
+    const m = deptAccum.get(cc) || { ves: 0, usd: 0 };
+    m.ves += n(r[may714Cols.debV]) - n(r[may714Cols.creV]);
+    if (may714Cols.debU >= 0 && may714Cols.creU >= 0) m.usd += n(r[may714Cols.debU]) - n(r[may714Cols.creU]);
+    deptAccum.set(cc, m);
+  }
+  const bonus = bonusFromMayor(input.mayor713);
+  const fixedDeltas: { def: Reserva; ves: number; usd: number; provisionV: number; provisionU: number; accountedV: number; accountedU: number }[] = [];
+  for (const def of FIJAS) {
+    const reserve = getBal(bal, def.cuentaReserva), exp = getBal(bal, def.cuentaCalculo);
+    const provV = ventasV * def.rate, provU = ventasU * def.rate;
+    const accV = exp.debitV - exp.creditV, accU = exp.debitU - exp.creditU;
+    fixedDeltas.push({ def, ves: calcDelta(provV, accV, reserve.openV), usd: calcDelta(provU, accU, reserve.openU), provisionV: provV, provisionU: provU, accountedV: accV, accountedU: accU });
+  }
+  const liquidacionFija = fixedDeltas.find(x => x.def.cuentaReserva === '2.9.1.01.2.030');
+  const cuentaSocial1 = getBal(bal, '7.1.1.03.1.001'), cuentaSocial4 = getBal(bal, '7.1.1.03.1.004'), cuentaSocial20 = getBal(bal, '7.1.1.03.1.020');
+  const prudBaseV = ventasV * .008 - (cuentaSocial1.debitV - cuentaSocial1.creditV) - (cuentaSocial4.debitV - cuentaSocial4.creditV) - (liquidacionFija?.ves || 0) - (cuentaSocial20.debitV - cuentaSocial20.creditV) - bonus.ves;
+  const prudBaseU = ventasU * .008 - (cuentaSocial1.debitU - cuentaSocial1.creditU) - (cuentaSocial4.debitU - cuentaSocial4.creditU) - (liquidacionFija?.usd || 0) - (cuentaSocial20.debitU - cuentaSocial20.creditU) - bonus.usd;
+  const prudRows = distrib.map(d => {
+    const ccDeptRaw = d.cc.split('.').filter(Boolean).at(-2) || d.cc.replace(/\D/g, '').slice(-3);
+    const ccDept = String(ccDeptRaw).replace(/^0+/, '') || '0';
+    const ccExpense = `01.01.0${ccDept}.01`;
+    const accumulated = deptAccum.get(ccExpense) || { ves: 0, usd: 0 };
+    const pV = prudBaseV * d.pct, pU = prudBaseU * d.pct;
+    const deltaV = calcDelta(pV, accumulated.ves, Math.max(0, accumulated.ves));
+    const deltaU = calcDelta(pU, accumulated.usd, Math.max(0, accumulated.usd));
+    return { cc: d.cc, ccExpense, colaboradores: d.colaboradores, pct: d.pct * 100, provisionV: pV, provisionU: pU, acumuladoV: accumulated.ves, acumuladoU: accumulated.usd, deltaV, deltaU };
+  });
+  const filas: any[] = [];
+  const incluir = (v: number, u: number) => input.moneda === 'AMBAS' ? [v, u] : input.moneda === 'USD' ? [0, u] : [v, 0];
+  const addPair = (name: string, expense: string, liability: string, ccExpense: string, v: number, u: number) => {
+    const [ves, usd] = incluir(v, u); if (Math.abs(ves) < .005 && Math.abs(usd) < .005) return;
+    const positive = ves >= 0 && usd >= 0;
+    const mixed = ves * usd < 0;
+    const push = (cc: string, account: string, debit: boolean, amountV: number, amountU: number, desc: string) => filas.push({ nombre: desc, cc, cuenta: account, debV: debit ? Math.abs(amountV) : 0, debU: debit ? Math.abs(amountU) : 0, creV: debit ? 0 : Math.abs(amountV), creU: debit ? 0 : Math.abs(amountU) });
+    if (mixed) {
+      // Mantiene el signo independiente por moneda: cada moneda se contabiliza en su lado correspondiente.
+      push(ccExpense, expense, ves >= 0, ves, 0, name);
+      push('00.00.000.00', liability, ves < 0, ves, 0, name);
+      push(ccExpense, expense, usd >= 0, 0, usd, name);
+      push('00.00.000.00', liability, usd < 0, 0, usd, name);
+    } else {
+      push(ccExpense, expense, positive, ves, usd, name);
+      push('00.00.000.00', liability, !positive, ves, usd, name);
+    }
+  };
+  fixedDeltas.forEach(x => addPair(x.def.nombre, x.def.cuentaGasto, x.def.cuentaReserva, x.def.ccGasto, x.ves, x.usd));
+  prudRows.forEach(x => addPair('Reserva prudencial', '7.1.4.01.1.032', '2.9.1.01.4.001', x.ccExpense, x.deltaV, x.deltaU));
+  if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
+  const fechaRef = new Date(input.fecha + 'T00:00:00');
+  const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);
+  const nd = filas.map((f, i) => ({ consecutivo: i + 1, nit: '', cc: f.cc, cuenta: f.cuenta, fuente: 'APARTADO RESERVA', referencia: ref, debV: f.debV, debU: f.debU, creV: f.creV, creU: f.creU }));
+  return {
+    empresa: ctx.empresa, periodo: ctx.per, fecha: input.fecha, asiento: input.asiento, referencia: ref, moneda: input.moneda,
+    cabecera: { paquete: 'CG', tipo: 'CG', contabilidad: 'A' },
+    ventas: { ves: ventasV, usd: ventasU }, bonus, prudBase: { ves: prudBaseV, usd: prudBaseU },
+    distribucion: distrib.map(d => ({ cc: d.cc, colaboradores: d.colaboradores, pct: d.pct * 100 })),
+    reservasFijas: fixedDeltas.map(x => ({ nombre: x.def.nombre, provisionV: x.provisionV, provisionU: x.provisionU, contabilizadoV: x.accountedV, contabilizadoU: x.accountedU, deltaV: x.ves, deltaU: x.usd })),
+    prudencial: prudRows, lineas: nd
+  };
+}

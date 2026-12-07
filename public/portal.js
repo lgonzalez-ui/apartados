@@ -119,7 +119,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, reservas: verReservas, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -168,6 +168,7 @@ function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navCorreos').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
+  $('#navReservas').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
   $('#navCfg').style.display = S.admin ? '' : 'none';
@@ -839,6 +840,82 @@ async function verCarg() {
     if (ref === null) return;
     try { const r = await call(b.dataset.anemp, 'anularCargador', +b.dataset.anul, ref); msg(r.mensaje); await verCarg(); } catch (x) { fallo(x); }
   });
+}
+
+/* ================= GENERADOR DE RESERVAS Y CONTINGENCIAS ================= */
+const RV = { empresa: '', info: null, resultado: null };
+async function verReservas() {
+  const opciones = S.emps.filter(e => e.conta).map(e => e.empresa);
+  if (!opciones.length && !S.admin) { $('#v-reservas').innerHTML = '<div class="card empty">Esta sección es exclusiva de Contabilidad.</div>'; return; }
+  if (!RV.empresa || !opciones.includes(RV.empresa)) RV.empresa = opciones.includes(S.emp) ? S.emp : (opciones[0] || S.emp);
+  RV.resultado = null;
+  await cargarXlsxLib();
+  const hoy = new Date(); const fecha = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
+  $('#v-reservas').innerHTML = `<h2>Generador de reservas y contingencias</h2>
+    <p class="muted">Calcula las reservas con los archivos contables del período y genera el cargador especial para SFL. La distribución prudencial se toma automáticamente de <b>Distribuciones → Colaboradores por centro de costo</b>. Los archivos y resultados se procesan temporalmente y no se guardan en la base de datos.</p>
+    <div class="card"><div class="grid">
+      <div><label>Filial</label><select id="rvEmpresa">${opciones.map(e => `<option ${e === RV.empresa ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
+      <div><label>Moneda del cargador</label><select id="rvMoneda"><option value="AMBAS">Ambas monedas</option><option value="USD">Solo dólares</option><option value="VES">Solo bolívares</option></select></div>
+      <div><label>Ejercicio</label><input id="rvEjercicio" value="25/26" placeholder="25/26"></div>
+      <div><label>Fecha del asiento</label><input id="rvFecha" type="date" value="${fecha}"></div>
+      <div><label>Número de asiento</label><input id="rvAsiento" value="CG000000" placeholder="CG000000"></div>
+    </div></div>
+    <div class="card"><h3>Archivos de entrada</h3><div class="grid">
+      <div><label>Balance de comprobación <span class="lock">Obligatorio</span></label><input id="rvBalance" type="file" accept=".xls,.xlsx,.xlsb"></div>
+      <div><label>Mayor analítico 7.1.4 <span class="lock">Obligatorio</span></label><input id="rvMayor714" type="file" accept=".xls,.xlsx,.xlsb"></div>
+      <div><label>Mayor analítico 7.1.3.19 <span class="muted">Opcional</span></label><input id="rvMayor713" type="file" accept=".xls,.xlsx,.xlsb"><p class="muted" style="font-size:12px">Si no se carga, la bonificación por egreso se considera cero; los demás cálculos continúan.</p></div>
+    </div><div class="row" style="margin-top:14px"><button class="btn pri" id="rvProcesar">Calcular reservas y generar cargadores</button></div><div id="rvEstado" class="muted" style="margin-top:10px"></div></div>
+    <div id="rvDistribucion"></div><div id="rvResultado"></div>`;
+  $('#rvEmpresa').onchange = () => { RV.empresa = $('#rvEmpresa').value; verReservas().catch(fallo); };
+  $('#rvProcesar').onclick = () => procesarReservas().catch(fallo);
+  $('#v-reservas').querySelectorAll('input, select').forEach(el => { if (el.id !== 'rvEmpresa') el.addEventListener('change', () => { RV.resultado = null; const out = $('#rvResultado'); if (out) out.innerHTML = ''; }); });
+  await cargarDistribucionReservas();
+}
+async function cargarDistribucionReservas() {
+  const r = await fetch('/api/reservas?empresa=' + encodeURIComponent(RV.empresa), { cache: 'no-store' });
+  const x = await r.json(); if (!x.ok) throw new Error(x.error || 'No se pudo leer la distribución de colaboradores.');
+  RV.info = x.r;
+  $('#rvDistribucion').innerHTML = `<div class="card"><h3>Distribución automática de la reserva prudencial · ${esc(RV.empresa)}</h3><p class="muted">Fuente: centros de costo configurados en el sistema. Total de colaboradores: <b>${sum(RV.info.centros, c => c.colaboradores)}</b>.</p><div class="tw"><table><thead><tr><th>Centro de costo</th><th class="num">Colaboradores</th><th class="num">Distribución</th></tr></thead><tbody>${RV.info.centros.map(c => `<tr><td>${esc(c.cc)}</td><td class="num">${c.colaboradores}</td><td class="num">${fmt(c.pct, 4)}%</td></tr>`).join('')}</tbody></table></div></div>`;
+}
+async function leerMatrizReserva(file, label, obligatorio) {
+  if (!file) { if (obligatorio) throw new Error('Debe seleccionar el archivo: ' + label + '.'); return null; }
+  const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', dense: true, cellFormula: false, cellHTML: false, cellText: false });
+  const sheet = wb.Sheets[wb.SheetNames[0]]; if (!sheet) throw new Error(label + ': el archivo no contiene hojas legibles.');
+  return XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: '' });
+}
+function descargarBase64(base64, filename) {
+  const bin = atob(base64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+  const a = document.createElement('a'); a.href = url; a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+async function procesarReservas() {
+  const btn = $('#rvProcesar'), estado = $('#rvEstado'); btn.disabled = true; estado.textContent = 'Leyendo archivos y ejecutando los cálculos…'; cargando(1);
+  try {
+    const [balance, mayor714, mayor713] = await Promise.all([
+      leerMatrizReserva($('#rvBalance').files[0], 'Balance de comprobación', true),
+      leerMatrizReserva($('#rvMayor714').files[0], 'Mayor analítico 7.1.4', true),
+      leerMatrizReserva($('#rvMayor713').files[0], 'Mayor analítico 7.1.3.19', false)
+    ]);
+    const body = { empresa: RV.empresa, balance, mayor714, mayor713, fecha: $('#rvFecha').value, asiento: $('#rvAsiento').value.trim(), moneda: $('#rvMoneda').value, ejercicio: $('#rvEjercicio').value.trim() };
+    let payload = JSON.stringify(body), contentType = 'application/json';
+    if (window.CompressionStream) {
+      const stream = new Blob([payload]).stream().pipeThrough(new CompressionStream('gzip'));
+      payload = await new Response(stream).arrayBuffer(); contentType = 'application/gzip';
+    }
+    const resp = await fetch('/api/reservas', { method: 'POST', headers: { 'Content-Type': contentType }, body: payload });
+    const x = await resp.json(); if (!x.ok) throw new Error(x.error || 'No se pudo calcular la reserva.');
+    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
+  } finally { btn.disabled = false; cargando(-1); }
+}
+function pintarResultadoReservas() {
+  const r = RV.resultado; if (!r) return;
+  $('#rvResultado').innerHTML = `<div class="card"><h3>Resultado del cálculo · ${esc(r.empresa)}</h3><div class="grid"><div><span class="muted">Ventas netas Bs</span><h3>${fmt(r.ventas.ves, 2)}</h3></div><div><span class="muted">Ventas netas USD</span><h3>${fmt(r.ventas.usd, 2)}</h3></div><div><span class="muted">Base prudencial Bs</span><h3>${fmt(r.prudBase.ves, 2)}</h3></div><div><span class="muted">Base prudencial USD</span><h3>${fmt(r.prudBase.usd, 2)}</h3></div></div>
+    <h3>Reservas fijas</h3><div class="tw"><table><thead><tr><th>Concepto</th><th class="num">Variación Bs</th><th class="num">Variación USD</th></tr></thead><tbody>${r.reservasFijas.map(x => `<tr><td>${esc(x.nombre)}</td><td class="num">${fmt(x.deltaV, 2)}</td><td class="num">${fmt(x.deltaU, 2)}</td></tr>`).join('')}</tbody></table></div>
+    <h3>Reserva prudencial por departamento</h3><div class="tw"><table><thead><tr><th>Centro de costo</th><th class="num">Colab.</th><th class="num">%</th><th class="num">Variación Bs</th><th class="num">Variación USD</th></tr></thead><tbody>${r.prudencial.map(x => `<tr><td>${esc(x.cc)}</td><td class="num">${x.colaboradores}</td><td class="num">${fmt(x.pct, 4)}%</td><td class="num">${fmt(x.deltaV, 2)}</td><td class="num">${fmt(x.deltaU, 2)}</td></tr>`).join('')}</tbody></table></div>
+    <p class="muted">SFL: Paquete CG · Tipo CG · Contabilidad A · ${r.lineas.length} líneas. La misma configuración aplica a BEVAL USD.</p>
+    <div class="row"><button class="btn pri" id="rvDescargarCargador">Descargar cargador SFL</button><button class="btn" id="rvDescargarReporte">Descargar reporte de cálculo</button></div></div>`;
+  $('#rvDescargarCargador').onclick = () => descargarBase64(r.loader, `Cargador_Reservas_${r.empresa}_${r.asiento}.xlsx`);
+  $('#rvDescargarReporte').onclick = () => descargarBase64(r.report, `Reporte_Reservas_${r.empresa}_${r.asiento}.xlsx`);
 }
 
 /* ================= DISTRIBUCIONES POR CENTRO DE COSTO ================= */
