@@ -66,11 +66,18 @@ export async function POST(req: NextRequest) {
     wr.creator = 'Centro de Control de Apartados y Liberaciones';
     wr.subject = 'Reporte de reservas y contingencias';
     wr.created = new Date();
-    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: 'FFFFFFFF' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FF24445C' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
-    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FF24445C' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFEAF0F5' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
-    const cellBorder = { top: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, bottom: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, left: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, right: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } } };
-    const headerStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFDCE7F0' } }, alignment: { horizontal: 'center', vertical: 'middle' as const, wrapText: true }, border: cellBorder };
-    const totalStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFE8EEF4' } }, border: cellBorder };
+    // Identidad corporativa por filial: mismos colores definidos en MARCAS del portal.
+    const brand = ({
+      FEBECA: { main: 'FF009EE3', dark: 'FF006591', soft: 'FFF0F9FD', border: 'FFBFE7F8', ink: 'FFFFFFFF' },
+      BEVAL:  { main: 'FFCCDB2A', dark: 'FF5B640F', soft: 'FFF8FBE6', border: 'FFE5F095', ink: 'FF172000' },
+      SILLACA:{ main: 'FFE5007D', dark: 'FF940051', soft: 'FFFDF0F7', border: 'FFF9BCD9', ink: 'FFFFFFFF' },
+      PRISMA: { main: 'FFC6C6C6', dark: 'FF4A4A4A', soft: 'FFF9FAFB', border: 'FFE2E2E2', ink: 'FF202A34' }
+    } as Record<string, {main:string;dark:string;soft:string;border:string;ink:string}>)[resultado.empresa.toUpperCase()] || { main: 'FF24445C', dark: 'FF24445C', soft: 'FFEAF0F5', border: 'FFD5DCE3', ink: 'FFFFFFFF' };
+    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: brand.ink } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: brand.main } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: brand.dark } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: brand.soft } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const cellBorder = { top: { style: 'thin' as const, color: { argb: brand.border } }, bottom: { style: 'thin' as const, color: { argb: brand.border } }, left: { style: 'thin' as const, color: { argb: brand.border } }, right: { style: 'thin' as const, color: { argb: brand.border } } };
+    const headerStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: brand.ink } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: brand.main } }, alignment: { horizontal: 'center', vertical: 'middle' as const, wrapText: true }, border: cellBorder };
+    const totalStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: brand.dark } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: brand.soft } }, border: cellBorder };
     const prepareSheet = (ws: any, title: string, widths: number[]) => {
       ws.mergeCells(1, 1, 1, widths.length); ws.getCell(1, 1).value = `${resultado.empresa}, C.A.`; ws.getCell(1, 1).style = titleStyle;
       ws.mergeCells(2, 1, 2, widths.length); ws.getCell(2, 1).value = title; ws.getCell(2, 1).style = titleStyle;
@@ -84,9 +91,9 @@ export async function POST(req: NextRequest) {
       row.height = 22;
       for (let ci = 1; ci <= columnCount; ci++) {
         const c = row.getCell(ci);
-        c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF172B3A' } };
-        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCE7F0' } };
-        c.border = { ...cellBorder, top: { style: 'medium', color: { argb: 'FF7892A6' } } };
+        c.font = { name: 'Arial', size: 9, bold: true, color: { argb: brand.dark } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: brand.soft } };
+        c.border = { ...cellBorder, top: { style: 'medium', color: { argb: brand.main } } };
         c.alignment = ci === 1 ? { horizontal: 'left', vertical: 'middle' } : { horizontal: 'right', vertical: 'middle' };
       }
     };
@@ -107,12 +114,12 @@ export async function POST(req: NextRequest) {
     const addCurrencyBlock = (label: string, ventas: number, rows: any[]) => {
       const band = f.addRow([label]); f.mergeCells(band.number, 1, band.number, 7);
       band.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } };
-      band.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+      band.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: brand.soft } };
       const sales = f.addRow(['VENTAS NETAS (BASE 100%)', null, ventas]);
       sales.height = 23;
       sales.eachCell((c: any) => {
         c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
-        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: brand.soft } };
         c.border = cellBorder;
         c.alignment = { vertical: 'middle' };
       });
@@ -149,7 +156,7 @@ export async function POST(req: NextRequest) {
     const distTitle = p.addRow([]); p.mergeCells(distTitle.number, 1, distTitle.number, 4);
     distTitle.getCell(1).value = 'DISTRIBUCIÓN POR DEPARTAMENTO';
     distTitle.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } };
-    distTitle.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+    distTitle.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: brand.soft } };
     p.addRow(['DEPARTAMENTO', 'DISTRIBUCIÓN %', 'MONTO BS.', 'MONTO USD']); styleHeader(p.getRow(p.rowCount));
     const distDataStart = p.rowCount + 1;
     resultado.prudencial.forEach((x: any) => p.addRow([x.cc, x.pct, x.deltaV, x.deltaU]));
@@ -192,9 +199,9 @@ export async function POST(req: NextRequest) {
     legalTotal.getCell(4).numFmt = '#,##0.00;[Red](#,##0.00);-'; legalTotal.getCell(5).numFmt = '#,##0.00;[Red](#,##0.00);-';
     al.addRow([]);
     const tasaRow = al.addRow(['TASA DE CONVERSIÓN PATENTE / LOCTI', legal.tasa]);
-    tasaRow.height = 21; tasaRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF24445C' } }; tasaRow.getCell(2).numFmt = '#,##0.0000'; tasaRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
+    tasaRow.height = 21; tasaRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: brand.dark } }; tasaRow.getCell(2).numFmt = '#,##0.0000'; tasaRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
     const salesUsdRow = al.addRow(['VENTAS DEL MES USD', legal.servicios.ventasUsd]);
-    salesUsdRow.height = 21; salesUsdRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF24445C' } }; salesUsdRow.getCell(2).numFmt = '#,##0.00;[Red](#,##0.00);-'; salesUsdRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
+    salesUsdRow.height = 21; salesUsdRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: brand.dark } }; salesUsdRow.getCell(2).numFmt = '#,##0.00;[Red](#,##0.00);-'; salesUsdRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
 
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
