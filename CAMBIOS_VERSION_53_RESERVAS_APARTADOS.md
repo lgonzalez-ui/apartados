@@ -5,7 +5,7 @@ Ampliar el módulo existente para que el balance de comprobación se cargue una 
 
 ## Nuevos cálculos
 
-- Base mensual en bolívares: movimiento neto (créditos menos débitos) de la cuenta `4.0.0.00.0.000` + movimiento neto de `6.0.0.00.0.000` − movimiento neto de `6.1.1.12.1.0.000`.
+- Base mensual en bolívares: movimiento neto (créditos menos débitos) de la cuenta `4.0.0.00.0.000` + movimiento neto de `6.0.0.00.0.000` − movimiento neto de `6.1.1.12.1.001`.
 - Patente: 1,5% FEBECA/SILLACA y 2% BEVAL. El monto en Bs se convierte a USD dividiéndolo entre la tasa manual indicada por el usuario.
 - LOCTI: 0,5% para las tres compañías. El monto en Bs se convierte a USD con la misma tasa manual.
 - Servicios prestados PRISMA: ventas netas del mes en USD (créditos menos débitos de `4.0.0.00.0.000`) por 1,3% FEBECA y 1,1% SILLACA/BEVAL.
@@ -34,3 +34,9 @@ Las líneas de gasto y pasivo se generan en pares, con débito/crédito invertid
 - Comprobaciones estáticas de fórmulas, porcentajes, cuentas, centro de costo, fuentes, referencias y NIT: correctas.
 - Integridad del ZIP: verificada tras empaquetar.
 - No fue posible ejecutar `next build` ni las pruebas automatizadas: la instalación de dependencias (`npm ci`) agotó el tiempo disponible y el entorno no quedó con Next.js/tsx instalados. Se requiere ejecutar build y validar con balances reales antes de producción.
+
+
+## Corrección posterior de base de ventas en bolívares
+- La base mensual en Bs utilizada para ventas netas y cálculos que dependen de esa base queda definida como movimiento neto de `4.0.0.00.0.000` + movimiento neto de `6.0.0.00.0.000` − movimiento neto de `6.1.1.12.1.001`.
+- Cada movimiento mensual se calcula como créditos menos débitos (saldo final menos saldo inicial, según la estructura del balance importado).
+- La base USD de servicios prestados continúa tomando únicamente el movimiento mensual de `4.0.0.00.0.000`, según la regla indicada para ese apartado.

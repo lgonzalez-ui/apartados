@@ -129,7 +129,9 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const distrib = ccs.map(c => ({ cc: c.cc, descripcion: '', colaboradores: c.colab, pct: pctPorCC.get(c.cc) || 0 })).filter(c => c.pct > 0);
   const bal = balanceMap(input.balance);
   const ventas = getBal(bal, '4.0.0.00.0.000');
-  const ventasV = ventas.creditV - ventas.debitV, ventasU = ventas.creditU - ventas.debitU;
+  // Las ventas/base mensual en Bs incluyen ingresos 4.0 + cuentas 6.0 - cuenta de ajuste 6.1.1.12.1.001.
+  // Para servicios prestados en USD se conserva exclusivamente el movimiento de la cuenta 4.0.0.00.0.000.
+  const ventasU = ventas.creditU - ventas.debitU;
   // Los apartados legales utilizan el movimiento neto del mes (créditos menos débitos)
   // del Balance de comprobación, no el saldo acumulado de apertura.
   const movimientoMes = (cuenta: string) => {
@@ -138,8 +140,9 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   };
   const movIngresos = movimientoMes('4.0.0.00.0.000');
   const movOtrosIngresos = movimientoMes('6.0.0.00.0.000');
-  const movCuentaAjuste = movimientoMes('6.1.1.12.1.0.000');
+  const movCuentaAjuste = movimientoMes('6.1.1.12.1.001');
   const baseLegalV = movIngresos.ves + movOtrosIngresos.ves - movCuentaAjuste.ves;
+  const ventasV = baseLegalV;
   const patenteRate = /BEVAL/i.test(ctx.empresa) ? 0.02 : 0.015;
   const patenteV = baseLegalV * patenteRate;
   const patenteU = patenteV / tasaApartados;
