@@ -32,6 +32,7 @@ export default async function Inicio() {
           <button data-v="prov" id="navProv" style={{ display: 'none' }}>Provisión semanal</button>
           <button data-v="recup" id="navRecup" style={{ display: 'none' }}>Recuperación PRISMA</button>
           <button data-v="carg">Cargadores SFL</button>
+          <button data-v="reservas" id="navReservas" style={{ display: 'none' }}>Reservas y contingencias</button>
           <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
           <button data-v="bit" id="navBit" style={{ display: 'none' }}>Bitácora</button>
           <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>Configuración</button>
@@ -61,6 +62,7 @@ export default async function Inicio() {
           <section id="v-recup" hidden></section>
           <section id="v-bit" hidden></section>
           <section id="v-carg" hidden></section>
+          <section id="v-reservas" hidden></section>
           <section id="v-dist" hidden></section>
           <section id="v-cfg" hidden></section>
           <section id="v-ayuda" hidden></section>
@@ -70,6 +72,6 @@ export default async function Inicio() {
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
-    <Script src="/portal.js?v=44" strategy="afterInteractive" />
+    <Script src="/portal.js?v=52" strategy="afterInteractive" />
   </>);
 }

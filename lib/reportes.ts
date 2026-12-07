@@ -61,13 +61,24 @@ export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promi
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Portal de apartados';
   wb.calcProperties.fullCalcOnLoad = true;
+  // Si el cuadre corresponde a una sola filial, usa su identidad corporativa.
+  // Los reportes consolidados de varias casas conservan el tema neutro para no privilegiar una marca.
+  const brand = casas.length === 1 ? ({
+    FEBECA: { main: 'FF009EE3', dark: 'FF006591', ink: 'FFFFFFFF' },
+    BEVAL: { main: 'FFCCDB2A', dark: 'FF5B640F', ink: 'FF172000' },
+    SILLACA: { main: 'FFE5007D', dark: 'FF940051', ink: 'FFFFFFFF' },
+    PRISMA: { main: 'FFC6C6C6', dark: 'FF4A4A4A', ink: 'FF202A34' }
+  } as Record<string, {main:string;dark:string;ink:string}>)[casas[0].codigo.toUpperCase()] : null;
+  const brandMain = brand?.main || NAVY;
+  const brandDark = brand?.dark || NAVY;
+  const brandInk = brand?.ink || 'FFFFFFFF';
 
   const encabezado = (ws: any, fila: number, cols: string[]) => {
     const r = ws.getRow(fila); r.values = cols; r.height = 30;
-    r.eachCell((c: any) => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: NAVY } }; c.alignment = { vertical: 'middle', wrapText: true }; });
+    r.eachCell((c: any) => { c.font = { bold: true, color: { argb: brandInk } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: brandMain } }; c.alignment = { vertical: 'middle', wrapText: true }; });
   };
   const titulo = (ws: any, t: string, sub: string) => {
-    ws.getCell('A1').value = t; ws.getCell('A1').font = { bold: true, size: 15, color: { argb: NAVY } };
+    ws.getCell('A1').value = t; ws.getCell('A1').font = { bold: true, size: 15, color: { argb: brandDark } };
     ws.getCell('A2').value = sub; ws.getCell('A2').font = { color: { argb: 'FF5D6877' } };
   };
   const generado = `Casas: ${casas.map(c => c.codigo).join(', ')} · Mes de trabajo ${per} · Generado ${ahoraCaracas().toLocaleString('es-VE')} por ${usuario}`;

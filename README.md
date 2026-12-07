@@ -174,3 +174,26 @@ Cada tarjeta muestra cantidad de apartados y saldos en USD y Bs. Al seleccionarl
 ## Versión 51: registro independiente en Bs y USD
 
 Consulte `CAMBIOS_VERSION_51.md`. La opción se activa por concepto desde Catálogo → Registro en doble moneda. Al activarla, la pantalla de carga presenta campos separados para Bs y USD; ambos importes se distribuyen de forma independiente con los mismos porcentajes y se conservan en el gasto, la contrapartida y la liberación. SFL mantiene la responsabilidad de revalorizar el pasivo.
+
+## Nueva sección · Reservas y contingencias (versión 52)
+
+La sección **Reservas y contingencias** permite cargar el Balance de comprobación y el Mayor analítico 7.1.4; el Mayor 7.1.3.19 es opcional. La distribución de la reserva prudencial se toma directamente del motor existente `HC_TOTAL`, alimentado por **Distribuciones → Colaboradores por centro de costo**. No se mantienen porcentajes paralelos ni se guardan archivos o resultados de procesamiento en la base de datos.
+
+El módulo genera un reporte Excel y un cargador SFL con hojas `Asiento` y `ND`. La cabecera del cargador siempre utiliza `CG / CG / A`, incluso para BEVAL en USD. Consulte `CAMBIOS_VERSION_52_RESERVAS.md` para el detalle y las limitaciones de validación.
+
+
+### Versión 52.1 · Lector de Mayor
+Se amplió la detección de encabezados del Mayor para admitir variantes de Cuenta y Centro de Costo/CC/Departamento, títulos previos y nombres habituales de columnas de débitos y créditos. No se modificó la lógica contable.
+
+### Versión 52.2 · Ajuste del Mayor 7.1.4 y presentación del módulo
+- El lector del Mayor 7.1.4 ya no exige ni busca una columna Cuenta: el archivo se procesa como un reporte previamente filtrado.
+- El acumulado real de la reserva prudencial se obtiene sumando débitos menos créditos por Centro Costos, tanto en moneda local como en USD.
+- Se reconocen variantes de encabezados de moneda local que incluyen Local, Bolívar, Bolívares o Bs, además de Débito/Crédito Dólar.
+- Se reorganizó la interfaz del módulo en pasos, con parámetros, archivos de entrada, distribución automática y resultados mejor jerarquizados.
+- Se mantienen la distribución HC_TOTAL existente, los cálculos de reservas fijas y la generación de cargadores SFL.
+
+## Versión 52.3 — Reporte de Reservas y Contingencias
+
+El módulo presenta el reporte en dos vistas (reservas fijas y base prudencial), incluye los acumulados anterior/actual y muestra el desglose de la base prudencial. El diseño utiliza una paleta corporativa azul grisácea y pastel, con contraste moderado. El Mayor 7.1.4 se interpreta por Centro Costos y columnas de débitos/créditos en ambas monedas; no requiere columna Cuenta.
+
+Ver `CAMBIOS_VERSION_52_3_REPORTE_RESERVAS.md` para el detalle.
