@@ -141,7 +141,12 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     const reserve = getBal(bal, def.cuentaReserva), exp = getBal(bal, def.cuentaCalculo);
     const provV = ventasV * def.rate, provU = ventasU * def.rate;
     const accV = exp.debitV - exp.creditV, accU = exp.debitU - exp.creditU;
-    fixedDeltas.push({ def, ves: calcDelta(provV, accV, reserve.openV), usd: calcDelta(provU, accU, reserve.openU), provisionV: provV, provisionU: provU, accountedV: accV, accountedU: accU, previousV: reserve.openV, previousU: reserve.openU });
+    // Deudores por ventas y Merma son cuentas de naturaleza acreedora/contra-activo:
+    // el saldo de apertura del balance viene con signo contrario al saldo de reserva.
+    // Se invierte únicamente para estas dos reservas; las cuentas 2.9 mantienen su signo original.
+    const previousV = def.tipo === 'A' ? -reserve.openV : reserve.openV;
+    const previousU = def.tipo === 'A' ? -reserve.openU : reserve.openU;
+    fixedDeltas.push({ def, ves: calcDelta(provV, accV, previousV), usd: calcDelta(provU, accU, previousU), provisionV: provV, provisionU: provU, accountedV: accV, accountedU: accU, previousV, previousU });
   }
   const liquidacionFija = fixedDeltas.find(x => x.def.cuentaReserva === '2.9.1.01.2.030');
   const cuentaSocial1 = getBal(bal, '7.1.1.03.1.001'), cuentaSocial4 = getBal(bal, '7.1.1.03.1.004'), cuentaSocial20 = getBal(bal, '7.1.1.03.1.020');
@@ -207,7 +212,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
       { descripcion: 'RESERVA PRUDENCIAL A CONTABILIZAR', ves: prudBaseV, usd: prudBaseU, total: true }
     ],
     distribucion: distrib.map(d => ({ cc: d.cc, colaboradores: d.colaboradores, pct: d.pct * 100 })),
-    reservasFijas: fixedDeltas.map(x => ({ nombre: x.def.nombre, provisionV: x.provisionV, provisionU: x.provisionU, contabilizadoV: x.accountedV, contabilizadoU: x.accountedU, acumuladoAnteriorV: x.previousV, acumuladoAnteriorU: x.previousU, deltaV: x.ves, deltaU: x.usd, acumuladoActualV: x.previousV + x.ves, acumuladoActualU: x.previousU + x.usd })),
+    reservasFijas: fixedDeltas.map(x => ({ nombre: x.def.nombre, alicuota: x.def.rate * 100, provisionV: x.provisionV, provisionU: x.provisionU, contabilizadoV: x.accountedV, contabilizadoU: x.accountedU, acumuladoAnteriorV: x.previousV, acumuladoAnteriorU: x.previousU, deltaV: x.ves, deltaU: x.usd, acumuladoActualV: x.previousV + x.ves, acumuladoActualU: x.previousU + x.usd })),
     prudencial: prudRows, prudencialTotal, lineas: nd
   };
 }

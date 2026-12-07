@@ -90,38 +90,51 @@ export async function POST(req: NextRequest) {
       }
     };
     const f = wr.addWorksheet('RESERVAS FIJAS');
-    prepareSheet(f, 'REPORTE DE RESERVAS FIJAS', [42, 17, 17, 19, 19, 18, 18]);
-    f.addRow([]); f.addRow(['Reserva', 'Provisión Bs', 'Provisión USD', 'Contabilizado Bs', 'Contabilizado USD', 'Acum. anterior Bs', 'Acum. anterior USD']);
-    styleHeader(f.getRow(5));
-    resultado.reservasFijas.forEach((x: any) => f.addRow([x.nombre, x.provisionV, x.provisionU, x.contabilizadoV, x.contabilizadoU, x.acumuladoAnteriorV, x.acumuladoAnteriorU]));
-    const totalF = f.addRow(['TOTALES', ...['provisionV','provisionU','contabilizadoV','contabilizadoU','acumuladoAnteriorV','acumuladoAnteriorU'].map(k => resultado.reservasFijas.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))]);
+    // Se conserva la estructura tabular del reporte Streamlit: primero todas las
+    // columnas en Bs y luego el bloque equivalente en USD.
+    const fixedHeaders = [
+      'CONCEPTO', 'ALÍCUOTA', 'PROVISIÓN BS', 'CONTABILIZADO BS', 'ACUM. ANTERIOR BS', 'RESERVA (714.01) BS', 'ACUM. ACTUAL BS',
+      'PROVISIÓN USD', 'CONTABILIZADO USD', 'ACUM. ANTERIOR USD', 'RESERVA (714.01) USD', 'ACUM. ACTUAL USD'
+    ];
+    prepareSheet(f, 'REPORTE DE RESERVAS FIJAS', [38, 12, 17, 19, 19, 19, 19, 17, 19, 19, 19, 19]);
+    f.addRow([]); f.addRow(fixedHeaders); styleHeader(f.getRow(5));
+    resultado.reservasFijas.forEach((x: any) => f.addRow([
+      x.nombre, x.alicuota, x.provisionV, x.contabilizadoV, x.acumuladoAnteriorV, x.deltaV, x.acumuladoActualV,
+      x.provisionU, x.contabilizadoU, x.acumuladoAnteriorU, x.deltaU, x.acumuladoActualU
+    ]));
+    const totalF = f.addRow(['TOTALES', null,
+      ...['provisionV','contabilizadoV','acumuladoAnteriorV','deltaV','acumuladoActualV'].map(k => resultado.reservasFijas.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0)),
+      ...['provisionU','contabilizadoU','acumuladoAnteriorU','deltaU','acumuladoActualU'].map(k => resultado.reservasFijas.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))
+    ]);
     totalF.eachCell((c: any) => c.style = totalStyle);
-    f.addRow([]); f.addRow(['Concepto', 'Variación Bs', 'Variación USD', 'Acumulado actual Bs', 'Acumulado actual USD']); const variacionHeaderRow = f.rowCount; styleHeader(f.getRow(variacionHeaderRow));
-    resultado.reservasFijas.forEach((x: any) => f.addRow([x.nombre, x.deltaV, x.deltaU, x.acumuladoActualV, x.acumuladoActualU]));
-    styleBody(f, 6, f.rowCount, 2);
+    styleBody(f, 6, f.rowCount, 3);
     f.getRow(5).eachCell((c: any) => c.style = headerStyle);
-    f.getRow(variacionHeaderRow).eachCell((c: any) => c.style = headerStyle);
     totalF.eachCell((c: any) => c.style = totalStyle);
+    f.getColumn(2).numFmt = '0.00"%"';
 
     const p = wr.addWorksheet('BASE PRUDENCIAL');
-    prepareSheet(p, 'CÁLCULO DE RESERVA PRUDENCIAL', [48, 18, 18, 18, 18, 20, 20, 20, 20]);
-    p.addRow([]); p.addRow(['Descripción', 'Monto Bs.', 'Monto USD']); styleHeader(p.getRow(5));
+    prepareSheet(p, 'CÁLCULO DE RESERVA PRUDENCIAL', [52, 22, 22, 22]);
+    p.addRow([]); p.addRow(['DESCRIPCIÓN', 'MONTO BS.', 'MONTO USD']); styleHeader(p.getRow(5));
     (resultado.prudencialDetalle || []).forEach((x: any) => {
       const row = p.addRow([x.descripcion, x.ves, x.usd]);
       if (x.total) row.eachCell((c: any) => c.style = totalStyle);
     });
-    const prudDetailEnd = 5 + (resultado.prudencialDetalle || []).length;
-    const distTitle = p.addRow([]); p.mergeCells(distTitle.number, 1, distTitle.number, 9); distTitle.getCell(1).value = 'DISTRIBUCIÓN POR DEPARTAMENTO'; distTitle.getCell(1).font = { bold: true, color: { argb: 'FF344B63' } }; distTitle.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
-    p.addRow(['Centro de costo', 'Colaboradores', 'Distribución %', 'Provisión Bs', 'Provisión USD', 'Acum. anterior Bs', 'Acum. anterior USD', 'Reserva Bs', 'Reserva USD']); styleHeader(p.getRow(p.rowCount));
+    const prudDetailEnd = p.rowCount;
+    const distTitle = p.addRow([]); p.mergeCells(distTitle.number, 1, distTitle.number, 4);
+    distTitle.getCell(1).value = 'DISTRIBUCIÓN POR DEPARTAMENTO';
+    distTitle.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF344B63' } };
+    distTitle.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+    p.addRow(['DEPARTAMENTO', 'DISTRIBUCIÓN %', 'MONTO BS.', 'MONTO USD']); styleHeader(p.getRow(p.rowCount));
     const distDataStart = p.rowCount + 1;
-    resultado.prudencial.forEach((x: any) => p.addRow([x.cc, x.colaboradores, x.pct, x.provisionV, x.provisionU, x.acumuladoV, x.acumuladoU, x.deltaV, x.deltaU]));
-    const distTotal = p.addRow(['TOTAL', resultado.prudencial.reduce((a: number,x: any)=>a+x.colaboradores,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.pct,0), resultado.prudBase.ves, resultado.prudBase.usd, resultado.prudencial.reduce((a: number,x: any)=>a+x.acumuladoV,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.acumuladoU,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.deltaV,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.deltaU,0)]);
+    resultado.prudencial.forEach((x: any) => p.addRow([x.cc, x.pct, x.deltaV, x.deltaU]));
+    const distTotal = p.addRow(['TOTAL', resultado.prudencial.reduce((a: number,x: any)=>a+x.pct,0), resultado.prudencialTotal.ves, resultado.prudencialTotal.usd]);
     distTotal.eachCell((c: any) => c.style = totalStyle);
     styleBody(p, 6, prudDetailEnd, 2);
     styleBody(p, distDataStart, p.rowCount, 2);
     for (let ri = 6; ri <= prudDetailEnd; ri++) { if ((resultado.prudencialDetalle || [])[ri - 6]?.total) p.getRow(ri).eachCell((c: any) => c.style = totalStyle); }
     p.getRow(p.rowCount).eachCell((c: any) => c.style = totalStyle);
-    for (let ri = distDataStart; ri <= p.rowCount; ri++) p.getCell(ri, 3).numFmt = '0.00"%"';
+    for (let ri = distDataStart; ri <= p.rowCount; ri++) p.getCell(ri, 2).numFmt = '0.00"%"';
+
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
     return NextResponse.json({ ok: true, r: { ...resultado, loader, report } });
