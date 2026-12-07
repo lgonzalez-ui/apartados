@@ -62,15 +62,66 @@ export async function POST(req: NextRequest) {
     const loader = Buffer.from(await wb.xlsx.writeBuffer()).toString('base64');
 
     const wr = new ExcelJS.Workbook();
+    wr.creator = 'Centro de Control de Apartados y Liberaciones';
+    wr.subject = 'Reporte de reservas y contingencias';
+    wr.created = new Date();
+    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: 'FF344B63' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FF52677D' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const headerStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF52677D' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFDCE7F0' } }, alignment: { horizontal: 'center', vertical: 'middle' as const, wrapText: true }, border: { bottom: { style: 'thin' as const, color: { argb: 'FFD4DEE8' } } } };
+    const totalStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF344B63' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFE8EEF4' } }, border: { top: { style: 'thin' as const, color: { argb: 'FFCBD7E2' } } } };
+    const prepareSheet = (ws: any, title: string, widths: number[]) => {
+      ws.mergeCells(1, 1, 1, widths.length); ws.getCell(1, 1).value = `${resultado.empresa}, C.A.`; ws.getCell(1, 1).style = titleStyle;
+      ws.mergeCells(2, 1, 2, widths.length); ws.getCell(2, 1).value = title; ws.getCell(2, 1).style = titleStyle;
+      ws.mergeCells(3, 1, 3, widths.length); ws.getCell(3, 1).value = `EJERCICIO ${resultado.ejercicio || ''} · AL ${new Date(`${resultado.fecha}T00:00:00Z`).toLocaleDateString('es-VE', { timeZone: 'UTC', day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase()}`; ws.getCell(3, 1).style = subtitleStyle;
+      ws.getRow(1).height = 22; ws.getRow(2).height = 22; ws.getRow(3).height = 20;
+      widths.forEach((w, i) => ws.getColumn(i + 1).width = w);
+      ws.views = [{ state: 'frozen', ySplit: 5 }];
+    };
+    const styleHeader = (row: any) => { row.height = 34; row.eachCell((c: any) => c.style = headerStyle); };
+    const styleBody = (ws: any, from: number, to: number, numericFrom: number) => {
+      for (let ri = from; ri <= to; ri++) {
+        const row = ws.getRow(ri);
+        row.eachCell((c: any, ci: number) => {
+          c.font = { name: 'Arial', size: 9, color: { argb: 'FF303B46' } };
+          c.border = { bottom: { style: 'hair' as const, color: { argb: 'FFE5EAF0' } } };
+          if (ci >= numericFrom && typeof c.value === 'number') { c.numFmt = '#,##0.00;[Red](#,##0.00);-'; c.alignment = { horizontal: 'right' }; }
+          if (ri % 2 === 0) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAFCFD' } };
+        });
+      }
+    };
     const f = wr.addWorksheet('RESERVAS FIJAS');
-    f.addRow(['Reserva', 'Provisión Bs', 'Provisión USD', 'Contabilizado Bs', 'Contabilizado USD', 'Variación Bs', 'Variación USD']);
-    resultado.reservasFijas.forEach((x: any) => f.addRow([x.nombre, x.provisionV, x.provisionU, x.contabilizadoV, x.contabilizadoU, x.deltaV, x.deltaU]));
+    prepareSheet(f, 'REPORTE DE RESERVAS FIJAS', [42, 17, 17, 19, 19, 18, 18]);
+    f.addRow([]); f.addRow(['Reserva', 'Provisión Bs', 'Provisión USD', 'Contabilizado Bs', 'Contabilizado USD', 'Acum. anterior Bs', 'Acum. anterior USD']);
+    styleHeader(f.getRow(5));
+    resultado.reservasFijas.forEach((x: any) => f.addRow([x.nombre, x.provisionV, x.provisionU, x.contabilizadoV, x.contabilizadoU, x.acumuladoAnteriorV, x.acumuladoAnteriorU]));
+    const totalF = f.addRow(['TOTALES', ...['provisionV','provisionU','contabilizadoV','contabilizadoU','acumuladoAnteriorV','acumuladoAnteriorU'].map(k => resultado.reservasFijas.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))]);
+    totalF.eachCell((c: any) => c.style = totalStyle);
+    f.addRow([]); f.addRow(['Concepto', 'Variación Bs', 'Variación USD', 'Acumulado actual Bs', 'Acumulado actual USD']); const variacionHeaderRow = f.rowCount; styleHeader(f.getRow(variacionHeaderRow));
+    resultado.reservasFijas.forEach((x: any) => f.addRow([x.nombre, x.deltaV, x.deltaU, x.acumuladoActualV, x.acumuladoActualU]));
+    styleBody(f, 6, f.rowCount, 2);
+    f.getRow(5).eachCell((c: any) => c.style = headerStyle);
+    f.getRow(variacionHeaderRow).eachCell((c: any) => c.style = headerStyle);
+    totalF.eachCell((c: any) => c.style = totalStyle);
+
     const p = wr.addWorksheet('BASE PRUDENCIAL');
-    p.addRow(['Centro de costo', 'Colaboradores', 'Distribución %', 'Provisión Bs', 'Provisión USD', 'Acumulado Bs', 'Acumulado USD', 'Apartado/Liberación Bs', 'Apartado/Liberación USD']);
-    p.addRow(['Base prudencial', '', '', resultado.prudBase.ves, resultado.prudBase.usd, '', '', '', '']);
+    prepareSheet(p, 'CÁLCULO DE RESERVA PRUDENCIAL', [48, 18, 18, 18, 18, 20, 20, 20, 20]);
+    p.addRow([]); p.addRow(['Descripción', 'Monto Bs.', 'Monto USD']); styleHeader(p.getRow(5));
+    (resultado.prudencialDetalle || []).forEach((x: any) => {
+      const row = p.addRow([x.descripcion, x.ves, x.usd]);
+      if (x.total) row.eachCell((c: any) => c.style = totalStyle);
+    });
+    const prudDetailEnd = 5 + (resultado.prudencialDetalle || []).length;
+    const distTitle = p.addRow([]); p.mergeCells(distTitle.number, 1, distTitle.number, 9); distTitle.getCell(1).value = 'DISTRIBUCIÓN POR DEPARTAMENTO'; distTitle.getCell(1).font = { bold: true, color: { argb: 'FF344B63' } }; distTitle.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+    p.addRow(['Centro de costo', 'Colaboradores', 'Distribución %', 'Provisión Bs', 'Provisión USD', 'Acum. anterior Bs', 'Acum. anterior USD', 'Reserva Bs', 'Reserva USD']); styleHeader(p.getRow(p.rowCount));
+    const distDataStart = p.rowCount + 1;
     resultado.prudencial.forEach((x: any) => p.addRow([x.cc, x.colaboradores, x.pct, x.provisionV, x.provisionU, x.acumuladoV, x.acumuladoU, x.deltaV, x.deltaU]));
-    [34, 18, 18, 20, 20, 20, 20, 24, 24].forEach((w, i) => p.getColumn(i + 1).width = w);
-    [18, 18, 18, 20, 20, 20, 20].forEach((w, i) => f.getColumn(i + 1).width = w);
+    const distTotal = p.addRow(['TOTAL', resultado.prudencial.reduce((a: number,x: any)=>a+x.colaboradores,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.pct,0), resultado.prudBase.ves, resultado.prudBase.usd, resultado.prudencial.reduce((a: number,x: any)=>a+x.acumuladoV,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.acumuladoU,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.deltaV,0), resultado.prudencial.reduce((a: number,x: any)=>a+x.deltaU,0)]);
+    distTotal.eachCell((c: any) => c.style = totalStyle);
+    styleBody(p, 6, prudDetailEnd, 2);
+    styleBody(p, distDataStart, p.rowCount, 2);
+    for (let ri = 6; ri <= prudDetailEnd; ri++) { if ((resultado.prudencialDetalle || [])[ri - 6]?.total) p.getRow(ri).eachCell((c: any) => c.style = totalStyle); }
+    p.getRow(p.rowCount).eachCell((c: any) => c.style = totalStyle);
+    for (let ri = distDataStart; ri <= p.rowCount; ri++) p.getCell(ri, 3).numFmt = '0.00"%"';
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
     return NextResponse.json({ ok: true, r: { ...resultado, loader, report } });

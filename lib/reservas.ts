@@ -136,17 +136,23 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     deptAccum.set(cc, m);
   }
   const bonus = bonusFromMayor(input.mayor713);
-  const fixedDeltas: { def: Reserva; ves: number; usd: number; provisionV: number; provisionU: number; accountedV: number; accountedU: number }[] = [];
+  const fixedDeltas: { def: Reserva; ves: number; usd: number; provisionV: number; provisionU: number; accountedV: number; accountedU: number; previousV: number; previousU: number }[] = [];
   for (const def of FIJAS) {
     const reserve = getBal(bal, def.cuentaReserva), exp = getBal(bal, def.cuentaCalculo);
     const provV = ventasV * def.rate, provU = ventasU * def.rate;
     const accV = exp.debitV - exp.creditV, accU = exp.debitU - exp.creditU;
-    fixedDeltas.push({ def, ves: calcDelta(provV, accV, reserve.openV), usd: calcDelta(provU, accU, reserve.openU), provisionV: provV, provisionU: provU, accountedV: accV, accountedU: accU });
+    fixedDeltas.push({ def, ves: calcDelta(provV, accV, reserve.openV), usd: calcDelta(provU, accU, reserve.openU), provisionV: provV, provisionU: provU, accountedV: accV, accountedU: accU, previousV: reserve.openV, previousU: reserve.openU });
   }
   const liquidacionFija = fixedDeltas.find(x => x.def.cuentaReserva === '2.9.1.01.2.030');
   const cuentaSocial1 = getBal(bal, '7.1.1.03.1.001'), cuentaSocial4 = getBal(bal, '7.1.1.03.1.004'), cuentaSocial20 = getBal(bal, '7.1.1.03.1.020');
-  const prudBaseV = ventasV * .008 - (cuentaSocial1.debitV - cuentaSocial1.creditV) - (cuentaSocial4.debitV - cuentaSocial4.creditV) - (liquidacionFija?.ves || 0) - (cuentaSocial20.debitV - cuentaSocial20.creditV) - bonus.ves;
-  const prudBaseU = ventasU * .008 - (cuentaSocial1.debitU - cuentaSocial1.creditU) - (cuentaSocial4.debitU - cuentaSocial4.creditU) - (liquidacionFija?.usd || 0) - (cuentaSocial20.debitU - cuentaSocial20.creditU) - bonus.usd;
+  const social1V = cuentaSocial1.debitV - cuentaSocial1.creditV, social1U = cuentaSocial1.debitU - cuentaSocial1.creditU;
+  const social4V = cuentaSocial4.debitV - cuentaSocial4.creditV, social4U = cuentaSocial4.debitU - cuentaSocial4.creditU;
+  const social20V = cuentaSocial20.debitV - cuentaSocial20.creditV, social20U = cuentaSocial20.debitU - cuentaSocial20.creditU;
+  const base08V = ventasV * .008, base08U = ventasU * .008;
+  const gastosPrestV = social1V + social4V + (liquidacionFija?.ves || 0) + social20V + bonus.ves;
+  const gastosPrestU = social1U + social4U + (liquidacionFija?.usd || 0) + social20U + bonus.usd;
+  const prudBaseV = base08V - gastosPrestV;
+  const prudBaseU = base08U - gastosPrestU;
   const prudRows = distrib.map(d => {
     const ccDeptRaw = d.cc.split('.').filter(Boolean).at(-2) || d.cc.replace(/\D/g, '').slice(-3);
     const ccDept = String(ccDeptRaw).replace(/^0+/, '') || '0';
@@ -176,17 +182,32 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     }
   };
   fixedDeltas.forEach(x => addPair(x.def.nombre, x.def.cuentaGasto, x.def.cuentaReserva, x.def.ccGasto, x.ves, x.usd));
-  prudRows.forEach(x => addPair('Reserva prudencial', '7.1.4.01.1.032', '2.9.1.01.4.001', x.ccExpense, x.deltaV, x.deltaU));
+  // La distribución y el cálculo siguen siendo por centro de costo, pero el asiento
+  // de reserva prudencial se consolida: una línea de gasto contra una de pasivo.
+  // Se usa el centro general para no imputar el total a un departamento arbitrario.
+  const prudencialTotal = prudRows.reduce((acc, x) => ({ ves: acc.ves + x.deltaV, usd: acc.usd + x.deltaU }), { ves: 0, usd: 0 });
+  addPair('Reserva prudencial', '7.1.4.01.1.032', '2.9.1.01.4.001', '00.00.000.00', prudencialTotal.ves, prudencialTotal.usd);
   if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
   const fechaRef = new Date(input.fecha + 'T00:00:00');
   const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);
   const nd = filas.map((f, i) => ({ consecutivo: i + 1, nit: '', cc: f.cc, cuenta: f.cuenta, fuente: 'APARTADO RESERVA', referencia: ref, debV: f.debV, debU: f.debU, creV: f.creV, creU: f.creU }));
   return {
-    empresa: ctx.empresa, periodo: ctx.per, fecha: input.fecha, asiento: input.asiento, referencia: ref, moneda: input.moneda,
+    empresa: ctx.empresa, periodo: ctx.per, ejercicio: input.ejercicio, fecha: input.fecha, asiento: input.asiento, referencia: ref, moneda: input.moneda,
     cabecera: { paquete: 'CG', tipo: 'CG', contabilidad: 'A' },
     ventas: { ves: ventasV, usd: ventasU }, bonus, prudBase: { ves: prudBaseV, usd: prudBaseU },
+    prudencialDetalle: [
+      { descripcion: 'VENTAS NETAS (BASE 100%)', ves: ventasV, usd: ventasU },
+      { descripcion: 'Gastos 7.1.1.03.1.001', ves: social1V, usd: social1U },
+      { descripcion: 'Gastos 7.1.1.03.1.004', ves: social4V, usd: social4U },
+      { descripcion: 'Gastos 714.01.1045 (Valor de Reserva Fija)', ves: liquidacionFija?.ves || 0, usd: liquidacionFija?.usd || 0 },
+      { descripcion: 'Gastos 7.1.1.03.1.020', ves: social20V, usd: social20U },
+      { descripcion: 'Bonificación Egreso (Mayor 7.1.3.19)', ves: bonus.ves, usd: bonus.usd },
+      { descripcion: '711.03.1 Gastos por Prestaciones Sociales Total', ves: gastosPrestV, usd: gastosPrestU, total: true },
+      { descripcion: '714.01.1032 Reserva Prudencial (0,8%)', ves: base08V, usd: base08U },
+      { descripcion: 'RESERVA PRUDENCIAL A CONTABILIZAR', ves: prudBaseV, usd: prudBaseU, total: true }
+    ],
     distribucion: distrib.map(d => ({ cc: d.cc, colaboradores: d.colaboradores, pct: d.pct * 100 })),
-    reservasFijas: fixedDeltas.map(x => ({ nombre: x.def.nombre, provisionV: x.provisionV, provisionU: x.provisionU, contabilizadoV: x.accountedV, contabilizadoU: x.accountedU, deltaV: x.ves, deltaU: x.usd })),
-    prudencial: prudRows, lineas: nd
+    reservasFijas: fixedDeltas.map(x => ({ nombre: x.def.nombre, provisionV: x.provisionV, provisionU: x.provisionU, contabilizadoV: x.accountedV, contabilizadoU: x.accountedU, acumuladoAnteriorV: x.previousV, acumuladoAnteriorU: x.previousU, deltaV: x.ves, deltaU: x.usd, acumuladoActualV: x.previousV + x.ves, acumuladoActualU: x.previousU + x.usd })),
+    prudencial: prudRows, prudencialTotal, lineas: nd
   };
 }

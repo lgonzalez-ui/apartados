@@ -191,3 +191,9 @@ Se amplió la detección de encabezados del Mayor para admitir variantes de Cuen
 - Se reconocen variantes de encabezados de moneda local que incluyen Local, Bolívar, Bolívares o Bs, además de Débito/Crédito Dólar.
 - Se reorganizó la interfaz del módulo en pasos, con parámetros, archivos de entrada, distribución automática y resultados mejor jerarquizados.
 - Se mantienen la distribución HC_TOTAL existente, los cálculos de reservas fijas y la generación de cargadores SFL.
+
+## Versión 52.3 — Reporte de Reservas y Contingencias
+
+El módulo presenta el reporte en dos vistas (reservas fijas y base prudencial), incluye los acumulados anterior/actual y muestra el desglose de la base prudencial. El diseño utiliza una paleta corporativa azul grisácea y pastel, con contraste moderado. El Mayor 7.1.4 se interpreta por Centro Costos y columnas de débitos/créditos en ambas monedas; no requiere columna Cuenta.
+
+Ver `CAMBIOS_VERSION_52_3_REPORTE_RESERVAS.md` para el detalle.
