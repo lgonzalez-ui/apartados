@@ -194,13 +194,32 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     }
   };
   fixedDeltas.forEach(x => addPair(x.def.nombre, x.def.cuentaGasto, x.def.cuentaReserva, x.def.ccGasto, x.ves, x.usd));
-  // La reserva prudencial se contabiliza por departamento:
-  // cada gasto va al centro de costo de su departamento y su contrapartida
-  // se mantiene en el centro general. Así el cargador SFL conserva el desglose.
+  // La reserva prudencial se contabiliza por departamento en el gasto;
+  // el pasivo se consolida por moneda en el centro de costo general. Así el cargador SFL conserva el desglose.
   const prudencialTotal = prudRows.reduce((acc, x) => ({ ves: acc.ves + x.deltaV, usd: acc.usd + x.deltaU }), { ves: 0, usd: 0 });
+  // Gastos: una línea por departamento. Pasivo: una sola línea consolidada
+  // por moneda, usando el centro de costo general.
+  const pushPrudencial = (cc: string, cuenta: string, debit: boolean, amountV: number, amountU: number, desc: string) => {
+    filas.push({ nombre: desc, cc, cuenta, debV: debit ? Math.abs(amountV) : 0, debU: debit ? Math.abs(amountU) : 0, creV: debit ? 0 : Math.abs(amountV), creU: debit ? 0 : Math.abs(amountU) });
+  };
+  const addPrudencialSigned = (cc: string, cuenta: string, ves: number, usd: number, desc: string, liability = false) => {
+    const hasV = Math.abs(ves) >= .005, hasU = Math.abs(usd) >= .005;
+    const debitV = liability ? ves < 0 : ves >= 0;
+    const debitU = liability ? usd < 0 : usd >= 0;
+    if (hasV && hasU && debitV !== debitU) {
+      // Si las monedas tienen signos distintos, se separan para no mezclar débito/crédito.
+      pushPrudencial(cc, cuenta, debitV, ves, 0, desc);
+      pushPrudencial(cc, cuenta, debitU, 0, usd, desc);
+    } else if (hasV || hasU) {
+      pushPrudencial(cc, cuenta, hasV ? debitV : debitU, hasV ? ves : 0, hasU ? usd : 0, desc);
+    }
+  };
   prudRows.forEach(x => {
-    addPair(`Reserva prudencial Dep. ${x.cc}`, '7.1.4.01.1.032', '2.9.1.01.4.001', x.ccExpense, x.deltaV, x.deltaU);
+    const [ves, usd] = incluir(x.deltaV, x.deltaU);
+    addPrudencialSigned(x.ccExpense, '7.1.4.01.1.032', ves, usd, `Reserva prudencial Dep. ${x.cc}`);
   });
+  const [prudV, prudU] = incluir(prudencialTotal.ves, prudencialTotal.usd);
+  addPrudencialSigned('00.00.000.00', '2.9.1.01.4.001', prudV, prudU, 'Pasivo reserva prudencial total', true);
   if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
   const fechaRef = new Date(input.fecha + 'T00:00:00');
   const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);

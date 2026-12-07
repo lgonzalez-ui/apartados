@@ -98,15 +98,25 @@ export async function POST(req: NextRequest) {
       band.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } };
       band.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
       const sales = f.addRow(['VENTAS NETAS (BASE 100%)', null, ventas]);
-      sales.eachCell((c: any) => { c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }; });
+      sales.height = 23;
+      sales.eachCell((c: any) => {
+        c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
+        c.border = cellBorder;
+        c.alignment = { vertical: 'middle' };
+      });
       sales.getCell(3).numFmt = '#,##0.00;[Red](#,##0.00);-';
+      // Espacio visual entre el importe de ventas y los encabezados del detalle.
+      const spacer = f.addRow([]); spacer.height = 7;
       const header = f.addRow(headersReservas); styleHeader(header);
       const first = f.rowCount + 1;
       rows.forEach((x: any) => f.addRow([x.nombre, x.alicuota, x.provision, x.contabilizado, x.acumuladoAnterior, x.delta, x.acumuladoActual]));
       const total = f.addRow(['TOTALES', '', ...['provision','contabilizado','acumuladoAnterior','delta','acumuladoActual'].map(k => rows.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))]);
-      total.eachCell((c: any) => c.style = totalStyle);
       if (first <= f.rowCount) styleBody(f, first, f.rowCount, 3);
       total.eachCell((c: any) => c.style = totalStyle);
+      // Reaplicar formato numérico después del estilo de totales para evitar
+      // que Excel herede formatos personalizados de porcentaje.
+      for (let ci = 3; ci <= 7; ci++) total.getCell(ci).numFmt = '#,##0.00;[Red](#,##0.00);-';
       for (let ri = first; ri < f.rowCount; ri++) f.getCell(ri, 2).alignment = { horizontal: 'center' };
       f.addRow([]);
     };
@@ -136,9 +146,18 @@ export async function POST(req: NextRequest) {
     distTotal.eachCell((c: any) => c.style = totalStyle);
     styleBody(p, 6, prudDetailEnd, 2);
     styleBody(p, distDataStart, p.rowCount, 2);
-    for (let ri = 6; ri <= prudDetailEnd; ri++) { if ((resultado.prudencialDetalle || [])[ri - 6]?.total) p.getRow(ri).eachCell((c: any) => c.style = totalStyle); }
+    for (let ri = 6; ri <= prudDetailEnd; ri++) {
+      if ((resultado.prudencialDetalle || [])[ri - 6]?.total) {
+        p.getRow(ri).eachCell((c: any) => c.style = totalStyle);
+        p.getCell(ri, 2).numFmt = '#,##0.00;[Red](#,##0.00);-';
+        p.getCell(ri, 3).numFmt = '#,##0.00;[Red](#,##0.00);-';
+      }
+    }
     p.getRow(p.rowCount).eachCell((c: any) => c.style = totalStyle);
-    for (let ri = distDataStart; ri <= p.rowCount; ri++) p.getCell(ri, 2).numFmt = '0.00"%"';
+    p.getCell(p.rowCount, 2).numFmt = '0.00"%"';
+    p.getCell(p.rowCount, 3).numFmt = '#,##0.00;[Red](#,##0.00);-';
+    p.getCell(p.rowCount, 4).numFmt = '#,##0.00;[Red](#,##0.00);-';
+    for (let ri = distDataStart; ri < p.rowCount; ri++) p.getCell(ri, 2).numFmt = '0.00"%"';
 
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
