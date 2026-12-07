@@ -66,8 +66,8 @@ export async function POST(req: NextRequest) {
     wr.creator = 'Centro de Control de Apartados y Liberaciones';
     wr.subject = 'Reporte de reservas y contingencias';
     wr.created = new Date();
-    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: 'FF202A34' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
-    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: 'FFFFFFFF' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FF24445C' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FF24445C' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFEAF0F5' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
     const cellBorder = { top: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, bottom: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, left: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, right: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } } };
     const headerStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFDCE7F0' } }, alignment: { horizontal: 'center', vertical: 'middle' as const, wrapText: true }, border: cellBorder };
     const totalStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFE8EEF4' } }, border: cellBorder };
@@ -75,15 +75,25 @@ export async function POST(req: NextRequest) {
       ws.mergeCells(1, 1, 1, widths.length); ws.getCell(1, 1).value = `${resultado.empresa}, C.A.`; ws.getCell(1, 1).style = titleStyle;
       ws.mergeCells(2, 1, 2, widths.length); ws.getCell(2, 1).value = title; ws.getCell(2, 1).style = titleStyle;
       ws.mergeCells(3, 1, 3, widths.length); ws.getCell(3, 1).value = `EJERCICIO ${resultado.ejercicio || ''} · AL ${new Date(`${resultado.fecha}T00:00:00Z`).toLocaleDateString('es-VE', { timeZone: 'UTC', day: '2-digit', month: 'long', year: 'numeric' }).toUpperCase()}`; ws.getCell(3, 1).style = subtitleStyle;
-      ws.getRow(1).height = 22; ws.getRow(2).height = 22; ws.getRow(3).height = 20;
+      ws.getRow(1).height = 25; ws.getRow(2).height = 25; ws.getRow(3).height = 22;
       widths.forEach((w, i) => ws.getColumn(i + 1).width = w);
       ws.views = [{ state: 'frozen', ySplit: 5 }];
     };
-    const styleHeader = (row: any) => { row.height = 34; row.eachCell((c: any) => c.style = headerStyle); };
+    const styleHeader = (row: any) => { row.height = 30; row.eachCell({ includeEmpty: true }, (c: any) => c.style = headerStyle); };
+    const styleTotalRow = (ws: any, row: any, columnCount: number) => {
+      row.height = 22;
+      for (let ci = 1; ci <= columnCount; ci++) {
+        const c = row.getCell(ci);
+        c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF172B3A' } };
+        c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFDCE7F0' } };
+        c.border = { ...cellBorder, top: { style: 'medium', color: { argb: 'FF7892A6' } } };
+        c.alignment = ci === 1 ? { horizontal: 'left', vertical: 'middle' } : { horizontal: 'right', vertical: 'middle' };
+      }
+    };
     const styleBody = (ws: any, from: number, to: number, numericFrom: number) => {
       for (let ri = from; ri <= to; ri++) {
         const row = ws.getRow(ri);
-        row.eachCell((c: any, ci: number) => {
+        row.eachCell({ includeEmpty: true }, (c: any, ci: number) => {
           c.font = { name: 'Arial', size: 9, color: { argb: 'FF202A34' } };
           c.border = cellBorder;
           if (ci >= numericFrom && typeof c.value === 'number') { c.numFmt = '#,##0.00;[Red](#,##0.00);-'; c.alignment = { horizontal: 'right' }; }
@@ -114,7 +124,7 @@ export async function POST(req: NextRequest) {
       rows.forEach((x: any) => f.addRow([x.nombre, x.alicuota, x.provision, x.contabilizado, x.acumuladoAnterior, x.delta, x.acumuladoActual]));
       const total = f.addRow(['TOTALES', '', ...['provision','contabilizado','acumuladoAnterior','delta','acumuladoActual'].map(k => rows.reduce((a: number, x: any) => a + (Number(x[k]) || 0), 0))]);
       if (first <= f.rowCount) styleBody(f, first, f.rowCount, 3);
-      total.eachCell((c: any) => c.style = totalStyle);
+      styleTotalRow(f, total, 7);
       // Reaplicar formato numérico después del estilo de totales para evitar
       // que Excel herede formatos personalizados de porcentaje.
       for (let ci = 3; ci <= 7; ci++) total.getCell(ci).numFmt = '#,##0.00;[Red](#,##0.00);-';
@@ -133,7 +143,7 @@ export async function POST(req: NextRequest) {
     p.addRow([]); p.addRow(['DESCRIPCIÓN', 'MONTO BS.', 'MONTO USD']); styleHeader(p.getRow(5));
     (resultado.prudencialDetalle || []).forEach((x: any) => {
       const row = p.addRow([x.descripcion, x.ves, x.usd]);
-      if (x.total) row.eachCell((c: any) => c.style = totalStyle);
+      if (x.total) styleTotalRow(p, row, 3);
     });
     const prudDetailEnd = p.rowCount;
     const distTitle = p.addRow([]); p.mergeCells(distTitle.number, 1, distTitle.number, 4);
@@ -144,7 +154,7 @@ export async function POST(req: NextRequest) {
     const distDataStart = p.rowCount + 1;
     resultado.prudencial.forEach((x: any) => p.addRow([x.cc, x.pct, x.deltaV, x.deltaU]));
     const distTotal = p.addRow(['TOTAL', resultado.prudencial.reduce((a: number,x: any)=>a+x.pct,0), resultado.prudencialTotal.ves, resultado.prudencialTotal.usd]);
-    distTotal.eachCell((c: any) => c.style = totalStyle);
+    styleTotalRow(p, distTotal, 4);
     styleBody(p, 6, prudDetailEnd, 2);
     styleBody(p, distDataStart, p.rowCount, 2);
     for (let ri = 6; ri <= prudDetailEnd; ri++) {
@@ -154,7 +164,7 @@ export async function POST(req: NextRequest) {
         p.getCell(ri, 3).numFmt = '#,##0.00;[Red](#,##0.00);-';
       }
     }
-    p.getRow(p.rowCount).eachCell((c: any) => c.style = totalStyle);
+    styleTotalRow(p, p.getRow(p.rowCount), 4);
     p.getCell(p.rowCount, 2).numFmt = '0.00"%"';
     p.getCell(p.rowCount, 3).numFmt = '#,##0.00;[Red](#,##0.00);-';
     p.getCell(p.rowCount, 4).numFmt = '#,##0.00;[Red](#,##0.00);-';
@@ -162,21 +172,29 @@ export async function POST(req: NextRequest) {
 
     const al = wr.addWorksheet('APARTADOS LEGALES');
     prepareSheet(al, 'REPORTE DE APARTADOS LEGALES', [38, 20, 22, 22, 24]);
-    al.addRow(['CONCEPTO', 'ALÍCUOTA', 'BASE / VENTAS USD', 'MONTO BS.', 'MONTO USD']); styleHeader(al.getRow(5));
+    al.addRow(['CONCEPTO', 'ALÍCUOTA', 'BASE / VENTAS USD', 'MONTO BS.', 'MONTO USD']); styleHeader(al.getRow(4));
+    al.addRow([]); // separación entre encabezados y detalle
     const legal = resultado.apartadosLegales;
     const legalRows = [
-      ['PATENTE', `${legal.patente.tasa.toFixed(2)}%`, legal.baseV, legal.patente.ves, legal.patente.usd],
-      ['LOCTI', `${legal.locti.tasa.toFixed(2)}%`, legal.baseV, legal.locti.ves, legal.locti.usd],
-      ['SERVICIOS PRESTADOS PRISMA', `${legal.servicios.tasa.toFixed(2)}%`, legal.servicios.ventasUsd, legal.servicios.ves, legal.servicios.usd]
+      ['PATENTE', legal.patente.tasa / 100, legal.baseV, legal.patente.ves, legal.patente.usd],
+      ['LOCTI', legal.locti.tasa / 100, legal.baseV, legal.locti.ves, legal.locti.usd],
+      ['SERVICIOS PRESTADOS PRISMA', legal.servicios.tasa / 100, legal.servicios.ventasUsd, legal.servicios.ves, legal.servicios.usd]
     ];
     legalRows.forEach(row => al.addRow(row));
     styleBody(al, 6, al.rowCount, 3);
-    for (let ri = 6; ri <= al.rowCount; ri++) for (let ci = 3; ci <= 5; ci++) al.getCell(ri, ci).numFmt = '#,##0.00;[Red](#,##0.00);-';
+    for (let ri = 6; ri <= al.rowCount; ri++) {
+      al.getCell(ri, 2).alignment = { horizontal: 'center', vertical: 'middle' };
+      al.getCell(ri, 2).numFmt = '0.00%';
+      for (let ci = 3; ci <= 5; ci++) al.getCell(ri, ci).numFmt = '#,##0.00;[Red](#,##0.00);-';
+    }
     const legalTotal = al.addRow(['TOTALES', '', '', legal.patente.ves + legal.locti.ves + legal.servicios.ves, legal.patente.usd + legal.locti.usd + legal.servicios.usd]);
-    legalTotal.eachCell((c: any) => c.style = totalStyle);
+    styleTotalRow(al, legalTotal, 5);
     legalTotal.getCell(4).numFmt = '#,##0.00;[Red](#,##0.00);-'; legalTotal.getCell(5).numFmt = '#,##0.00;[Red](#,##0.00);-';
-    al.addRow([]); al.addRow(['TASA DE CONVERSIÓN PATENTE / LOCTI', legal.tasa]); al.getCell(al.rowCount, 2).numFmt = '#,##0.0000';
-    al.addRow(['VENTAS DEL MES USD', legal.servicios.ventasUsd]); al.getCell(al.rowCount, 2).numFmt = '#,##0.00';
+    al.addRow([]);
+    const tasaRow = al.addRow(['TASA DE CONVERSIÓN PATENTE / LOCTI', legal.tasa]);
+    tasaRow.height = 21; tasaRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF24445C' } }; tasaRow.getCell(2).numFmt = '#,##0.0000'; tasaRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
+    const salesUsdRow = al.addRow(['VENTAS DEL MES USD', legal.servicios.ventasUsd]);
+    salesUsdRow.height = 21; salesUsdRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF24445C' } }; salesUsdRow.getCell(2).numFmt = '#,##0.00;[Red](#,##0.00);-'; salesUsdRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
 
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
