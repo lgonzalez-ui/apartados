@@ -180,3 +180,7 @@ Consulte `CAMBIOS_VERSION_51.md`. La opción se activa por concepto desde Catál
 La sección **Reservas y contingencias** permite cargar el Balance de comprobación y el Mayor analítico 7.1.4; el Mayor 7.1.3.19 es opcional. La distribución de la reserva prudencial se toma directamente del motor existente `HC_TOTAL`, alimentado por **Distribuciones → Colaboradores por centro de costo**. No se mantienen porcentajes paralelos ni se guardan archivos o resultados de procesamiento en la base de datos.
 
 El módulo genera un reporte Excel y un cargador SFL con hojas `Asiento` y `ND`. La cabecera del cargador siempre utiliza `CG / CG / A`, incluso para BEVAL en USD. Consulte `CAMBIOS_VERSION_52_RESERVAS.md` para el detalle y las limitaciones de validación.
+
+
+### Versión 52.1 · Lector de Mayor
+Se amplió la detección de encabezados del Mayor para admitir variantes de Cuenta y Centro de Costo/CC/Departamento, títulos previos y nombres habituales de columnas de débitos y créditos. No se modificó la lógica contable.

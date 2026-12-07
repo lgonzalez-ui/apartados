@@ -43,29 +43,36 @@ function calcDelta(provision: number, accounted: number, previous: number) {
   if (provision > accounted) return provision - accounted;
   return -Math.min(accounted - provision, Math.max(0, previous));
 }
-function headerIndex(rows: Matrix, words: string[]) {
-  for (let i = 0; i < Math.min(rows.length, 30); i++) {
-    const line = (rows[i] || []).map(x => text(x).toLowerCase()).join('|');
-    if (words.every(w => line.includes(w))) return i;
+const normHeader = (s: unknown) => text(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function headerIndex(rows: Matrix, needsCC: boolean) {
+  // Los reportes de SFL pueden nombrar el centro como CC, C.Costo,
+  // Código de Centro de Costo o Departamento, según el formato de salida.
+  const accountNames = ['cuenta', 'cuentacontable', 'codigocuenta', 'codcuenta'];
+  const ccNames = ['centrodecosto', 'centrocosto', 'codigocentrodecosto', 'codcentrocosto', 'ccosto', 'codcc', 'cc', 'departamento', 'codigodepartamento'];
+  const containsAny = (values: string[], names: string[]) => values.some(v => names.some(n => v === n || (n.length > 2 && v.includes(n))));
+  for (let i = 0; i < Math.min(rows.length, 60); i++) {
+    const values = (rows[i] || []).map(normHeader).filter(Boolean);
+    if (containsAny(values, accountNames) && (!needsCC || containsAny(values, ccNames))) return i;
   }
   return -1;
 }
 function colIndex(headers: unknown[], candidates: string[]) {
-  const norm = (s: unknown) => text(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
-  const h = headers.map(norm);
-  for (const c of candidates.map(norm)) { const ix = h.findIndex(x => x === c || x.includes(c)); if (ix >= 0) return ix; }
+  const h = headers.map(normHeader);
+  for (const c of candidates.map(normHeader)) { const ix = h.findIndex(x => x === c || (c.length > 2 && x.includes(c))); if (ix >= 0) return ix; }
   return -1;
 }
 function mayorColumns(rows: Matrix, needsCC: boolean) {
-  const i = headerIndex(rows, needsCC ? ['cuenta', 'centro'] : ['cuenta']);
-  if (i < 0) throw new Error('No se identificó la fila de encabezados del Mayor. Verifique que el archivo incluya Cuenta y Centro de Costo cuando corresponda.');
+  const i = headerIndex(rows, needsCC);
+  if (i < 0) throw new Error(needsCC
+    ? 'No se identificó el encabezado del Mayor 7.1.4. Se busca una columna de Cuenta y otra de Centro de Costo/CC/Departamento. Revise que la hoja incluya esos campos.'
+    : 'No se identificó el encabezado del Mayor 7.1.3.19. Se busca una columna de Cuenta.');
   const h = rows[i] || [];
-  const cuenta = colIndex(h, ['cuenta contable', 'cuenta']);
-  const cc = needsCC ? colIndex(h, ['centro de costo', 'centro costo', 'centro']) : -1;
-  const debV = colIndex(h, ['debito local', 'debitos local', 'debito bs', 'debitos bs', 'debito']);
-  const creV = colIndex(h, ['credito local', 'creditos local', 'credito bs', 'creditos bs', 'credito']);
-  const debU = colIndex(h, ['debito dolar', 'debitos dolar', 'debito usd', 'debitos usd']);
-  const creU = colIndex(h, ['credito dolar', 'creditos dolar', 'credito usd', 'creditos usd']);
+  const cuenta = colIndex(h, ['cuenta contable', 'cuenta', 'codigo cuenta', 'cod cuenta']);
+  const cc = needsCC ? colIndex(h, ['centro de costo', 'centro costo', 'codigo centro de costo', 'cod centro costo', 'ccosto', 'cod cc', 'cc', 'departamento', 'codigo departamento']) : -1;
+  const debV = colIndex(h, ['debito local', 'debitos local', 'debito local bs', 'debitos local bs', 'debito moneda local', 'debitos moneda local', 'debito bs', 'debitos bs', 'debe local', 'debe bs', 'debito']);
+  const creV = colIndex(h, ['credito local', 'creditos local', 'credito local bs', 'creditos local bs', 'credito moneda local', 'creditos moneda local', 'credito bs', 'creditos bs', 'haber local', 'haber bs', 'credito']);
+  const debU = colIndex(h, ['debito dolar', 'debitos dolar', 'debito moneda extranjera', 'debitos moneda extranjera', 'debito usd', 'debitos usd']);
+  const creU = colIndex(h, ['credito dolar', 'creditos dolar', 'credito moneda extranjera', 'creditos moneda extranjera', 'credito usd', 'creditos usd']);
   if (cuenta < 0 || (needsCC && cc < 0) || debV < 0 || creV < 0) throw new Error('El Mayor debe incluir Cuenta, Débito Local y Crédito Local' + (needsCC ? ', además de Centro de Costo' : '') + '.');
   return { start: i + 1, cuenta, cc, debV, creV, debU, creU, headers: h };
 }
