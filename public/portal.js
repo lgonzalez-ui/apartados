@@ -658,10 +658,32 @@ async function verBandeja(selector = '#bandeja', titulo = 'Correos · bandeja de
   $('#bBand').onclick = () => verBandeja(selector, titulo).catch(fallo);
   caja.querySelectorAll('[data-rein]').forEach(b => b.onclick = async () => { const [e, id] = b.dataset.rein.split('|'); await call(e, 'reintentarCorreo', +id); verBandeja(selector, titulo).catch(fallo); });
 }
+async function verControlLiberacionesAuto() {
+  const caja = $('#controlLiberacionesAuto'); if (!caja) return;
+  const rs = await callAll('liberacionesAutomaticas', contaEmps());
+  const filas = rs.filter(x => x.r).flatMap(x => x.r.map(c => Object.assign({ emp: x.emp }, c)))
+    .sort((a, b) => new Date(b.creado_en) - new Date(a.creado_en));
+  caja.innerHTML = `<div class="card"><div class="row"><h3 style="margin:0">Control de liberaciones automáticas</h3><span style="flex:1"></span><button class="btn sm" id="bAutoRef">Actualizar</button></div>
+    <p class="muted">Solo incluye cargadores de liberaciones ejecutadas por el robot. No incluye apartados ni cargadores manuales. El envío confirmado por Gmail y la incorporación al ERP se controlan por separado.</p>
+    <div class="tw"><table><thead><tr>${todas() ? '<th>Casa</th>' : ''}<th>Fecha</th><th>Período / asiento</th><th>Destinatario</th><th>Envío Gmail</th><th>Incorporación ERP</th><th>Evidencia</th></tr></thead><tbody>
+    ${filas.length ? filas.map(c => `<tr>${todas() ? `<td>${tag(c.emp)}</td>` : ''}<td style="white-space:nowrap">${fechaCorreo(c.creado_en)}</td><td>${esc(c.periodos || '—')}<br><b>${esc(c.asientos || '—')}</b></td><td>${esc(c.para).replace(/,/g, ', ')}</td>
+      <td>${c.enviado_en ? '<span class="pill p-green">Enviado</span><br><span class="muted">' + fechaCorreo(c.enviado_en) + '</span>' : c.error ? '<span class="pill p-red">Error</span><br>' + esc(c.error) : '<span class="pill p-amber">Pendiente</span>'}</td>
+      <td>${c.erp_confirmado_en ? '<span class="pill p-green">Confirmado</span><br><span class="muted">' + fechaCorreo(c.erp_confirmado_en) + '<br>' + esc(c.erp_confirmado_por) + '</span>' : '<span class="pill p-amber">Pendiente</span>' + (c.enviado_en ? `<br><button class="btn sm pri" data-erp="${esc(c.emp)}|${c.id}">Confirmar incorporación</button>` : '')}</td>
+      <td>${c.gmail_message_id ? `<span class="muted">ID Gmail:<br>${esc(c.gmail_message_id)}</span>` : '<span class="muted">Sin ID de mensaje</span>'}</td></tr>`).join('') : `<tr><td colspan="7" class="empty">Todavía no hay liberaciones automáticas registradas.</td></tr>`}
+    </tbody></table></div></div>`;
+  $('#bAutoRef').onclick = () => verControlLiberacionesAuto().catch(fallo);
+  caja.querySelectorAll('[data-erp]').forEach(b => b.onclick = async () => {
+    const [emp, id] = b.dataset.erp.split('|');
+    if (!confirm('¿Confirma que el cargador de esta liberación automática ya fue incorporado al ERP? Esta acción quedará registrada con su usuario y fecha.')) return;
+    try { await call(emp, 'confirmarCargaERP', +id); msg('Incorporación al ERP confirmada y registrada.'); await verControlLiberacionesAuto(); }
+    catch (e) { fallo(e); }
+  });
+}
 async function verCorreos() {
   const v = $('#v-correos');
-  v.innerHTML = `<h2>Correos enviados</h2><p class="muted">Historial de los correos generados por el sistema y gestionados por el robot. Aquí puede verificar destinatarios, asunto, estado, fecha de envío y errores. La vista incluye también los correos pendientes y fallidos para facilitar su seguimiento.</p><div id="correosListado"></div>`;
+  v.innerHTML = `<h2>Correos enviados</h2><p class="muted">Historial de los correos generados por el sistema y gestionados por el robot. Aquí puede verificar destinatarios, asunto, estado, fecha de envío y errores. La vista incluye también los correos pendientes y fallidos para facilitar su seguimiento.</p><div id="correosListado"></div><div id="controlLiberacionesAuto" style="margin-top:22px"></div>`;
   await verBandeja('#correosListado', 'Historial de correos');
+  await verControlLiberacionesAuto();
 }
 async function previaApartado() {
   const rs = await callAll('previaApartado', contaEmps());
