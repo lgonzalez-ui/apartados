@@ -77,8 +77,10 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
     const b = base[cod] || (String(it['Moneda']).toUpperCase() === 'USD' ? num(it['Monto fijo']) : 0);
     const mias = reg.filter(r => r.codigo === cod);
     const deEsta = mias.find(r => r.semana === semana);
+    const area = String(it['Área'] || 'FIJOS').trim().toUpperCase();
+    const grupo = area === 'TESORERIA' ? 'TESORERIA' : area === 'FLETES' ? 'FLETES' : area === 'REBATE' ? 'REBATE' : 'FIJO';
     filas.push({
-      codigo: cod, cuenta: String(it['Cuenta gasto/ingreso'] || ''), contra: String(it['Cuenta contrapartida'] || ''), base: redondear(b, 2),
+      codigo: cod, area, grupo, cuenta: String(it['Cuenta gasto/ingreso'] || ''), contra: String(it['Cuenta contrapartida'] || ''), base: redondear(b, 2),
       sugerido: redondear(b * PCT_SEMANA, 2), registrado: deEsta ? num(deEsta.monto_usd) : null,
       acumulado: redondear(mias.reduce((s, r) => s + num(r.monto_usd), 0), 2), semanas: mias.map(r => r.semana),
       sinBase: !b
