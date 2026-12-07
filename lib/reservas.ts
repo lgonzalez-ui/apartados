@@ -194,11 +194,13 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     }
   };
   fixedDeltas.forEach(x => addPair(x.def.nombre, x.def.cuentaGasto, x.def.cuentaReserva, x.def.ccGasto, x.ves, x.usd));
-  // La distribución y el cálculo siguen siendo por centro de costo, pero el asiento
-  // de reserva prudencial se consolida: una línea de gasto contra una de pasivo.
-  // Se usa el centro general para no imputar el total a un departamento arbitrario.
+  // La reserva prudencial se contabiliza por departamento:
+  // cada gasto va al centro de costo de su departamento y su contrapartida
+  // se mantiene en el centro general. Así el cargador SFL conserva el desglose.
   const prudencialTotal = prudRows.reduce((acc, x) => ({ ves: acc.ves + x.deltaV, usd: acc.usd + x.deltaU }), { ves: 0, usd: 0 });
-  addPair('Reserva prudencial', '7.1.4.01.1.032', '2.9.1.01.4.001', '00.00.000.00', prudencialTotal.ves, prudencialTotal.usd);
+  prudRows.forEach(x => {
+    addPair(`Reserva prudencial Dep. ${x.cc}`, '7.1.4.01.1.032', '2.9.1.01.4.001', x.ccExpense, x.deltaV, x.deltaU);
+  });
   if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
   const fechaRef = new Date(input.fecha + 'T00:00:00');
   const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);

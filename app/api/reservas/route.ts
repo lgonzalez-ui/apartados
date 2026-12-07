@@ -65,10 +65,11 @@ export async function POST(req: NextRequest) {
     wr.creator = 'Centro de Control de Apartados y Liberaciones';
     wr.subject = 'Reporte de reservas y contingencias';
     wr.created = new Date();
-    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: 'FF344B63' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
-    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FF52677D' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
-    const headerStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF52677D' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFDCE7F0' } }, alignment: { horizontal: 'center', vertical: 'middle' as const, wrapText: true }, border: { bottom: { style: 'thin' as const, color: { argb: 'FFD4DEE8' } } } };
-    const totalStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF344B63' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFE8EEF4' } }, border: { top: { style: 'thin' as const, color: { argb: 'FFCBD7E2' } } } };
+    const titleStyle = { font: { name: 'Arial', size: 12, bold: true, color: { argb: 'FF202A34' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const subtitleStyle = { font: { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } }, alignment: { horizontal: 'center', vertical: 'middle' as const } };
+    const cellBorder = { top: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, bottom: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, left: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } }, right: { style: 'thin' as const, color: { argb: 'FFD5DCE3' } } };
+    const headerStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFDCE7F0' } }, alignment: { horizontal: 'center', vertical: 'middle' as const, wrapText: true }, border: cellBorder };
+    const totalStyle = { font: { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }, fill: { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFE8EEF4' } }, border: cellBorder };
     const prepareSheet = (ws: any, title: string, widths: number[]) => {
       ws.mergeCells(1, 1, 1, widths.length); ws.getCell(1, 1).value = `${resultado.empresa}, C.A.`; ws.getCell(1, 1).style = titleStyle;
       ws.mergeCells(2, 1, 2, widths.length); ws.getCell(2, 1).value = title; ws.getCell(2, 1).style = titleStyle;
@@ -82,8 +83,8 @@ export async function POST(req: NextRequest) {
       for (let ri = from; ri <= to; ri++) {
         const row = ws.getRow(ri);
         row.eachCell((c: any, ci: number) => {
-          c.font = { name: 'Arial', size: 9, color: { argb: 'FF303B46' } };
-          c.border = { bottom: { style: 'hair' as const, color: { argb: 'FFE5EAF0' } } };
+          c.font = { name: 'Arial', size: 9, color: { argb: 'FF202A34' } };
+          c.border = cellBorder;
           if (ci >= numericFrom && typeof c.value === 'number') { c.numFmt = '#,##0.00;[Red](#,##0.00);-'; c.alignment = { horizontal: 'right' }; }
           if (ri % 2 === 0) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFAFCFD' } };
         });
@@ -94,10 +95,10 @@ export async function POST(req: NextRequest) {
     const headersReservas = ['CONCEPTO', 'ALÍCUOTA', 'PROVISIÓN', 'CONTABILIZADO', 'ACUM. ANTERIOR', 'RESERVA (714.01)', 'ACUM. ACTUAL'];
     const addCurrencyBlock = (label: string, ventas: number, rows: any[]) => {
       const band = f.addRow([label]); f.mergeCells(band.number, 1, band.number, 7);
-      band.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF344B63' } };
+      band.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } };
       band.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
       const sales = f.addRow(['VENTAS NETAS (BASE 100%)', null, ventas]);
-      sales.eachCell((c: any) => { c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF344B63' } }; });
+      sales.eachCell((c: any) => { c.font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } }; });
       sales.getCell(3).numFmt = '#,##0.00;[Red](#,##0.00);-';
       const header = f.addRow(headersReservas); styleHeader(header);
       const first = f.rowCount + 1;
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
     const prudDetailEnd = p.rowCount;
     const distTitle = p.addRow([]); p.mergeCells(distTitle.number, 1, distTitle.number, 4);
     distTitle.getCell(1).value = 'DISTRIBUCIÓN POR DEPARTAMENTO';
-    distTitle.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF344B63' } };
+    distTitle.getCell(1).font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF202A34' } };
     distTitle.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3F7FA' } };
     p.addRow(['DEPARTAMENTO', 'DISTRIBUCIÓN %', 'MONTO BS.', 'MONTO USD']); styleHeader(p.getRow(p.rowCount));
     const distDataStart = p.rowCount + 1;
