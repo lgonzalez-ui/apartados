@@ -184,3 +184,10 @@ El módulo genera un reporte Excel y un cargador SFL con hojas `Asiento` y `ND`.
 
 ### Versión 52.1 · Lector de Mayor
 Se amplió la detección de encabezados del Mayor para admitir variantes de Cuenta y Centro de Costo/CC/Departamento, títulos previos y nombres habituales de columnas de débitos y créditos. No se modificó la lógica contable.
+
+### Versión 52.2 · Ajuste del Mayor 7.1.4 y presentación del módulo
+- El lector del Mayor 7.1.4 ya no exige ni busca una columna Cuenta: el archivo se procesa como un reporte previamente filtrado.
+- El acumulado real de la reserva prudencial se obtiene sumando débitos menos créditos por Centro Costos, tanto en moneda local como en USD.
+- Se reconocen variantes de encabezados de moneda local que incluyen Local, Bolívar, Bolívares o Bs, además de Débito/Crédito Dólar.
+- Se reorganizó la interfaz del módulo en pasos, con parámetros, archivos de entrada, distribución automática y resultados mejor jerarquizados.
+- Se mantienen la distribución HC_TOTAL existente, los cálculos de reservas fijas y la generación de cargadores SFL.

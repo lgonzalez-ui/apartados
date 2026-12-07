@@ -851,20 +851,19 @@ async function verReservas() {
   RV.resultado = null;
   await cargarXlsxLib();
   const hoy = new Date(); const fecha = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
-  $('#v-reservas').innerHTML = `<h2>Generador de reservas y contingencias</h2>
-    <p class="muted">Calcula las reservas con los archivos contables del período y genera el cargador especial para SFL. La distribución prudencial se toma automáticamente de <b>Distribuciones → Colaboradores por centro de costo</b>. Los archivos y resultados se procesan temporalmente y no se guardan en la base de datos.</p>
-    <div class="card"><div class="grid">
+  $('#v-reservas').innerHTML = `<div class="rv-head"><div><div class="rv-kicker">HERRAMIENTA CONTABLE</div><h2>Reservas y contingencias</h2><p class="muted">Calcula las provisiones del período y prepara los archivos de carga para SFL.</p></div><div class="rv-head-note"><b>Procesamiento temporal</b><span>Los archivos y resultados no se guardan en la base de datos.</span></div></div>
+    <div class="card rv-panel"><div class="rv-section-title"><span class="rv-step">01</span><div><h3>Parámetros del cálculo</h3><p class="muted">Indique la filial, el período y los datos del asiento.</p></div></div><div class="grid rv-fields">
       <div><label>Filial</label><select id="rvEmpresa">${opciones.map(e => `<option ${e === RV.empresa ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
       <div><label>Moneda del cargador</label><select id="rvMoneda"><option value="AMBAS">Ambas monedas</option><option value="USD">Solo dólares</option><option value="VES">Solo bolívares</option></select></div>
       <div><label>Ejercicio</label><input id="rvEjercicio" value="25/26" placeholder="25/26"></div>
       <div><label>Fecha del asiento</label><input id="rvFecha" type="date" value="${fecha}"></div>
       <div><label>Número de asiento</label><input id="rvAsiento" value="CG000000" placeholder="CG000000"></div>
     </div></div>
-    <div class="card"><h3>Archivos de entrada</h3><div class="grid">
-      <div><label>Balance de comprobación <span class="lock">Obligatorio</span></label><input id="rvBalance" type="file" accept=".xls,.xlsx,.xlsb"></div>
-      <div><label>Mayor analítico 7.1.4 <span class="lock">Obligatorio</span></label><input id="rvMayor714" type="file" accept=".xls,.xlsx,.xlsb"></div>
-      <div><label>Mayor analítico 7.1.3.19 <span class="muted">Opcional</span></label><input id="rvMayor713" type="file" accept=".xls,.xlsx,.xlsb"><p class="muted" style="font-size:12px">Si no se carga, la bonificación por egreso se considera cero; los demás cálculos continúan.</p></div>
-    </div><div class="row" style="margin-top:14px"><button class="btn pri" id="rvProcesar">Calcular reservas y generar cargadores</button></div><div id="rvEstado" class="muted" style="margin-top:10px"></div></div>
+    <div class="card rv-panel"><div class="rv-section-title"><span class="rv-step">02</span><div><h3>Archivos contables</h3><p class="muted">Cargue los reportes exportados de SFL. Se utiliza la primera hoja de cada archivo.</p></div></div><div class="grid rv-files">
+      <div class="rv-file"><label>Balance de comprobación <span class="lock">Obligatorio</span></label><input id="rvBalance" type="file" accept=".xls,.xlsx,.xlsb"><small>Base de ventas y saldos contables.</small></div>
+      <div class="rv-file"><label>Mayor analítico 7.1.4 <span class="lock">Obligatorio</span></label><input id="rvMayor714" type="file" accept=".xls,.xlsx,.xlsb"><small>Centro Costos y débitos/créditos en Bs y USD. El archivo ya corresponde a la cuenta 7.1.4.01.1.032.</small></div>
+      <div class="rv-file"><label>Mayor analítico 7.1.3.19 <span class="pill">Opcional</span></label><input id="rvMayor713" type="file" accept=".xls,.xlsx,.xlsb"><small>Si se omite, la bonificación por egreso se considera cero.</small></div>
+    </div><div class="rv-actions"><button class="btn pri" id="rvProcesar">Calcular reservas y generar cargadores</button><span id="rvEstado" class="muted" role="status">Listo para procesar los archivos.</span></div></div>
     <div id="rvDistribucion"></div><div id="rvResultado"></div>`;
   $('#rvEmpresa').onchange = () => { RV.empresa = $('#rvEmpresa').value; verReservas().catch(fallo); };
   $('#rvProcesar').onclick = () => procesarReservas().catch(fallo);
@@ -875,7 +874,7 @@ async function cargarDistribucionReservas() {
   const r = await fetch('/api/reservas?empresa=' + encodeURIComponent(RV.empresa), { cache: 'no-store' });
   const x = await r.json(); if (!x.ok) throw new Error(x.error || 'No se pudo leer la distribución de colaboradores.');
   RV.info = x.r;
-  $('#rvDistribucion').innerHTML = `<div class="card"><h3>Distribución automática de la reserva prudencial · ${esc(RV.empresa)}</h3><p class="muted">Fuente: centros de costo configurados en el sistema. Total de colaboradores: <b>${sum(RV.info.centros, c => c.colaboradores)}</b>.</p><div class="tw"><table><thead><tr><th>Centro de costo</th><th class="num">Colaboradores</th><th class="num">Distribución</th></tr></thead><tbody>${RV.info.centros.map(c => `<tr><td>${esc(c.cc)}</td><td class="num">${c.colaboradores}</td><td class="num">${fmt(c.pct, 4)}%</td></tr>`).join('')}</tbody></table></div></div>`;
+  $('#rvDistribucion').innerHTML = `<div class="card rv-panel rv-dist"><div class="rv-section-title"><span class="rv-step">03</span><div><h3>Distribución prudencial · ${esc(RV.empresa)}</h3><p class="muted">Se reutiliza la distribución HC_TOTAL configurada en Distribuciones. Total de colaboradores: <b>${sum(RV.info.centros, c => c.colaboradores)}</b>.</p></div></div><div class="tw"><table><thead><tr><th>Centro de costo</th><th class="num">Colaboradores</th><th class="num">Distribución</th></tr></thead><tbody>${RV.info.centros.map(c => `<tr><td>${esc(c.cc)}</td><td class="num">${c.colaboradores}</td><td class="num">${fmt(c.pct, 4)}%</td></tr>`).join('')}</tbody></table></div></div>`;
 }
 async function leerMatrizReserva(file, label, obligatorio) {
   if (!file) { if (obligatorio) throw new Error('Debe seleccionar el archivo: ' + label + '.'); return null; }
@@ -909,7 +908,7 @@ async function procesarReservas() {
 }
 function pintarResultadoReservas() {
   const r = RV.resultado; if (!r) return;
-  $('#rvResultado').innerHTML = `<div class="card"><h3>Resultado del cálculo · ${esc(r.empresa)}</h3><div class="grid"><div><span class="muted">Ventas netas Bs</span><h3>${fmt(r.ventas.ves, 2)}</h3></div><div><span class="muted">Ventas netas USD</span><h3>${fmt(r.ventas.usd, 2)}</h3></div><div><span class="muted">Base prudencial Bs</span><h3>${fmt(r.prudBase.ves, 2)}</h3></div><div><span class="muted">Base prudencial USD</span><h3>${fmt(r.prudBase.usd, 2)}</h3></div></div>
+  $('#rvResultado').innerHTML = `<div class="card rv-panel rv-result"><div class="rv-section-title"><span class="rv-step">04</span><div><h3>Resultado del cálculo · ${esc(r.empresa)}</h3><p class="muted">Resumen de las bases calculadas y movimientos que integrarán el cargador.</p></div></div><div class="grid rv-kpis"><div class="rv-kpi"><span>Ventas netas · Bs</span><strong>${fmt(r.ventas.ves, 2)}</strong></div><div class="rv-kpi"><span>Ventas netas · USD</span><strong>${fmt(r.ventas.usd, 2)}</strong></div><div class="rv-kpi"><span>Base prudencial · Bs</span><strong>${fmt(r.prudBase.ves, 2)}</strong></div><div class="rv-kpi"><span>Base prudencial · USD</span><strong>${fmt(r.prudBase.usd, 2)}</strong></div></div>
     <h3>Reservas fijas</h3><div class="tw"><table><thead><tr><th>Concepto</th><th class="num">Variación Bs</th><th class="num">Variación USD</th></tr></thead><tbody>${r.reservasFijas.map(x => `<tr><td>${esc(x.nombre)}</td><td class="num">${fmt(x.deltaV, 2)}</td><td class="num">${fmt(x.deltaU, 2)}</td></tr>`).join('')}</tbody></table></div>
     <h3>Reserva prudencial por departamento</h3><div class="tw"><table><thead><tr><th>Centro de costo</th><th class="num">Colab.</th><th class="num">%</th><th class="num">Variación Bs</th><th class="num">Variación USD</th></tr></thead><tbody>${r.prudencial.map(x => `<tr><td>${esc(x.cc)}</td><td class="num">${x.colaboradores}</td><td class="num">${fmt(x.pct, 4)}%</td><td class="num">${fmt(x.deltaV, 2)}</td><td class="num">${fmt(x.deltaU, 2)}</td></tr>`).join('')}</tbody></table></div>
     <p class="muted">SFL: Paquete CG · Tipo CG · Contabilidad A · ${r.lineas.length} líneas. La misma configuración aplica a BEVAL USD.</p>

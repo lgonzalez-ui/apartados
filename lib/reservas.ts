@@ -52,7 +52,12 @@ function headerIndex(rows: Matrix, needsCC: boolean) {
   const containsAny = (values: string[], names: string[]) => values.some(v => names.some(n => v === n || (n.length > 2 && v.includes(n))));
   for (let i = 0; i < Math.min(rows.length, 60); i++) {
     const values = (rows[i] || []).map(normHeader).filter(Boolean);
-    if (containsAny(values, accountNames) && (!needsCC || containsAny(values, ccNames))) return i;
+    if (needsCC) {
+      const hasCC = containsAny(values, ccNames) || values.some(v => v.includes('centrocostos'));
+      const hasDebit = containsAny(values, ['debitolocal', 'debitoslocal', 'debitobolivares', 'debitosbolivares', 'debitobolivar', 'debitosbolivar', 'debitobs']);
+      const hasCredit = containsAny(values, ['creditolocal', 'creditoslocal', 'creditobolivares', 'creditosbolivares', 'creditobolivar', 'creditosbolivar', 'creditobs']);
+      if (hasCC && hasDebit && hasCredit) return i;
+    } else if (containsAny(values, accountNames)) return i;
   }
   return -1;
 }
@@ -64,16 +69,19 @@ function colIndex(headers: unknown[], candidates: string[]) {
 function mayorColumns(rows: Matrix, needsCC: boolean) {
   const i = headerIndex(rows, needsCC);
   if (i < 0) throw new Error(needsCC
-    ? 'No se identificó el encabezado del Mayor 7.1.4. Se busca una columna de Cuenta y otra de Centro de Costo/CC/Departamento. Revise que la hoja incluya esos campos.'
+    ? 'No se identificó el encabezado del Mayor 7.1.4. Se requiere Centro Costos y las columnas de débitos/créditos.'
     : 'No se identificó el encabezado del Mayor 7.1.3.19. Se busca una columna de Cuenta.');
   const h = rows[i] || [];
-  const cuenta = colIndex(h, ['cuenta contable', 'cuenta', 'codigo cuenta', 'cod cuenta']);
-  const cc = needsCC ? colIndex(h, ['centro de costo', 'centro costo', 'codigo centro de costo', 'cod centro costo', 'ccosto', 'cod cc', 'cc', 'departamento', 'codigo departamento']) : -1;
-  const debV = colIndex(h, ['debito local', 'debitos local', 'debito local bs', 'debitos local bs', 'debito moneda local', 'debitos moneda local', 'debito bs', 'debitos bs', 'debe local', 'debe bs', 'debito']);
-  const creV = colIndex(h, ['credito local', 'creditos local', 'credito local bs', 'creditos local bs', 'credito moneda local', 'creditos moneda local', 'credito bs', 'creditos bs', 'haber local', 'haber bs', 'credito']);
-  const debU = colIndex(h, ['debito dolar', 'debitos dolar', 'debito moneda extranjera', 'debitos moneda extranjera', 'debito usd', 'debitos usd']);
-  const creU = colIndex(h, ['credito dolar', 'creditos dolar', 'credito moneda extranjera', 'creditos moneda extranjera', 'credito usd', 'creditos usd']);
-  if (cuenta < 0 || (needsCC && cc < 0) || debV < 0 || creV < 0) throw new Error('El Mayor debe incluir Cuenta, Débito Local y Crédito Local' + (needsCC ? ', además de Centro de Costo' : '') + '.');
+  const cuenta = needsCC ? -1 : colIndex(h, ['cuenta contable', 'cuenta', 'codigo cuenta', 'cod cuenta']);
+  const cc = needsCC ? colIndex(h, ['centro costos', 'centro de costos', 'centro costo', 'centro de costo', 'codigo centro costos', 'codigo centro de costos', 'codigo centro de costo', 'cod centro costo', 'ccosto', 'cod cc', 'cc', 'departamento', 'codigo departamento']) : -1;
+  const debV = colIndex(h, ['debito local', 'debitos local', 'debito locales', 'debitos locales', 'debito bolivares', 'debitos bolivares', 'debito bolivar', 'debitos bolivar', 'debito bs', 'debitos bs', 'debe local', 'debe bolivares', 'debito moneda local', 'debitos moneda local', 'debito']);
+  const creV = colIndex(h, ['credito local', 'creditos local', 'credito locales', 'creditos locales', 'credito bolivares', 'creditos bolivares', 'credito bolivar', 'creditos bolivar', 'credito bs', 'creditos bs', 'haber local', 'haber bolivares', 'credito moneda local', 'creditos moneda local', 'credito']);
+  const debU = colIndex(h, ['debito dolar', 'debitos dolar', 'debito dolares', 'debitos dolares', 'debito moneda extranjera', 'debitos moneda extranjera', 'debito usd', 'debitos usd']);
+  const creU = colIndex(h, ['credito dolar', 'creditos dolar', 'credito dolares', 'creditos dolares', 'credito moneda extranjera', 'creditos moneda extranjera', 'credito usd', 'creditos usd']);
+  if ((!needsCC && cuenta < 0) || (needsCC && cc < 0) || debV < 0 || creV < 0) throw new Error(needsCC
+    ? 'El Mayor 7.1.4 debe incluir Centro Costos, Débitos y Créditos en moneda local (Bolívares/Bolívar/Local).'
+    : 'El Mayor 7.1.3.19 debe incluir Cuenta, Débito Local y Crédito Local.');
+  if (needsCC && (debU < 0 || creU < 0)) throw new Error('El Mayor 7.1.4 debe incluir también Débito Dólar y Crédito Dólar.');
   return { start: i + 1, cuenta, cc, debV, creV, debU, creU, headers: h };
 }
 function bonusFromMayor(rows?: Matrix | null): Money {
@@ -118,9 +126,9 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const may714Cols = mayorColumns(input.mayor714, true);
   const may714 = input.mayor714.slice(may714Cols.start);
   const deptAccum = new Map<string, Money>();
-  const targetPru = keyAccount('7.1.4.01.1.032');
+  // El archivo Mayor 7.1.4 ya viene filtrado por esa cuenta; no contiene columna Cuenta.
+  // Se acumulan directamente los movimientos por Centro Costos.
   for (const r of may714) {
-    if (keyAccount(r[may714Cols.cuenta]) !== targetPru) continue;
     const cc = text(r[may714Cols.cc]);
     const m = deptAccum.get(cc) || { ves: 0, usd: 0 };
     m.ves += n(r[may714Cols.debV]) - n(r[may714Cols.creV]);
