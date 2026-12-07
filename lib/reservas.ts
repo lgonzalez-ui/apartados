@@ -268,7 +268,9 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
   const fechaRef = new Date(input.fecha + 'T00:00:00');
   const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);
-  const nd = filas.map((f, i) => ({ consecutivo: i + 1, nit: f.nit || '', cc: f.cc, cuenta: f.cuenta, fuente: f.fuente || 'APARTADO RESERVA', referencia: f.referencia || ref, debV: f.debV, debU: f.debU, creV: f.creV, creU: f.creU }));
+  // El cargador ND requiere identificar explícitamente las líneas sin tercero: usar 'ND' en vez de dejar NIT vacío.
+  // Las líneas de servicios prestados conservan el NIT real de PRISMA.
+  const nd = filas.map((f, i) => ({ consecutivo: i + 1, nit: f.nit || 'ND', cc: f.cc, cuenta: f.cuenta, fuente: f.fuente || 'APARTADO RESERVA', referencia: f.referencia || ref, debV: f.debV, debU: f.debU, creV: f.creV, creU: f.creU }));
   return {
     empresa: ctx.empresa, periodo: ctx.per, ejercicio: input.ejercicio, fecha: input.fecha, asiento: input.asiento, referencia: ref, moneda: input.moneda,
     cabecera: { paquete: 'CG', tipo: 'CG', contabilidad: 'A' },
