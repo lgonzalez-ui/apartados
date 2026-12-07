@@ -49,7 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
   const body = await req.json().catch(() => ({}));
   try {
     if (accion === 'salida') {
-      await d.q('UPDATE correos_salida SET enviado_en = CASE WHEN $2 = \'\' THEN now() ELSE NULL END, error = $2 WHERE id = $1', [body.id, String(body.error || '')]);
+      await d.q('UPDATE correos_salida SET enviado_en = CASE WHEN $2 = \'\' THEN now() ELSE NULL END, error = $2, gmail_message_id = CASE WHEN $3 <> \'\' THEN $3 ELSE gmail_message_id END WHERE id = $1', [body.id, String(body.error || ''), String(body.messageId || '')]);
       return Response.json({ ok: true });
     }
     if (accion === 'correo') {

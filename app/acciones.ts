@@ -34,6 +34,8 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   recordatoriosPrueba: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.recordatorios(q, id, true, process.env.NEXTAUTH_URL || '', a.email); } },
   bandeja: { fn: async (q, id, a) => { S.exigirConta(a); return S.bandeja(q, id); } },
   reintentarCorreo: { tx: true, fn: async (q, id, a, [cid]) => { S.exigirConta(a); return S.reintentarCorreo(q, id, Number(cid)); } },
+  liberacionesAutomaticas: { fn: async (q, id, a) => { S.exigirConta(a); return S.liberacionesAutomaticas(q, id); } },
+  confirmarCargaERP: { tx: true, fn: async (q, id, a, [cid]) => { S.exigirConta(a); return S.confirmarCargaERP(q, id, Number(cid), a.email); } },
   guardarConfig: { tx: true, fn: (q, id, a, [v]) => S.guardarConfig(q, id, a, v) },
   asientos: { fn: (q, id, a) => S.listaAsientos(q, id, a) },
   // Distribuciones y centros de costo (Contabilidad de la casa o administradores)

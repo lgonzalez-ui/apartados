@@ -46,7 +46,17 @@ function enviarCorreos() {
         return r.getBlob().setName(a.nombre);
       });
       GmailApp.sendEmail(c.para, c.asunto, 'Este correo requiere un lector con HTML.', { htmlBody: c.html, attachments: adjuntos, name: 'Apartados contables' });
-      api_('post', 'salida', { id: c.id });
+      // Recupera el ID real del mensaje en Enviados para vincular evidencia Gmail al registro.
+      var messageId = '';
+      try {
+        var consulta = 'in:sent newer_than:2d subject:\"' + String(c.asunto).replace(/\"/g, '') + '\"';
+        var hilos = GmailApp.search(consulta, 0, 10), mejor = null;
+        hilos.forEach(function (h) { h.getMessages().forEach(function (m) {
+          if (m.getSubject() === c.asunto && m.getDate().getTime() >= Date.now() - 5 * 60 * 1000 && (!mejor || m.getDate().getTime() > mejor.getDate().getTime())) mejor = m;
+        }); });
+        if (mejor) messageId = mejor.getId();
+      } catch (idError) { Logger.log('No se pudo recuperar el ID Gmail del correo #' + c.id + ': ' + idError); }
+      api_('post', 'salida', { id: c.id, messageId: messageId });
     } catch (e) {
       api_('post', 'salida', { id: c.id, error: String(e.message || e).substring(0, 500) });
     }

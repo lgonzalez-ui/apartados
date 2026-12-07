@@ -844,8 +844,9 @@ async function encolarCargador(q: Q, ctx: Ctx, tipo: string, asientos: { id: num
     <table style="border-collapse:collapse;font-size:12px"><tr style="background:#1f3a5f;color:#fff"><th style="padding:4px 8px">ID Registro</th><th style="padding:4px 8px">Apartado</th><th style="padding:4px 8px">Total $</th><th style="padding:4px 8px">Total Bs</th></tr>
     ${aps.slice(0, 80).map(ap => `<tr><td style="padding:3px 8px;border-bottom:1px solid #ddd">${esc(ap.idRegistro)}</td><td style="padding:3px 8px;border-bottom:1px solid #ddd">${esc(ap.id)}</td><td style="padding:3px 8px;border-bottom:1px solid #ddd;text-align:right">${fmtMiles(ap.totalUSD)}</td><td style="padding:3px 8px;border-bottom:1px solid #ddd;text-align:right">${fmtMiles(ap.totalVES)}</td></tr>`).join('')}
     </table><p>El cargador dinámico SFL va adjunto.</p></div>`;
-  await q('INSERT INTO correos_salida (empresa_id, para, asunto, html, asiento_ids) VALUES ($1,$2,$3,$4,$5)',
-    [ctx.empresaId, para.join(','), `Cargador SFL ${tipo === 'APARTADO' ? 'APARTADO' : 'LIBERACIÓN'} ${ctx.per} · ${ctx.empresa} · ${asientos.map(a => a.numero).join(', ')}`, html, asientos.map(a => a.id)]);
+  const autoLiberacion = tipo === 'LIBERACION' && String(usuario).toLowerCase() === 'robot';
+  await q('INSERT INTO correos_salida (empresa_id, para, asunto, html, asiento_ids, auto_liberacion) VALUES ($1,$2,$3,$4,$5,$6)',
+    [ctx.empresaId, para.join(','), `Cargador SFL ${tipo === 'APARTADO' ? 'APARTADO' : 'LIBERACIÓN'} ${ctx.per} · ${ctx.empresa} · ${asientos.map(a => a.numero).join(', ')}`, html, asientos.map(a => a.id), autoLiberacion]);
 }
 
 /** Recordatorios del día por área (si forzar, a todas las activas). */
@@ -907,6 +908,32 @@ export async function bandeja(q: Q, empresaId: number) {
 export async function reintentarCorreo(q: Q, empresaId: number, id: number) {
   await q("UPDATE correos_salida SET error = '' WHERE id = $1 AND empresa_id = $2 AND enviado_en IS NULL", [id, empresaId]);
   return bandeja(q, empresaId);
+}
+
+/** Liberaciones que el robot generó y cuyo cargador fue enviado a Contabilidad. */
+export async function liberacionesAutomaticas(q: Q, empresaId: number) {
+  return q(`SELECT c.id, c.para, c.asunto, c.creado_en, c.enviado_en, c.error,
+      c.gmail_message_id, c.erp_confirmado_en, c.erp_confirmado_por,
+      COALESCE(string_agg(DISTINCT a.numero, ', '), '') AS asientos,
+      COALESCE(string_agg(DISTINCT a.periodo, ', '), '') AS periodos
+    FROM correos_salida c
+    LEFT JOIN LATERAL unnest(c.asiento_ids) AS ids(asiento_id) ON true
+    LEFT JOIN asientos a ON a.id = ids.asiento_id
+    WHERE c.empresa_id = $1 AND c.auto_liberacion = true
+    GROUP BY c.id ORDER BY c.creado_en DESC LIMIT 100`, [empresaId]);
+}
+
+/** Contabilidad confirma que el cargador de una liberación automática ya fue incorporado al ERP. */
+export async function confirmarCargaERP(q: Q, empresaId: number, id: number, usuario: string) {
+  const [c] = await q(`SELECT id, enviado_en, erp_confirmado_en FROM correos_salida
+    WHERE id = $1 AND empresa_id = $2 AND auto_liberacion = true`, [id, empresaId]);
+  if (!c) throw new Error('No se encontró una liberación automática para confirmar.');
+  if (!c.enviado_en) throw new Error('No se puede confirmar: Gmail todavía no registra el envío del cargador.');
+  if (c.erp_confirmado_en) throw new Error('Esta liberación ya fue confirmada como incorporada al ERP.');
+  const actualizado = await q('UPDATE correos_salida SET erp_confirmado_en = now(), erp_confirmado_por = $3 WHERE id = $1 AND empresa_id = $2 AND erp_confirmado_en IS NULL RETURNING id', [id, empresaId, usuario]);
+  if (!actualizado.length) throw new Error('La confirmación ya fue registrada por otro usuario. Actualice la pantalla.');
+  await bitacora(q, empresaId, usuario, 'CARGADOR ERP CONFIRMADO', 'Liberación automática · correo #' + id + ' · cargador(es) incorporado(s) al ERP');
+  return { ok: true };
 }
 
 /**

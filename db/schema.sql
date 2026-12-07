@@ -251,8 +251,19 @@ CREATE TABLE IF NOT EXISTS correos_salida (
   asiento_ids int[] NOT NULL DEFAULT '{}',
   creado_en   timestamptz NOT NULL DEFAULT now(),
   enviado_en  timestamptz,
-  error       text NOT NULL DEFAULT ''
+  error       text NOT NULL DEFAULT '',
+  auto_liberacion boolean NOT NULL DEFAULT false,
+  gmail_message_id text NOT NULL DEFAULT '',
+  erp_confirmado_en timestamptz,
+  erp_confirmado_por text NOT NULL DEFAULT ''
 );
+ALTER TABLE correos_salida ADD COLUMN IF NOT EXISTS auto_liberacion boolean NOT NULL DEFAULT false;
+ALTER TABLE correos_salida ADD COLUMN IF NOT EXISTS gmail_message_id text NOT NULL DEFAULT '';
+ALTER TABLE correos_salida ADD COLUMN IF NOT EXISTS erp_confirmado_en timestamptz;
+ALTER TABLE correos_salida ADD COLUMN IF NOT EXISTS erp_confirmado_por text NOT NULL DEFAULT '';
+-- Reconoce liberaciones automáticas históricas ya generadas por el robot.
+UPDATE correos_salida SET auto_liberacion = true WHERE auto_liberacion = false AND asunto ILIKE '%CARGADOR SFL LIBERACIÓN%' AND html ILIKE '%Generado por: robot%';
+CREATE INDEX IF NOT EXISTS correos_auto_liberacion ON correos_salida (empresa_id, creado_en DESC) WHERE auto_liberacion = true;
 CREATE INDEX IF NOT EXISTS correos_pend ON correos_salida (enviado_en) WHERE enviado_en IS NULL;
 
 -- Correos ya revisados por el robot (para no procesarlos dos veces)

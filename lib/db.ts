@@ -34,7 +34,12 @@ async function crear(): Promise<Db> {
  */
 async function crearNeon(url: string): Promise<Db> {
   const { Pool } = (await import('pg')).default as typeof import('pg');
-  const limpia = url.replace(/([?&])channel_binding=[^&]*&?/i, '$1').replace(/[?&]$/, '');
+  // pg-connection-string (incluido en pg) advierte que los modos legacy
+  // prefer/require/verify-ca ahora son alias de verify-full. Normalizamos
+  // explícitamente la URL para mantener validación de certificado y hostname,
+  // sin cambiar el nivel de seguridad ni depender de cómo lo interprete pg.
+  const segura = url.replace(/([?&]sslmode=)(prefer|require|verify-ca)(?=(&|#|$))/ig, '$1verify-full');
+  const limpia = segura.replace(/([?&])channel_binding=[^&]*&?/i, '$1').replace(/[?&]$/, '');
   const pool = new Pool({ connectionString: limpia, max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 15000 });
   pool.on('error', () => { /* conexión inactiva cerrada por el servidor: el pool abre otra */ });
   // Al arrancar, crea las tablas que falten (las versiones nuevas de la app pueden agregar tablas). Si falla, sigue igual.
