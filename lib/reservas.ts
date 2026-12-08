@@ -148,7 +148,10 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const baseLegalV = movIngresos.ves + movOtrosIngresos.ves - movCuentaAjuste.ves;
   const ventasV = baseLegalV;
 <<<<<<< Updated upstream
+<<<<<<< Updated upstream
   const esPrisma = /PRISMA/i.test(ctx.empresa);
+=======
+>>>>>>> Stashed changes
 =======
 >>>>>>> Stashed changes
   const patenteRate = /BEVAL/i.test(ctx.empresa) ? 0.02 : esPrisma ? 0.03 : 0.015;
