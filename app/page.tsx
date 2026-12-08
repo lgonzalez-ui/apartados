@@ -25,19 +25,19 @@ export default async function Inicio() {
         <label className="side-lbl" htmlFor="hEmp">Casa</label>
         <select id="hEmp" className="sel-emp" title="Casa"></select>
         <nav id="nav">
-          <button data-v="inicio" className="on">Inicio</button>
-          <button data-v="carga">Cargar apartados</button>
-          <button data-v="vig">Vigentes y liberación</button>
-          <button data-v="conta" id="navConta" style={{ display: 'none' }}>Contabilidad</button>
-          <button data-v="correos" id="navCorreos" style={{ display: 'none' }}>Correos enviados</button>
-          <button data-v="prov" id="navProv" style={{ display: 'none' }}>Provisión semanal</button>
-          <button data-v="recup" id="navRecup" style={{ display: 'none' }}>Recuperación PRISMA</button>
-          <button data-v="carg">Cargadores SFL</button>
-          <button data-v="reservas" id="navReservas" style={{ display: 'none' }}>Reservas e impuestos semanales</button>
-          <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
-          <button data-v="bit" id="navBit" style={{ display: 'none' }}>Bitácora</button>
-          <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>Configuración</button>
-          <button data-v="ayuda" id="navAyuda">Ayuda</button>
+          <button data-v="inicio" className="on" title="Inicio" aria-label="Inicio"><img className="nav-icon" src="/icons/icon-32.png" alt="" aria-hidden="true" /><span className="nav-label">Inicio</span></button>
+          <button data-v="carga" title="Cargar apartados" aria-label="Cargar apartados"><img className="nav-icon" src="/icons/icon-67.png" alt="" aria-hidden="true" /><span className="nav-label">Cargar apartados</span></button>
+          <button data-v="vig" title="Vigentes y liberación" aria-label="Vigentes y liberación"><img className="nav-icon" src="/icons/icon-234.png" alt="" aria-hidden="true" /><span className="nav-label">Vigentes y liberación</span></button>
+          <button data-v="conta" id="navConta" style={{ display: 'none' }} title="Contabilidad" aria-label="Contabilidad"><img className="nav-icon" src="/icons/icon-51.png" alt="" aria-hidden="true" /><span className="nav-label">Contabilidad</span></button>
+          <button data-v="correos" id="navCorreos" style={{ display: 'none' }} title="Correos enviados" aria-label="Correos enviados"><img className="nav-icon" src="/icons/icon-34.png" alt="" aria-hidden="true" /><span className="nav-label">Correos enviados</span></button>
+          <button data-v="prov" id="navProv" style={{ display: 'none' }} title="Provisión semanal" aria-label="Provisión semanal"><img className="nav-icon" src="/icons/icon-54.png" alt="" aria-hidden="true" /><span className="nav-label">Provisión semanal</span></button>
+          <button data-v="recup" id="navRecup" style={{ display: 'none' }} title="Recuperación PRISMA" aria-label="Recuperación PRISMA"><img className="nav-icon" src="/icons/icon-65.png" alt="" aria-hidden="true" /><span className="nav-label">Recuperación PRISMA</span></button>
+          <button data-v="carg" title="Cargadores SFL" aria-label="Cargadores SFL"><img className="nav-icon" src="/icons/icon-123.png" alt="" aria-hidden="true" /><span className="nav-label">Cargadores SFL</span></button>
+          <button data-v="reservas" id="navReservas" style={{ display: 'none' }} title="Reservas e impuestos semanales" aria-label="Reservas e impuestos semanales"><img className="nav-icon" src="/icons/icon-76.png" alt="" aria-hidden="true" /><span className="nav-label">Reservas e impuestos semanales</span></button>
+          <button data-v="dist" id="navDist" style={{ display: 'none' }} title="Distribuciones" aria-label="Distribuciones"><img className="nav-icon" src="/icons/icon-157.png" alt="" aria-hidden="true" /><span className="nav-label">Distribuciones</span></button>
+          <button data-v="bit" id="navBit" style={{ display: 'none' }} title="Bitácora" aria-label="Bitácora"><img className="nav-icon" src="/icons/icon-87.png" alt="" aria-hidden="true" /><span className="nav-label">Bitácora</span></button>
+          <button data-v="cfg" id="navCfg" style={{ display: 'none' }} title="Configuración" aria-label="Configuración"><img className="nav-icon" src="/icons/icon-71.png" alt="" aria-hidden="true" /><span className="nav-label">Configuración</span></button>
+          <button data-v="ayuda" id="navAyuda" title="Ayuda" aria-label="Ayuda"><img className="nav-icon" src="/icons/icon-41.png" alt="" aria-hidden="true" /><span className="nav-label">Ayuda</span></button>
         </nav>
         <div className="side-user">
           <span id="hUser"></span>

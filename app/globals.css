@@ -302,13 +302,22 @@ main:has(> #v-ayuda:not([hidden])) { overflow-x: clip; }
 #v-reservas .rv-downloads { margin-top:12px; }
 @media(max-width:760px) { #v-reservas .rv-report-title { flex-direction:column; } #v-reservas .rv-report-meta { width:100%; } #v-reservas .rv-tabs { overflow-x:auto; } #v-reservas .rv-report-table { min-width:850px; } }
 
-/* Menú plegable (versión 53.8): el botón de la esquina deja solo una franja angosta con el botón para volver a mostrarlo. */
+/* Menú plegable con iconografía oficial Febeca */
 .side-toggle { align-self: flex-end; width: 32px; height: 32px; flex-shrink: 0; border: 1px solid var(--gray-200); background: var(--white); border-radius: var(--radius); cursor: pointer; font-size: 18px; line-height: 1; color: var(--gray-700); }
 .side-toggle:hover { background: var(--gray-50); color: var(--black); }
 .side { transition: width .15s ease; }
-.app.plegado .side { width: 56px; padding: 20px 8px; align-items: center; }
-.app.plegado .side > *:not(.side-toggle) { display: none !important; }
-.app.plegado .side-toggle { align-self: center; }
+#nav button { display: flex; align-items: center; gap: 11px; min-height: 40px; }
+.nav-icon { width: 20px; height: 20px; flex: 0 0 20px; object-fit: contain; opacity: .88; }
+#nav button.on .nav-icon { filter: brightness(0) invert(1); opacity: 1; }
+.app.plegado .side { width: 68px; padding: 16px 7px; align-items: center; }
+.app.plegado .side > *:not(.side-toggle):not(#nav) { display: none !important; }
+.app.plegado .side-toggle { align-self: center; margin-bottom: 8px; }
+.app.plegado #nav { display: flex !important; width: 100%; align-items: center; gap: 5px; }
+.app.plegado #nav button { justify-content: center; width: 48px; height: 44px; min-height: 44px; padding: 8px; margin: 0 auto; border-radius: 8px; gap: 0; font-size: 0; }
+.app.plegado #nav button .nav-label { display: none !important; }
+.app.plegado #nav button .nav-icon { width: 23px; height: 23px; flex-basis: 23px; }
+.app.plegado #nav button:hover { background: var(--gray-100); }
+.app.plegado #nav button.on { background: var(--acento); }
 @media (max-width: 900px) {
   .side { position: relative; }
   .side-toggle { position: absolute; top: 12px; right: 12px; }
