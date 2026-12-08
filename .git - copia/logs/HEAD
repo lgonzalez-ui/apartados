@@ -1,0 +1,130 @@
+0000000000000000000000000000000000000000 1d2f789e5dead94ca92595d0e1eb2dbf72d595dc lgonzalez-ui <lgonzalez@mayoreo.biz> 1795101585 -0400	clone: from https://github.com/lgonzalez-ui/apartados.git
+1d2f789e5dead94ca92595d0e1eb2dbf72d595dc d1135583c3d5c960472caf7f83df6198559e5672 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795101798 -0400	commit: App completa
+d1135583c3d5c960472caf7f83df6198559e5672 94f7cb4123e3b1ddc8c05b92646409ec7b82dfd6 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795113070 -0400	commit: Corrige conexión
+94f7cb4123e3b1ddc8c05b92646409ec7b82dfd6 8fc2fb548b4551e15585ec3e7fcdff1db23ee2a1 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795116108 -0400	commit: Distribuciones y configuración
+8fc2fb548b4551e15585ec3e7fcdff1db23ee2a1 aeb295458e10aafe3a78a32373b7243178785844 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795177461 -0400	commit: filtros y prueba de correos
+aeb295458e10aafe3a78a32373b7243178785844 2c354a64864c52b0d0e0bec2db873b4164dfaf4b lgonzalez-ui <lgonzalez@mayoreo.biz> 1795179164 -0400	commit: filtros cuentas
+2c354a64864c52b0d0e0bec2db873b4164dfaf4b 65f614a17775a15116773c88d22a9940f3876688 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795179522 -0400	commit: reporte excel
+65f614a17775a15116773c88d22a9940f3876688 d228715bfc0fc288e5f4555d265cdadbb26cc8a2 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795181700 -0400	commit: distribucion porcentajes
+d228715bfc0fc288e5f4555d265cdadbb26cc8a2 0a5cd2715dbf304324d2200eefc7d667403f116e lgonzalez-ui <lgonzalez@mayoreo.biz> 1795182675 -0400	commit: correcciones tasa
+0a5cd2715dbf304324d2200eefc7d667403f116e c0874f7a05245f4b6eca09d27953449f2234c76a lgonzalez-ui <lgonzalez@mayoreo.biz> 1795185390 -0400	commit: PLAN DE CUENTAS
+c0874f7a05245f4b6eca09d27953449f2234c76a 005d93043fad425e25b8f4324a1701856c7b3451 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795202257 -0400	commit: cambio
+005d93043fad425e25b8f4324a1701856c7b3451 005d93043fad425e25b8f4324a1701856c7b3451 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795204476 -0400	checkout: moving from main to pruebas
+005d93043fad425e25b8f4324a1701856c7b3451 d856d65507c92fdecaa0a022f089b3e7c55b37e3 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795204651 -0400	commit: prueba
+d856d65507c92fdecaa0a022f089b3e7c55b37e3 005d93043fad425e25b8f4324a1701856c7b3451 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795220527 -0400	checkout: moving from pruebas to main
+005d93043fad425e25b8f4324a1701856c7b3451 d856d65507c92fdecaa0a022f089b3e7c55b37e3 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795220535 -0400	checkout: moving from main to pruebas
+d856d65507c92fdecaa0a022f089b3e7c55b37e3 5d94e4638fc32d0e9246d15d827313f0328bcf6d lgonzalez-ui <lgonzalez@mayoreo.biz> 1795220629 -0400	commit: activador
+5d94e4638fc32d0e9246d15d827313f0328bcf6d 41746870d457e0f695ecf680d215b89a023c9801 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795222287 -0400	commit: activador 3
+41746870d457e0f695ecf680d215b89a023c9801 3935c1fbd540e3f70a3771c91a56f1098b6bbb2f lgonzalez-ui <lgonzalez@mayoreo.biz> 1795224293 -0400	commit: cambios visuales
+3935c1fbd540e3f70a3771c91a56f1098b6bbb2f 3ac8021278e21a8266624e38422ac9d8267f9b23 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795224500 -0400	commit: visual
+3ac8021278e21a8266624e38422ac9d8267f9b23 bb553dd3cbadbff953567947edfcd5a50508ce57 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795262085 -0400	commit: prueba visual
+bb553dd3cbadbff953567947edfcd5a50508ce57 005d93043fad425e25b8f4324a1701856c7b3451 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795262268 -0400	checkout: moving from pruebas to main
+005d93043fad425e25b8f4324a1701856c7b3451 14d1bbad7db3dbfdae9bf983f8b304e45d556d16 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795262326 -0400	commit: cambios visuales
+14d1bbad7db3dbfdae9bf983f8b304e45d556d16 bb553dd3cbadbff953567947edfcd5a50508ce57 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795439053 -0400	checkout: moving from main to pruebas
+bb553dd3cbadbff953567947edfcd5a50508ce57 2ef8c2a159629ca54c85472e3bcc456e3477e52c lgonzalez-ui <lgonzalez@mayoreo.biz> 1795439118 -0400	commit: preparar el mes
+2ef8c2a159629ca54c85472e3bcc456e3477e52c f525e7f44ba054a2d0e6842e3c79443b8edb2b5f lgonzalez-ui <lgonzalez@mayoreo.biz> 1795440179 -0400	commit: cambios visuales
+f525e7f44ba054a2d0e6842e3c79443b8edb2b5f 14d1bbad7db3dbfdae9bf983f8b304e45d556d16 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795440343 -0400	checkout: moving from pruebas to main
+14d1bbad7db3dbfdae9bf983f8b304e45d556d16 c4c3f8d76c167ff725331d295ff29a6ce49e1145 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795440456 -0400	commit: cambios varios en visual/
+c4c3f8d76c167ff725331d295ff29a6ce49e1145 f525e7f44ba054a2d0e6842e3c79443b8edb2b5f lgonzalez-ui <lgonzalez@mayoreo.biz> 1795447451 -0400	checkout: moving from main to pruebas
+f525e7f44ba054a2d0e6842e3c79443b8edb2b5f 0a2918525f8050356a07ad4bb7d70a1d80e98fa3 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795447487 -0400	commit: provision semanal
+0a2918525f8050356a07ad4bb7d70a1d80e98fa3 2c634a5d08ad4852a8010e4c6178c7a069e1d552 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795449490 -0400	commit: provision semanañ
+2c634a5d08ad4852a8010e4c6178c7a069e1d552 d8f8e6dd47544a51c10504739410ff0271ae37cd lgonzalez-ui <lgonzalez@mayoreo.biz> 1795455511 -0400	commit: aletar de mes
+d8f8e6dd47544a51c10504739410ff0271ae37cd c4c3f8d76c167ff725331d295ff29a6ce49e1145 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795456008 -0400	checkout: moving from pruebas to main
+c4c3f8d76c167ff725331d295ff29a6ce49e1145 c3ead4bc25e375a2fec78b9cd4423e2704f72bc0 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795456261 -0400	commit: Cambio apartado
+c3ead4bc25e375a2fec78b9cd4423e2704f72bc0 d8f8e6dd47544a51c10504739410ff0271ae37cd lgonzalez-ui <lgonzalez@mayoreo.biz> 1795535300 -0400	checkout: moving from main to pruebas
+d8f8e6dd47544a51c10504739410ff0271ae37cd 07b1d342af5aac628ee0178508c969db8a4f927f lgonzalez-ui <lgonzalez@mayoreo.biz> 1795535356 -0400	commit: anulalciones
+07b1d342af5aac628ee0178508c969db8a4f927f c3ead4bc25e375a2fec78b9cd4423e2704f72bc0 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795535496 -0400	checkout: moving from pruebas to main
+c3ead4bc25e375a2fec78b9cd4423e2704f72bc0 c25a431c6a6d48a8d9e1e336014472c136d0797c lgonzalez-ui <lgonzalez@mayoreo.biz> 1795535545 -0400	commit: anular liberaciones
+c25a431c6a6d48a8d9e1e336014472c136d0797c 07b1d342af5aac628ee0178508c969db8a4f927f lgonzalez-ui <lgonzalez@mayoreo.biz> 1795549217 -0400	checkout: moving from main to pruebas
+07b1d342af5aac628ee0178508c969db8a4f927f 938134d92d7d1feb002e2d8f3a24860825dc37a3 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795549253 -0400	commit: CARGA INGRESOS FEBECA
+938134d92d7d1feb002e2d8f3a24860825dc37a3 c25a431c6a6d48a8d9e1e336014472c136d0797c lgonzalez-ui <lgonzalez@mayoreo.biz> 1795549607 -0400	checkout: moving from pruebas to main
+c25a431c6a6d48a8d9e1e336014472c136d0797c 94ddc7c032d271addc9451bde68db2e033f8e248 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795549654 -0400	commit: INGRESOS FEBECA
+94ddc7c032d271addc9451bde68db2e033f8e248 938134d92d7d1feb002e2d8f3a24860825dc37a3 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795553823 -0400	checkout: moving from main to pruebas
+938134d92d7d1feb002e2d8f3a24860825dc37a3 16f3ff73eaa6ceca204d9e22cbdcc435ed997c02 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795553859 -0400	commit: modulo recuperacion de prisma
+16f3ff73eaa6ceca204d9e22cbdcc435ed997c02 06f2a2bf12ad9f1f976cf78fe277a7ec7161adde lgonzalez-ui <lgonzalez@mayoreo.biz> 1795555562 -0400	commit: ajustes manuales apartados prisma
+06f2a2bf12ad9f1f976cf78fe277a7ec7161adde 6a40c1c98c0d5ef33d7aa4c93f149b1d65f5cfa1 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795612948 -0400	commit: MEJORA RECUPERACION DE PRISMA
+6a40c1c98c0d5ef33d7aa4c93f149b1d65f5cfa1 94ddc7c032d271addc9451bde68db2e033f8e248 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795617941 -0400	checkout: moving from pruebas to main
+94ddc7c032d271addc9451bde68db2e033f8e248 2eced1341817e58b1d4ca615e0ef72c26b9e0d86 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795617993 -0400	commit: recuperacion prisma
+2eced1341817e58b1d4ca615e0ef72c26b9e0d86 a990918befc86faccc1bf86b5a487be3a316289c lgonzalez-ui <lgonzalez@mayoreo.biz> 1795619643 -0400	commit: rebate
+a990918befc86faccc1bf86b5a487be3a316289c 7e5590927bea135711552eb161a842c02a504bb0 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795620105 -0400	commit: cambios seguros caracas
+7e5590927bea135711552eb161a842c02a504bb0 f1eae812c9887c1334c2c6cf56a5d835524d32e6 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795621068 -0400	commit: cambios
+f1eae812c9887c1334c2c6cf56a5d835524d32e6 6a40c1c98c0d5ef33d7aa4c93f149b1d65f5cfa1 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795635945 -0400	checkout: moving from main to pruebas
+6a40c1c98c0d5ef33d7aa4c93f149b1d65f5cfa1 80664c918eca0edeee4b9ae03fa1fd68717dd598 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795636005 -0400	commit: servicios prestados prisma
+80664c918eca0edeee4b9ae03fa1fd68717dd598 f1eae812c9887c1334c2c6cf56a5d835524d32e6 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795636296 -0400	checkout: moving from pruebas to main
+f1eae812c9887c1334c2c6cf56a5d835524d32e6 f7225f0f353587914bfdce0dc7da9098f80c5c45 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795636317 -0400	commit: servicios prisma
+f7225f0f353587914bfdce0dc7da9098f80c5c45 0266ee41fc5c81fa94cec7858d659dd71865e7fc lgonzalez-ui <lgonzalez@mayoreo.biz> 1795638171 -0400	commit: APARTADO
+0266ee41fc5c81fa94cec7858d659dd71865e7fc 80664c918eca0edeee4b9ae03fa1fd68717dd598 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795638201 -0400	checkout: moving from main to pruebas
+80664c918eca0edeee4b9ae03fa1fd68717dd598 067c0287241982750647dd65c10cd45b04cf860e lgonzalez-ui <lgonzalez@mayoreo.biz> 1795638228 -0400	commit: APARTADOS
+067c0287241982750647dd65c10cd45b04cf860e 9fc9ebc0c002f1652e31170940c549030ffcfc40 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795638860 -0400	commit: CORRECCION PARA APARTADOS
+9fc9ebc0c002f1652e31170940c549030ffcfc40 0266ee41fc5c81fa94cec7858d659dd71865e7fc lgonzalez-ui <lgonzalez@mayoreo.biz> 1795638890 -0400	checkout: moving from pruebas to main
+0266ee41fc5c81fa94cec7858d659dd71865e7fc 242da0c8b2433721c215a8ca7af0036a6e0a47d0 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795639031 -0400	commit: APARTADOS
+242da0c8b2433721c215a8ca7af0036a6e0a47d0 13dd88fd3ea30f4624d782fe49223353f6cd2a47 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795639494 -0400	commit: CAMBIO TESORERIA
+13dd88fd3ea30f4624d782fe49223353f6cd2a47 9fc9ebc0c002f1652e31170940c549030ffcfc40 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795639505 -0400	checkout: moving from main to pruebas
+9fc9ebc0c002f1652e31170940c549030ffcfc40 d82d9b9028f1860eaa19fa3b8d3f5a644fa54b37 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795639564 -0400	commit: CAMBIO TESORERIA
+d82d9b9028f1860eaa19fa3b8d3f5a644fa54b37 ded0edf7a9fc7094152e4fdc90d7f8ccc8e77de2 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795697828 -0400	commit: manual de ayuda
+ded0edf7a9fc7094152e4fdc90d7f8ccc8e77de2 13dd88fd3ea30f4624d782fe49223353f6cd2a47 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795697866 -0400	checkout: moving from pruebas to main
+13dd88fd3ea30f4624d782fe49223353f6cd2a47 f93ba21e9002cf97d73e758bd5fa70ffca4a5019 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795697984 -0400	commit: manual de ayuda
+f93ba21e9002cf97d73e758bd5fa70ffca4a5019 ded0edf7a9fc7094152e4fdc90d7f8ccc8e77de2 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795713595 -0400	checkout: moving from main to pruebas
+ded0edf7a9fc7094152e4fdc90d7f8ccc8e77de2 38f562324de70f4aed53b572d99a6a5ea0eaf320 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795713650 -0400	commit: cambios atualizacion tasas
+38f562324de70f4aed53b572d99a6a5ea0eaf320 bac6a2e858877d53bd4913c4107cfaa6cfdf13dd lgonzalez-ui <lgonzalez@mayoreo.biz> 1795715278 -0400	commit: cambios apartados
+bac6a2e858877d53bd4913c4107cfaa6cfdf13dd f93ba21e9002cf97d73e758bd5fa70ffca4a5019 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795716184 -0400	checkout: moving from pruebas to main
+f93ba21e9002cf97d73e758bd5fa70ffca4a5019 6b18baff196694861ac62bb62eee1396f1acb053 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795716233 -0400	commit: PRUEBA
+6b18baff196694861ac62bb62eee1396f1acb053 bac6a2e858877d53bd4913c4107cfaa6cfdf13dd lgonzalez-ui <lgonzalez@mayoreo.biz> 1795716258 -0400	checkout: moving from main to pruebas
+bac6a2e858877d53bd4913c4107cfaa6cfdf13dd 049efc667c49d11b690d8e52ec5d252da9cf00f5 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795821021 -0400	commit: alcance patente
+049efc667c49d11b690d8e52ec5d252da9cf00f5 6b18baff196694861ac62bb62eee1396f1acb053 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795821332 -0400	checkout: moving from pruebas to main
+6b18baff196694861ac62bb62eee1396f1acb053 6828703fe3d18aa76e4a17d1cc43ce7a9f5876a2 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795821421 -0400	commit: patente
+6828703fe3d18aa76e4a17d1cc43ce7a9f5876a2 049efc667c49d11b690d8e52ec5d252da9cf00f5 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795873405 -0400	checkout: moving from main to pruebas
+049efc667c49d11b690d8e52ec5d252da9cf00f5 6bc3b3a15e1814530653200eafe419b2100b1c5b lgonzalez-ui <lgonzalez@mayoreo.biz> 1795873518 -0400	commit: columna de acumulado
+6bc3b3a15e1814530653200eafe419b2100b1c5b 09788b32f539c5b1017a3378d2ef0c9f72168a6f lgonzalez-ui <lgonzalez@mayoreo.biz> 1795876080 -0400	commit: PRUEBA MONTOS ACUMULADOS
+09788b32f539c5b1017a3378d2ef0c9f72168a6f 6828703fe3d18aa76e4a17d1cc43ce7a9f5876a2 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795887612 -0400	checkout: moving from pruebas to main
+6828703fe3d18aa76e4a17d1cc43ce7a9f5876a2 72a842edebe6e15110f3711aaf4a7165e9e58af7 lgonzalez-ui <lgonzalez@mayoreo.biz> 1795887641 -0400	commit: ACUMULADO
+72a842edebe6e15110f3711aaf4a7165e9e58af7 09788b32f539c5b1017a3378d2ef0c9f72168a6f lgonzalez-ui <lgonzalez@mayoreo.biz> 1796047411 -0400	checkout: moving from main to pruebas
+09788b32f539c5b1017a3378d2ef0c9f72168a6f cff616ac0df1fcacc29840c88f023375813def7b lgonzalez-ui <lgonzalez@mayoreo.biz> 1796047442 -0400	commit: CORRECCION HCM
+cff616ac0df1fcacc29840c88f023375813def7b 942b898a571175cf7c220743c8c4182253cb84f4 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796047740 -0400	commit: CORRECCION CATALOGO
+942b898a571175cf7c220743c8c4182253cb84f4 72a842edebe6e15110f3711aaf4a7165e9e58af7 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796048546 -0400	checkout: moving from pruebas to main
+72a842edebe6e15110f3711aaf4a7165e9e58af7 3da60c0b50e815265ca3803e6aa6f3e922a3e186 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796048707 -0400	commit: SEGUROS CARACAS
+3da60c0b50e815265ca3803e6aa6f3e922a3e186 942b898a571175cf7c220743c8c4182253cb84f4 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796066404 -0400	checkout: moving from main to pruebas
+942b898a571175cf7c220743c8c4182253cb84f4 a9dbb9b2397dee48164d1f413071efb0ba2a014c lgonzalez-ui <lgonzalez@mayoreo.biz> 1796066449 -0400	commit: filtro de fecha y antiguedad de partidas
+a9dbb9b2397dee48164d1f413071efb0ba2a014c 3da60c0b50e815265ca3803e6aa6f3e922a3e186 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796068375 -0400	checkout: moving from pruebas to main
+3da60c0b50e815265ca3803e6aa6f3e922a3e186 f71c180fcb6136d653df52c0334726ff81ad832c lgonzalez-ui <lgonzalez@mayoreo.biz> 1796068432 -0400	commit: filtro de fecha y antiguedad
+f71c180fcb6136d653df52c0334726ff81ad832c a9dbb9b2397dee48164d1f413071efb0ba2a014c lgonzalez-ui <lgonzalez@mayoreo.biz> 1796154100 -0400	checkout: moving from main to pruebas
+a9dbb9b2397dee48164d1f413071efb0ba2a014c 645a6db063312e998b06d51897a1b783fe397b1d lgonzalez-ui <lgonzalez@mayoreo.biz> 1796154153 -0400	commit: CORRECCION SEGUROS CARACAS
+645a6db063312e998b06d51897a1b783fe397b1d f71c180fcb6136d653df52c0334726ff81ad832c lgonzalez-ui <lgonzalez@mayoreo.biz> 1796154580 -0400	checkout: moving from pruebas to main
+f71c180fcb6136d653df52c0334726ff81ad832c 08af00561c9f607da99ebd10acb459b6c361ce78 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796154975 -0400	commit: CORRECION SEGUROS CARACAS Y PREPARAR MES
+08af00561c9f607da99ebd10acb459b6c361ce78 645a6db063312e998b06d51897a1b783fe397b1d lgonzalez-ui <lgonzalez@mayoreo.biz> 1796400248 -0400	checkout: moving from main to pruebas
+645a6db063312e998b06d51897a1b783fe397b1d e36c62f63aceae772915a8cf8d9868013de54e8c lgonzalez-ui <lgonzalez@mayoreo.biz> 1796400328 -0400	commit: prueba doble moneda
+e36c62f63aceae772915a8cf8d9868013de54e8c 71e4a7ea3cf74fdc32a8fbb04eb25ee41f6b769a lgonzalez-ui <lgonzalez@mayoreo.biz> 1796400843 -0400	commit: correccion bloqueo
+71e4a7ea3cf74fdc32a8fbb04eb25ee41f6b769a 08af00561c9f607da99ebd10acb459b6c361ce78 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796400992 -0400	checkout: moving from pruebas to main
+08af00561c9f607da99ebd10acb459b6c361ce78 13192d3529f3734cdb5f60bb74c4334d3176917a lgonzalez-ui <lgonzalez@mayoreo.biz> 1796401018 -0400	commit: correccion doble moneda
+13192d3529f3734cdb5f60bb74c4334d3176917a 71e4a7ea3cf74fdc32a8fbb04eb25ee41f6b769a lgonzalez-ui <lgonzalez@mayoreo.biz> 1796427937 -0400	checkout: moving from main to pruebas
+71e4a7ea3cf74fdc32a8fbb04eb25ee41f6b769a 5bfce947566f2c0d294914afb90c9f9dab66edf0 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796428076 -0400	commit: CORRECCION MONTOS Y ASIENTOS
+5bfce947566f2c0d294914afb90c9f9dab66edf0 5a3218630cabf332a0d8c2bf223e979d456775ba lgonzalez-ui <lgonzalez@mayoreo.biz> 1796644977 -0400	commit: VISUAL DE CORREOS ENVIADOS
+5a3218630cabf332a0d8c2bf223e979d456775ba 7c01e8d2f7a6974eb1c57a70ce516c80dbadc946 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796648095 -0400	commit: cargador liberacion
+7c01e8d2f7a6974eb1c57a70ce516c80dbadc946 13192d3529f3734cdb5f60bb74c4334d3176917a lgonzalez-ui <lgonzalez@mayoreo.biz> 1796648245 -0400	checkout: moving from pruebas to main
+13192d3529f3734cdb5f60bb74c4334d3176917a be1b5c3a9e3c92fbc95e2fdacb08dbcea7730638 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796648317 -0400	commit: control liberaciones
+be1b5c3a9e3c92fbc95e2fdacb08dbcea7730638 7c01e8d2f7a6974eb1c57a70ce516c80dbadc946 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796655903 -0400	checkout: moving from main to pruebas
+7c01e8d2f7a6974eb1c57a70ce516c80dbadc946 525982dab8d86d6ab4c972c8f775b3b9351b40d8 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796655942 -0400	commit: prueba modulo reserva
+525982dab8d86d6ab4c972c8f775b3b9351b40d8 ba0987753e8132f5f2a8e9535ffed655f7b2d853 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796656485 -0400	commit: centro de costos
+ba0987753e8132f5f2a8e9535ffed655f7b2d853 cc38bf4a418f4ef24004c2a729d4f199e7fb5ce7 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796657334 -0400	commit: Reserva
+cc38bf4a418f4ef24004c2a729d4f199e7fb5ce7 f7dbfee91752ba2fdc6ae25b793ba53cc9350f12 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796658879 -0400	commit: correciion reserva
+f7dbfee91752ba2fdc6ae25b793ba53cc9350f12 e579b8a1d3519768a9b0141a5cbcf940930733de lgonzalez-ui <lgonzalez@mayoreo.biz> 1796660070 -0400	commit: coreccion reserva
+e579b8a1d3519768a9b0141a5cbcf940930733de 88b51675a4f059bb38b446d357e81ddc0e5a211a lgonzalez-ui <lgonzalez@mayoreo.biz> 1796664918 -0400	commit: reservas
+88b51675a4f059bb38b446d357e81ddc0e5a211a b575826c7fa904ccfd05c34fef6e5e99465b0032 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796666077 -0400	commit: mejora reserva
+b575826c7fa904ccfd05c34fef6e5e99465b0032 ec8d60d2d5dbb8f5cad1cee700e13b42e409904c lgonzalez-ui <lgonzalez@mayoreo.biz> 1796666706 -0400	commit: formato reserva
+ec8d60d2d5dbb8f5cad1cee700e13b42e409904c 2c5ecd09a551977609d258b12a0390b5212f205e lgonzalez-ui <lgonzalez@mayoreo.biz> 1796669037 -0400	commit: PATENTE Y LOCTI
+2c5ecd09a551977609d258b12a0390b5212f205e fa15eb83454a7f1e74f09944a11d7f8111e2afb2 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796670472 -0400	commit: correccion apartados
+fa15eb83454a7f1e74f09944a11d7f8111e2afb2 84c6912c174cf5e9c004947af5c11488be1888a7 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796671027 -0400	commit: CORRECCION ND
+84c6912c174cf5e9c004947af5c11488be1888a7 68ef2233565263a3bd3984438a39ad8a65263368 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796674299 -0400	commit: CORRECCIONES
+68ef2233565263a3bd3984438a39ad8a65263368 65ad1778dea5990911b59258785b8913bebac2e5 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796676379 -0400	commit: cambios colores reportes
+65ad1778dea5990911b59258785b8913bebac2e5 be1b5c3a9e3c92fbc95e2fdacb08dbcea7730638 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796676554 -0400	checkout: moving from pruebas to main
+be1b5c3a9e3c92fbc95e2fdacb08dbcea7730638 9794e18028b96e6db3dc24e28685eac3685cecec lgonzalez-ui <lgonzalez@mayoreo.biz> 1796676611 -0400	commit: reserva contigencias
+9794e18028b96e6db3dc24e28685eac3685cecec 65ad1778dea5990911b59258785b8913bebac2e5 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796678037 -0400	checkout: moving from main to pruebas
+65ad1778dea5990911b59258785b8913bebac2e5 9b6c87c26eff1e3ad5405f75716039be60ed587e lgonzalez-ui <lgonzalez@mayoreo.biz> 1796678062 -0400	commit: categorias
+9b6c87c26eff1e3ad5405f75716039be60ed587e a2e515e3ceec05cb92fd25f9f7627a7ea779d9ee lgonzalez-ui <lgonzalez@mayoreo.biz> 1796733755 -0400	commit: provision semanal bs
+a2e515e3ceec05cb92fd25f9f7627a7ea779d9ee 9cecffe2afb317ea01b47ca33505f10255b5fe25 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796734616 -0400	commit: correccion nombre
+9cecffe2afb317ea01b47ca33505f10255b5fe25 9794e18028b96e6db3dc24e28685eac3685cecec lgonzalez-ui <lgonzalez@mayoreo.biz> 1796735073 -0400	checkout: moving from pruebas to main
+9794e18028b96e6db3dc24e28685eac3685cecec 476099fd361a70cfc43e8d27ba0e2c3c3bb1512f lgonzalez-ui <lgonzalez@mayoreo.biz> 1796735107 -0400	commit: correcciones
+476099fd361a70cfc43e8d27ba0e2c3c3bb1512f 9cecffe2afb317ea01b47ca33505f10255b5fe25 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796736118 -0400	checkout: moving from main to pruebas
+9cecffe2afb317ea01b47ca33505f10255b5fe25 5ae90563e428a9b92a0e5006b7b784d2748d3802 lgonzalez-ui <lgonzalez@mayoreo.biz> 1796736149 -0400	commit: cambios visuales
+5ae90563e428a9b92a0e5006b7b784d2748d3802 8d60e13cd6b712671fbe862fc0a7e5ca89b1921d lgonzalez-ui <lgonzalez@mayoreo.biz> 1796736395 -0400	commit: correcciones visuales
+8d60e13cd6b712671fbe862fc0a7e5ca89b1921d 476099fd361a70cfc43e8d27ba0e2c3c3bb1512f lgonzalez-ui <lgonzalez@mayoreo.biz> 1796736699 -0400	checkout: moving from pruebas to main
