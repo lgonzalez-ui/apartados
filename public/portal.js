@@ -697,8 +697,8 @@ async function previaApartado() {
     if (p.errores.length) h += `<div class="msg err">Corrija antes de generar:\n• ${p.errores.map(esc).join('\n• ')}</div>`;
     if (p.avisos.length) h += `<div class="msg info">${p.avisos.map(esc).join('<br>')}</div>`;
     if (p.sinMonto.length) h += `<div class="msg info">Sin monto (quedan pendientes): ${p.sinMonto.map(esc).join(', ')}</div>`;
-    if (p.provSinAnular && p.provSinAnular.length) h += `<div class="msg err">Antes de subir el apartado final, anule en SFL la provisión semanal y márquela en «Provisión semanal»: ${p.provSinAnular.map(x => 'S' + x.semana + ' ' + esc(x.asiento) + ' ($ ' + fmt(x.usd) + ')').join(', ')}.</div>`;
-    if (p.reversoSemanal && p.reversoSemanal.n) h += `<div class="msg info">Este cargador incluye el reverso de la provisión semanal registrada en ${esc(p.per)}: ${p.reversoSemanal.n} rubro(s) por $ ${fmt(p.reversoSemanal.total)} (solo dólares).</div>`;
+    if (p.provSinAnular && p.provSinAnular.length) h += `<div class="msg err">Antes de subir el apartado final, anule en SFL la provisión semanal y márquela en «Provisión semanal»: ${p.provSinAnular.map(x => 'S' + x.semana + ' ' + esc(x.asiento) + ' (' + montoMon(x.usd, x.ves) + ')').join(', ')}.</div>`;
+    if (p.reversoSemanal && p.reversoSemanal.n) h += `<div class="msg info">Este cargador incluye el reverso de la provisión semanal registrada en ${esc(p.per)}: ${p.reversoSemanal.n} rubro(s) por ${montoMon(p.reversoSemanal.total, p.reversoSemanal.totalVES)}.</div>`;
     if (p.aps.length) h += `<div class="tw"><table><thead><tr><th>Área</th><th>Apartado</th><th>Moneda</th><th class="num">$</th><th class="num">Bs</th><th class="num">Líneas</th></tr></thead><tbody>
       ${p.aps.map(a => `<tr><td>${esc(a.area)}</td><td>${esc(a.apartado)}<br><span class="muted">${esc(a.ref)}</span>${a.acum ? `<br><span class="pill p-blue" title="Se reversa ${esc(a.acum.reversa.join(', '))}">Acumulado: ${fmt(a.acum.anterior)} + ${fmt(a.acum.mes)} = ${fmt(a.acum.total)}</span>` : ''}</td><td>${esc(a.moneda)}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="num">${a.lineas}</td></tr>`).join('')}
       </tbody><tfoot><tr><th colspan="3">${p.aps.length} apartados</th><th class="num">${fmt(sum(p.aps, a => a.usd))}</th><th class="num">${fmt(sum(p.aps, a => a.ves))}</th><th></th></tr></tfoot></table></div>
@@ -1301,7 +1301,9 @@ function ligarCtas() {
     try { D.ctas = await call(D.emp, 'guardarCuenta', cuenta, nombre, e.nueva); D.ctaEd = null; D.ctaQ = cuenta; rep(); msg('Cuenta ' + cuenta + ' guardada.'); } catch (x) { fallo(x); }
   };
 }
-/* ---------- Provisión semanal (solo dólares; se transcribe en SFL y se reversa en el apartado del mes) ---------- */
+/* ---------- Provisión semanal (cada rubro en su moneda, Bs o $; se sube a SFL y se reversa en el apartado del mes) ---------- */
+const montoMon = (u, v) => [u ? '$ ' + fmt(u) : '', v ? 'Bs ' + fmt(v) : ''].filter(Boolean).join(' + ') || '$ ' + fmt(0);
+const totProv = (fs, get) => montoMon(sum(fs.filter(f => f.moneda !== 'VES'), get), sum(fs.filter(f => f.moneda === 'VES'), get));
 const PV = { semana: 0, datos: null, montos: {}, grupo: 'FIJO' };
 async function verProv() {
   const v = $('#v-prov');
@@ -1316,34 +1318,35 @@ function pintarProv() {
   const grupos = [{ id: 'TESORERIA', nombre: 'Tesorería' }, { id: 'FIJO', nombre: 'Fijo' }, { id: 'FLETES', nombre: 'Fletes' }, { id: 'REBATE', nombre: 'Rebate' }];
   if (!grupos.some(g => g.id === PV.grupo && d.filas.some(f => f.grupo === g.id))) PV.grupo = grupos.find(g => d.filas.some(f => f.grupo === g.id))?.id || 'FIJO';
   const filasGrupo = d.filas.filter(f => f.grupo === PV.grupo);
-  const tot = sum(d.filas, f => Number(PV.montos[f.codigo]) || 0);
+  const tot = totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0);
+  const montoGrupo = () => totProv(filasGrupo, reg ? f => Number(f.registrado) || 0 : f => Number(PV.montos[f.codigo]) || 0);
   v.innerHTML = `<div class="sec"><h2>${tag(PV.casa)} Provisión semanal · ${esc(d.per)}</h2>
-    <p class="muted">Solo en dólares. El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
+    <p class="muted">Cada rubro se provisiona en su moneda (Bs o $). El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
     <div class="row tabs-area">${d.semanas.map(x => `<button class="${x.semana === d.semana ? 'on' : ''}" data-sem="${x.semana}">Semana ${x.semana}${x.registrada ? (x.anulado ? ' · anulada' : x.asientoId ? ' · cargador' : ' · registrada') : ''}</button>`).join('')}</div>
     <div class="row tabs-area">${grupos.map(g => `<button class="${g.id === PV.grupo ? 'on' : ''}" data-pv-grupo="${g.id}">${g.nombre} <span class="muted">(${d.filas.filter(f => f.grupo === g.id).length})</span></button>`).join('')}</div>
-    ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · $ ${fmt(sem.total)} · por ${esc(sem.por)}${sem.anulado ? ' · <b>anulado en SFL</b>' + (sem.anulacionRef ? ' (' + esc(sem.anulacionRef) + ')' : '') + ' por ' + esc(sem.anuladoPor) : sem.asientoId ? ' · <b>pendiente por anular en SFL</b>' : ''}</div>` : ''}
-    ${d.conReverso && d.reversoPendiente ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: $ ${fmt(d.reversoPendiente)}</div>` : ''}
-    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th class="num">Apartado ${esc(d.perAnt)} $</th><th class="num">Semana ${d.semana} $</th><th class="num">Acumulado registrado $</th><th>Semanas</th></tr></thead><tbody>
-    ${filasGrupo.map(f => `<tr><td><b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td class="num">${fmt(f.base)}</td>
+    ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · ${montoMon(sem.totalUSD, sem.totalVES)} · por ${esc(sem.por)}${sem.anulado ? ' · <b>anulado en SFL</b>' + (sem.anulacionRef ? ' (' + esc(sem.anulacionRef) + ')' : '') + ' por ' + esc(sem.anuladoPor) : sem.asientoId ? ' · <b>pendiente por anular en SFL</b>' : ''}</div>` : ''}
+    ${d.conReverso && (d.reversoPendiente || d.reversoPendienteVES) ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: ${montoMon(d.reversoPendiente, d.reversoPendienteVES)}</div>` : ''}
+    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th>Moneda</th><th class="num">Apartado ${esc(d.perAnt)}</th><th class="num">Semana ${d.semana}</th><th class="num">Acumulado registrado</th><th>Semanas</th></tr></thead><tbody>
+    ${filasGrupo.map(f => `<tr><td><b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td>${f.moneda === 'VES' ? 'Bs' : '$'}</td><td class="num">${fmt(f.base)}</td>
       <td class="num">${reg ? fmt(f.registrado || 0) : `<input class="monto" inputmode="decimal" data-pv="${esc(f.codigo)}" value="${fmt(PV.montos[f.codigo] || 0, 2)}">`}</td>
-      <td class="num">${fmt(f.acumulado)}</td><td>${f.semanas.map(n => 'S' + n).join(', ') || '—'}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No hay rubros con provisión semanal. Se toman solos los de la cuenta 7.1.3.41.1.900; para otros, marque «Provisión semanal» en Distribuciones › Apartados y su reparto.</td></tr>'}
-    </tbody><tfoot><tr><th colspan="3">${filasGrupo.length} rubros · total general $ ${fmt(tot)}</th><th class="num" id="pvTot">${fmt(reg ? sum(filasGrupo, f => Number(f.registrado) || 0) : sum(filasGrupo, f => Number(PV.montos[f.codigo]) || 0))}</th><th></th><th></th></tr></tfoot></table></div>
+      <td class="num">${fmt(f.acumulado)}</td><td>${f.semanas.map(n => 'S' + n).join(', ') || '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No hay rubros con provisión semanal. Se toman solos los de la cuenta 7.1.3.41.1.900; para otros, marque «Provisión semanal» en Distribuciones › Apartados y su reparto.</td></tr>'}
+    </tbody><tfoot><tr><th colspan="4">${filasGrupo.length} rubros · total general ${tot}</th><th class="num" id="pvTot">${montoGrupo()}</th><th></th><th></th></tr></tfoot></table></div>
     <div class="row" style="margin-top:14px">
       <button class="btn" id="bPvLin">Ver líneas para SFL</button>
       ${reg ? (sem.asientoId && !sem.anulado ? '<button class="btn pri" id="bPvAnu">Anulado en SFL</button>' : sem.reversada ? '' : '<button class="btn" id="bPvDes">Volver a generar esta semana</button>') : '<button class="btn pri" id="bPvCar">Generar cargador SFL</button>'}
       <span style="flex:1"></span><button class="btn" id="bPvMail" title="Envía ahora a Contabilidad el correo de la semana (el robot lo envía solo los lunes)">Enviar correo de la semana</button></div></div>`;
   v.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { PV.semana = +b.dataset.sem; verProv().catch(fallo); });
   v.querySelectorAll('[data-pv-grupo]').forEach(b => b.onclick = () => { PV.grupo = b.dataset.pvGrupo; pintarProv(); });
-  v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = fmt(reg ? sum(filasGrupo, f => Number(f.registrado) || 0) : sum(filasGrupo, f => Number(PV.montos[f.codigo]) || 0)); });
+  v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = montoGrupo(); });
   $('#bPvLin').onclick = () => lineasProv().catch(fallo);
   if ($('#bPvReg')) $('#bPvReg').onclick = async () => {
-    const n = prompt(`Número de asiento que le dio SFL a la provisión de la semana ${d.semana} ($ ${fmt(sum(d.filas, f => Number(PV.montos[f.codigo]) || 0))}):`);
+    const n = prompt(`Número de asiento que le dio SFL a la provisión de la semana ${d.semana} (${totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0)}):`);
     if (!n) return;
     try { PV.datos = await call(PV.casa, 'registrarProvision', d.semana, PV.montos, n.trim()); pintarProv(); msg('Semana ' + d.semana + ' registrada. Se reversará en el apartado de ' + d.per + '.'); } catch (x) { fallo(x); }
   };
   if ($('#bPvCar')) $('#bPvCar').onclick = async () => {
-    const t = sum(d.filas, f => Number(PV.montos[f.codigo]) || 0);
-    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por $ ${fmt(t)}? Usará el próximo número de asiento.`)) return;
+    const t = totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0);
+    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por ${t}? Usará el próximo número de asiento.`)) return;
     try { PV.datos = await call(PV.casa, 'cargadorProvision', d.semana, PV.montos); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
   };
   if ($('#bPvAnu')) $('#bPvAnu').onclick = async () => {
@@ -1362,18 +1365,20 @@ async function lineasProv() {
   const montos = sem && sem.registrada ? Object.fromEntries(d.filas.filter(f => f.registrado).map(f => [f.codigo, f.registrado])) : PV.montos;
   const r = await call(PV.casa, 'lineasProvision', d.semana, montos);
   const filas = r.items.flatMap(x => x.lineas.map(l => ({ ...l, rubro: x.codigo })));
-  const totD = sum(filas, l => l.dUSD), totC = sum(filas, l => l.cUSD);
+  const hayU = filas.some(l => l.dUSD || l.cUSD), hayV = filas.some(l => l.dVES || l.cVES);
+  const dU = sum(filas, l => l.dUSD), cU = sum(filas, l => l.cUSD), dV = sum(filas, l => l.dVES), cV = sum(filas, l => l.cVES);
+  const cuadra = Math.abs(dU - cU) < 0.005 && Math.abs(dV - cV) < 0.005;
   modal(`<h2>Líneas para SFL · semana ${d.semana} · ${esc(d.per)}</h2>
-    <p class="muted">Solo dólares. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
+    <p class="muted">Cada rubro va en su moneda (Bs o $), con 0 en la otra. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
     ${r.errores.length ? `<div class="msg err">${r.errores.map(esc).join('<br>')}</div>` : ''}
-    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta</th><th>Centro de costo</th><th>NIT</th><th class="num">Débito $</th><th class="num">Crédito $</th><th>Referencia</th></tr></thead><tbody>
-    ${filas.map(l => `<tr><td>${esc(l.rubro)}</td><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td>${esc(l.nit)}</td><td class="num">${l.dUSD ? fmt(l.dUSD) : ''}</td><td class="num">${l.cUSD ? fmt(l.cUSD) : ''}</td><td>${esc(l.ref)}</td></tr>`).join('')}
-    </tbody><tfoot><tr><th colspan="4">${filas.length} líneas · ${Math.abs(totD - totC) < 0.005 ? 'cuadra' : 'NO cuadra'}</th><th class="num">${fmt(totD)}</th><th class="num">${fmt(totC)}</th><th></th></tr></tfoot></table></div>
+    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta</th><th>Centro de costo</th><th>NIT</th>${hayU ? '<th class="num">Débito $</th><th class="num">Crédito $</th>' : ''}${hayV ? '<th class="num">Débito Bs</th><th class="num">Crédito Bs</th>' : ''}<th>Referencia</th></tr></thead><tbody>
+    ${filas.map(l => `<tr><td>${esc(l.rubro)}</td><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td>${esc(l.nit)}</td>${hayU ? `<td class="num">${l.dUSD ? fmt(l.dUSD) : ''}</td><td class="num">${l.cUSD ? fmt(l.cUSD) : ''}</td>` : ''}${hayV ? `<td class="num">${l.dVES ? fmt(l.dVES) : ''}</td><td class="num">${l.cVES ? fmt(l.cVES) : ''}</td>` : ''}<td>${esc(l.ref)}</td></tr>`).join('')}
+    </tbody><tfoot><tr><th colspan="4">${filas.length} líneas · ${cuadra ? 'cuadra' : 'NO cuadra'}</th>${hayU ? `<th class="num">${fmt(dU)}</th><th class="num">${fmt(cU)}</th>` : ''}${hayV ? `<th class="num">${fmt(dV)}</th><th class="num">${fmt(cV)}</th>` : ''}<th></th></tr></tfoot></table></div>
     <div class="acts"><button class="btn" id="bPvCsv">Descargar (Excel/CSV)</button><button class="btn pri" id="mCerrar">Cerrar</button></div>`);
   $('#mCerrar').onclick = cerrar;
   $('#bPvCsv').onclick = () => {
     const c = v => '"' + String(v ?? '').replace(/"/g, '""') + '"', n = x => x ? String(x.toFixed(2)).replace('.', ',') : '';
-    const txt = '﻿' + ['Rubro;Cuenta;Centro de costo;NIT;Débito $;Crédito $;Fuente;Referencia'].concat(filas.map(l => [c(l.rubro), c(l.cuenta), c(l.cc), c(l.nit), n(l.dUSD), n(l.cUSD), c(l.fuente), c(l.ref)].join(';'))).join('\r\n');
+    const txt = '﻿' + ['Rubro;Cuenta;Centro de costo;NIT;Débito $;Crédito $;Débito Bs;Crédito Bs;Fuente;Referencia'].concat(filas.map(l => [c(l.rubro), c(l.cuenta), c(l.cc), c(l.nit), n(l.dUSD), n(l.cUSD), n(l.dVES), n(l.cVES), c(l.fuente), c(l.ref)].join(';'))).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' })); a.download = `Provision_semanal_S${d.semana}_${PV.casa}_${d.per}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   };
 }

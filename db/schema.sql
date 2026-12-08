@@ -279,7 +279,7 @@ CREATE TABLE IF NOT EXISTS administradores (
   agregado_en  timestamptz NOT NULL DEFAULT now()
 );
 
--- Provisión semanal (solo dólares, se transcribe a mano en SFL; se reversa en el apartado del mes)
+-- Provisión semanal (en la moneda de cada rubro, Bs o $; se sube a SFL con su cargador y se reversa en el apartado del mes)
 CREATE TABLE IF NOT EXISTS provisiones_semanales (
   id serial PRIMARY KEY,
   empresa_id int NOT NULL REFERENCES empresas(id),
@@ -296,6 +296,9 @@ CREATE TABLE IF NOT EXISTS provisiones_semanales (
   UNIQUE (empresa_id, periodo, semana, codigo)
 );
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS asiento_id int;
+-- v53.7: provisión también en bolívares. monto_usd queda en 0 si el rubro es en Bs; monto_ves en 0 si es en $. Lo anterior sigue siendo USD.
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS moneda text NOT NULL DEFAULT 'USD';
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS monto_ves numeric(18,2) NOT NULL DEFAULT 0;
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_en timestamptz;
 -- Arreglo de estados escritos a mano en la base (minúsculas o espacios: «vigente », «Liberado»…)
 UPDATE apartados SET estado = UPPER(regexp_replace(estado, '[^A-Za-z]', '', 'g')) WHERE estado !~ '^[A-Z]+$';   -- quita espacios, saltos de línea, tabs, espacios duros
