@@ -197,3 +197,8 @@ Se amplió la detección de encabezados del Mayor para admitir variantes de Cuen
 El módulo presenta el reporte en dos vistas (reservas fijas y base prudencial), incluye los acumulados anterior/actual y muestra el desglose de la base prudencial. El diseño utiliza una paleta corporativa azul grisácea y pastel, con contraste moderado. El Mayor 7.1.4 se interpreta por Centro Costos y columnas de débitos/créditos en ambas monedas; no requiere columna Cuenta.
 
 Ver `CAMBIOS_VERSION_52_3_REPORTE_RESERVAS.md` para el detalle.
+
+
+## Actualización 5.6.1: correo espejo PRISMA y liberación parcial de Fletes
+
+Consulte `CAMBIOS_VERSION_56_1_PRISMA_CORREO_FLETES_PARCIALES.md` para el alcance, configuración de `CORREOS_CONTABILIDAD` en PRISMA y actualización requerida de `robot/Robot.gs`.

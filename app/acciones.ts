@@ -26,6 +26,7 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   marcarFijos: { tx: true, fn: (q, id, a) => S.marcarFijos(q, id, a) },
   previaLiberacion: { fn: (q, id, a) => S.previaLiberacion(q, id, a) },
   liberar: { tx: true, fn: (q, id, a) => S.liberar(q, id, a) },
+  liberarFletesParcial: { tx: true, fn: (q, id, a, [registro, monto]) => S.liberarFletesParcial(q, id, a, String(registro), Number(monto)) },
   previaApartado: { fn: async (q, id, a) => { S.exigirConta(a); return S.previaApartado(q, id); } },
   generarApartado: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.generarApartado(q, id, a.email); } },
   prepararMes: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.prepararMes(q, id, a.email); } },

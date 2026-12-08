@@ -538,7 +538,7 @@ function pintarVig() {
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td><td>${f.edadMeses === null ? '—' : f.edadMeses === 0 ? 'Mes actual' : f.edadMeses + (f.edadMeses === 1 ? ' mes' : ' meses')}</td>
       <td>${esc(f.apartado)}${f.marcadoPor ? `<br><span class="muted">Marcó: ${esc(f.marcadoPor)}</span>` : ''}</td>
       <td class="td-ref">${esc(f.ref)}</td>
-      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
+      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${f.area === 'FLETES' && f.moneda === 'USD' && empsConta().indexOf(f.emp) >= 0 && f.saldoParcialUsd > 0.005 ? `<br><span class="muted">Liberado: $ ${fmt(f.parcialUsd || 0)} · Saldo: $ ${fmt(f.saldoParcialUsd)}</span><br><button class="btn sm pri bParcial" title="Generar liberación parcial proporcional con tasa histórica">Liberación parcial</button>` : ''}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
   });
@@ -550,6 +550,16 @@ function pintarVig() {
     if (tr.querySelector('.cbLib')) tr.querySelector('.cbLib').onchange = e => marcar(f.emp, f.id, { liberar: e.target.checked });
     if (tr.querySelector('.bComp')) tr.querySelector('.bComp').onclick = () => compensarPatente(f);
     if (tr.querySelector('.bMonto')) tr.querySelector('.bMonto').onclick = () => modificarMonto(f).catch(fallo);
+    if (tr.querySelector('.bParcial')) tr.querySelector('.bParcial').onclick = async () => {
+      const max = Number(f.saldoParcialUsd || 0);
+      const raw = prompt(`Liberación parcial de Fletes · ${f.id}\nSaldo disponible: $ ${fmt(max)}\n\nIndique el monto en USD:`);
+      if (raw === null) return;
+      const monto = parseNum(raw);
+      if (!(monto > 0) || monto > max + 0.005) { msg('Monto inválido o superior al saldo pendiente.', 'err'); return; }
+      if (!confirm(`Se generará un cargador de liberación por $ ${fmt(monto)}. Los Bs se calcularán con la tasa histórica de cada línea. El apartado seguirá vigente. ¿Continuar?`)) return;
+      try { const r = await call(f.emp, 'liberarFletesParcial', f.id, monto); msg(r.mensaje, 'ok'); await verVig(); }
+      catch (e) { fallo(e); }
+    };
     tr.querySelector('.sFac').onchange = e => marcar(f.emp, f.id, { factura: e.target.value }, true);
     tr.querySelector('.iObs').onchange = e => marcar(f.emp, f.id, { obs: e.target.value }, true);
   });
@@ -924,7 +934,7 @@ async function procesarReservas() {
     }
     const resp = await fetch('/api/reservas', { method: 'POST', headers: { 'Content-Type': contentType }, body: payload });
     const x = await resp.json(); if (!x.ok) throw new Error(x.error || 'No se pudo calcular la reserva.');
-    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
+    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = x.r.prismaCorreo?.encolado ? 'Cálculo terminado. Cargador espejo PRISMA en cola de envío.' : x.r.prismaCorreo?.duplicado ? 'Cálculo terminado. El correo espejo ya había sido generado.' : 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
   } finally { btn.disabled = false; cargando(-1); }
 }
 function pintarResultadoReservas() {
@@ -950,6 +960,7 @@ function pintarResultadoReservas() {
     ${/PRISMA/i.test(r.empresa) ? '' : `<section class="rv-tab-panel" data-rvpanel="prudencial" hidden><h3>Base de cálculo prudencial</h3>${detalleBase}<h3 class="rv-subheading">Distribución por departamento</h3>${deptTable}</section>`}
     <section class="rv-tab-panel" data-rvpanel="legales" ${/PRISMA/i.test(r.empresa) ? '' : 'hidden'}><h3>Patente, LOCTI y servicios prestados</h3><p class="muted">Base legal en Bs: movimientos netos del mes de 4.0.0.00.0.000 (si no existe en el Balance se toma como cero) + 6.0.0.00.0.000 − 6.1.1.12.1.001. Para PRISMA Patente es 3% y LOCTI 0,5%. Tasa manual: ${fmt(r.apartadosLegales.tasa,4)}.</p><div class="tw"><table class="rv-report-table"><thead><tr><th>Concepto</th><th>Alícuota</th><th class="num">Base</th><th class="num">Monto Bs.</th><th class="num">Monto USD</th></tr></thead><tbody><tr><td>Patente</td><td>${fmt(r.apartadosLegales.patente.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.usd,2)}</td></tr><tr><td>LOCTI</td><td>0,50%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.usd,2)}</td></tr><tr><td>Servicios prestados PRISMA</td><td>${fmt(r.apartadosLegales.servicios.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.servicios.ventasUsd,2)} USD</td><td class="num">—</td><td class="num">${fmt(r.apartadosLegales.servicios.usd,2)}</td></tr></tbody></table></div><p class="muted">NIT PRISMA usado en el cargador: ${esc(r.apartadosLegales.servicios.nit)}. En PRISMA, los servicios se contabilizan como débito a 1.1.3.01.6.901 y crédito a 6.1.1.20.1.900.</p></section>
     <p class="rv-report-foot">Cargador SFL: Paquete CG · Tipo de asiento CG · Contabilidad A · ${r.lineas.length} líneas. Los importes de la vista se muestran según la moneda seleccionada para el reporte.</p>
+    ${r.prismaCorreo ? `<div class="msg ${r.prismaCorreo.encolado ? 'ok' : r.prismaCorreo.duplicado ? 'info' : 'err'}">${r.prismaCorreo.encolado ? `Cargador espejo PRISMA agregado a la bandeja de Contabilidad (${esc((r.prismaCorreo.para || []).join(', '))}). El robot lo enviará con el adjunto.` : r.prismaCorreo.duplicado ? 'Este cargador ya fue encolado anteriormente; no se duplicó el correo.' : esc(r.prismaCorreo.error || 'No se pudo encolar el cargador PRISMA.')}</div>` : ''}
     <div class="row rv-downloads"><button class="btn pri" id="rvDescargarCargador">Descargar cargador SFL</button><button class="btn" id="rvDescargarReporte">Descargar reporte Excel</button></div></div>`;
   $('#rvResultado').querySelectorAll('[data-rvtab]').forEach(b => b.onclick = () => {
     $('#rvResultado').querySelectorAll('[data-rvtab]').forEach(x=>x.classList.toggle('on',x===b));
