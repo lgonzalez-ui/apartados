@@ -851,7 +851,7 @@ async function verReservas() {
   RV.resultado = null;
   await cargarXlsxLib();
   const hoy = new Date(); const fecha = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
-  $('#v-reservas').innerHTML = `<div class="rv-head"><div><div class="rv-kicker">HERRAMIENTA CONTABLE</div><h2>Reservas y Apartados</h2><p class="muted">Carga el balance una sola vez para calcular reservas, Patente, LOCTI y servicios prestados, y generar sus cargadores SFL.</p></div><div class="rv-head-note"><b>Procesamiento temporal</b><span>Los archivos y resultados no se guardan en la base de datos.</span></div></div>
+  $('#v-reservas').innerHTML = `<div class="rv-head"><div><div class="rv-kicker">HERRAMIENTA CONTABLE</div><h2>Reservas e impuestos semanales</h2><p class="muted">Carga el balance una sola vez para calcular reservas, Patente, LOCTI y servicios prestados, y generar sus cargadores SFL.</p></div><div class="rv-head-note"><b>Procesamiento temporal</b><span>Los archivos y resultados no se guardan en la base de datos.</span></div></div>
     <div class="card rv-panel"><div class="rv-section-title"><span class="rv-step">01</span><div><h3>Parámetros del cálculo</h3><p class="muted">Indique la filial, el período y los datos del asiento.</p></div></div><div class="grid rv-fields">
       <div><label>Filial</label><select id="rvEmpresa">${opciones.map(e => `<option ${e === RV.empresa ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
       <div><label>Moneda del cargador</label><select id="rvMoneda"><option value="AMBAS">Ambas monedas</option><option value="USD">Solo dólares</option><option value="VES">Solo bolívares</option></select></div>
@@ -1628,6 +1628,20 @@ async function verCfg() {
 }
 
 window.addEventListener('beforeunload', e => { if ((vista === 'carga' && hayCambios()) || (vista === 'dist' && distSucio())) { e.preventDefault(); e.returnValue = ''; } });
+/* ---------- Menú plegable: el botón ‹ / › de la esquina del menú lo oculta o lo muestra; la elección se recuerda en este navegador ---------- */
+(function menuPlegable() {
+  const app = document.querySelector('.app'), b = document.getElementById('btnMenu');
+  if (!app || !b) return;
+  let plegado = false;
+  try { plegado = localStorage.getItem('menuPlegado') === '1'; } catch (e) { /* sin almacenamiento: queda desplegado */ }
+  const aplicar = () => {
+    app.classList.toggle('plegado', plegado);
+    const t = plegado ? 'Mostrar menú' : 'Plegar menú';
+    b.textContent = plegado ? '›' : '‹'; b.title = t; b.setAttribute('aria-label', t); b.setAttribute('aria-expanded', String(!plegado));
+  };
+  b.onclick = () => { plegado = !plegado; aplicar(); try { localStorage.setItem('menuPlegado', plegado ? '1' : '0'); } catch (e) { /* idem */ } };
+  aplicar();
+})();
 function esperar() { if (window.__rpc) arrancar().catch(fallo); else window.__alListo = () => arrancar().catch(fallo); }
 esperar();
 

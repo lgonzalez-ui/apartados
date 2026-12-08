@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     const wr = new ExcelJS.Workbook();
     wr.creator = 'Centro de Control de Apartados y Liberaciones';
-    wr.subject = 'Reporte de reservas y contingencias';
+    wr.subject = 'Reporte de reservas e impuestos semanales';
     wr.created = new Date();
     // Identidad corporativa por filial: mismos colores definidos en MARCAS del portal.
     const brand = ({
