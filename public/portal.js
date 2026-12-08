@@ -499,19 +499,27 @@ function resumenAntiguedad(fs) {
 function pintarVig() {
   const F = S.filtro, multi = todas(), q = F.q.toUpperCase();
   const baseFs = S.vig.map(f => Object.assign({}, f, { edadMeses: edadApartado(f.per) })).filter(f => (!F.emp || f.emp === F.emp) && (!F.area || f.area === F.area) && (!F.per || f.per === F.per) && (!F.solo || f.liberar) && (!F.mon || f.moneda === F.mon) && (!F.cta || f.cuenta === F.cta) && (!F.tipo || (f.clase || 'GASTO') === F.tipo) && (!q || (f.id + ' ' + f.apartado + ' ' + f.ref + ' ' + f.per).toUpperCase().indexOf(q) >= 0));
-  const fs = baseFs.filter(f => !F.antig || (F.antig === '0-1' ? f.edadMeses !== null && f.edadMeses <= 1 : F.antig === '2' ? f.edadMeses === 2 : f.edadMeses !== null && f.edadMeses >= 3));
+  let fs = baseFs.filter(f => !F.antig || (F.antig === '0-1' ? f.edadMeses !== null && f.edadMeses <= 1 : F.antig === '2' ? f.edadMeses === 2 : f.edadMeses !== null && f.edadMeses >= 3));
+  const orden = F.orden || 'referencia';
+  fs.sort((a, b) => {
+    const cmp = (x, y) => String(x || '').localeCompare(String(y || ''), 'es', { numeric: true, sensitivity: 'base' });
+    if (orden === 'cuenta') return cmp(a.cuenta, b.cuenta) || cmp(a.ref, b.ref) || cmp(a.id, b.id);
+    if (orden === 'referencia') return cmp(a.ref, b.ref) || cmp(a.id, b.id);
+    return (b.edadMeses ?? -1) - (a.edadMeses ?? -1) || cmp(a.ref, b.ref);
+  });
   const ctas = [...new Map(S.vig.filter(f => f.cuenta).map(f => [f.cuenta, { cuenta: f.cuenta, nombre: f.cuentaNombre }])).values()].sort((a, b) => a.cuenta.localeCompare(b.cuenta));
   const emps = [...new Set(S.vig.map(f => f.emp))], areas = [...new Set(S.vig.map(f => f.area))].sort();
   const ordenMes = { ENE:1, FEB:2, MAR:3, ABR:4, MAY:5, JUN:6, JUL:7, AGO:8, SEP:9, OCT:10, NOV:11, DIC:12 };
   const periodos = [...new Set(S.vig.filter(f => !F.emp || f.emp === F.emp).map(f => f.per).filter(Boolean))].sort((a,b) => { const pa=String(a).toUpperCase().split('.'), pb=String(b).toUpperCase().split('.'); const ya=Number(pa[1] || 0), yb=Number(pb[1] || 0); return (ya-yb) || ((ordenMes[pa[0]] || 0)-(ordenMes[pb[0]] || 0)); });
   let h = `<h2>Apartados vigentes${multi ? ' · todas las casas' : ''}</h2>
-    <div class="row">${multi ? `<select id="fEmp"><option value="">Todas las casas</option>${emps.map(e => `<option ${e === F.emp ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
+    <div class="row vig-filtros">${multi ? `<select id="fEmp"><option value="">Todas las casas</option>${emps.map(e => `<option ${e === F.emp ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select>` : ''}
     <select id="fArea"><option value="">Todas las áreas</option>${areas.map(a => `<option ${a === F.area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>
     <select id="fPer"><option value="">Todos los meses</option>${periodos.map(per => `<option value="${esc(per)}" ${per === F.per ? 'selected' : ''}>${esc(per)}</option>`).join('')}</select>
     <select id="fMon"><option value="">Bs y $</option><option value="VES" ${F.mon === 'VES' ? 'selected' : ''}>Solo apartados en Bs</option><option value="USD" ${F.mon === 'USD' ? 'selected' : ''}>Solo apartados en $</option></select>
     <select id="fTipo"><option value="">Gastos e ingresos</option><option value="GASTO" ${F.tipo === 'GASTO' ? 'selected' : ''}>Solo gastos</option><option value="INGRESO" ${F.tipo === 'INGRESO' ? 'selected' : ''}>Solo ingresos</option></select>
     <select id="fCta"><option value="">Todas las cuentas</option>${ctas.map(c => `<option value="${esc(c.cuenta)}" ${c.cuenta === F.cta ? 'selected' : ''}>${esc(c.cuenta)}${c.nombre ? ' · ' + esc(c.nombre) : ''}</option>`).join('')}</select>
     <input id="fQ" placeholder="Buscar ID, apartado, mes…" value="${esc(F.q)}" style="min-width:220px">
+    <label class="vig-orden">Ordenar por <select id="fOrden"><option value="referencia" ${orden === 'referencia' ? 'selected' : ''}>Referencia</option><option value="cuenta" ${orden === 'cuenta' ? 'selected' : ''}>Cuenta contable</option><option value="antiguedad" ${orden === 'antiguedad' ? 'selected' : ''}>Mayor antigüedad</option></select></label>
     <label class="muted"><input type="checkbox" id="fSolo" ${F.solo ? 'checked' : ''}> Solo marcados</label>
     <span style="flex:1"></span>${empsConta().length ? `<button class="btn sm" id="bFijos">Marcar fijos del mes anterior${multi ? ' (todas)' : ''}</button>` : ''}</div>
     ${resumenVig(fs)}
@@ -550,6 +558,7 @@ function pintarVig() {
   v.querySelectorAll('[data-smodo]').forEach(b => b.onclick = e => { e.preventDefault(); S.saldosModo = b.dataset.smodo; pintarVig(); });
   $('#fMon').onchange = e => { F.mon = e.target.value; pintarVig(); };
   $('#fTipo').onchange = e => { F.tipo = e.target.value; pintarVig(); };
+  $('#fOrden').onchange = e => { F.orden = e.target.value; pintarVig(); };
   v.querySelectorAll('[data-rf]').forEach(b => b.onclick = () => { const [m, t] = b.dataset.rf.split('|'); const igual = F.mon === m && F.tipo === t; F.mon = igual ? '' : m; F.tipo = igual ? '' : t; pintarVig(); });
   if ($('#bFijos')) $('#bFijos').onclick = () => marcarFijos().catch(fallo);
   const m = S.vig.filter(f => f.liberar), me = [...new Set(m.map(f => f.emp))];

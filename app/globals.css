@@ -60,11 +60,11 @@ header.top .sp { flex: 1; }
 .chip { display: inline-block; background: var(--gray-100); color: var(--black); padding: 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .chip:empty { display: none; }
 .chip-pruebas { background: var(--status-bad); color: var(--white); }
-main { width: 100%; max-width: 1360px; padding: 24px 32px 110px; overflow-x: hidden; }
+main { width: 100%; max-width: none; padding: 18px 24px 110px; overflow-x: hidden; }
 
 /* ---------- Componentes ---------- */
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
-.card { background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow-card); }
+.card { background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow-card); }
 .card .big { font-size: 32px; font-weight: 700; line-height: 1.1; color: var(--black); margin: 4px 0; }
 .muted { color: var(--gray-600); font-size: 13px; }
 .pill { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: var(--white); border: 1px solid var(--gray-300); color: var(--gray-700); white-space: nowrap; }
@@ -185,9 +185,9 @@ h4.grupo { margin: 18px 0 8px; color: var(--gray-600); font-size: 12px; letter-s
 .kv input[type=checkbox], .chk input[type=checkbox] { width: auto !important; flex: none; }
 
 /* ---------- Vigentes ---------- */
-.rgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
-.rcaja { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius); padding: 12px 16px; cursor: pointer; font: inherit; box-shadow: var(--shadow-card); }
-.rcaja b { font-size: 26px; font-weight: 700; color: var(--black); } .rcaja span:last-child { font-size: 13px; }
+.rgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 8px 0; }
+.rcaja { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; text-align: left; background: var(--white); border: 1px solid var(--gray-200); border-radius: var(--radius); padding: 7px 13px; cursor: pointer; font: inherit; box-shadow: var(--shadow-card); }
+.rcaja b { font-size: 22px; font-weight: 700; color: var(--black); line-height: 1.1; } .rcaja span:last-child { font-size: 12px; }
 .rcaja:hover { border-color: var(--gray-400); } .rcaja.on { border-color: var(--acento); background: var(--acento-suave); }
 details.saldos { margin: 12px 0; } details.saldos summary { cursor: pointer; padding: 2px 0 10px; }
 tr.clic { cursor: pointer; } tr.clic:hover td { background: var(--gray-50); }
@@ -316,4 +316,29 @@ main:has(> #v-ayuda:not([hidden])) { overflow-x: clip; }
   .app.plegado .side { width: auto; padding: 12px; align-items: stretch; min-height: 56px; }
   .app.plegado .side > .side-marca { display: flex !important; }
   .app.plegado .side > *:not(.side-toggle):not(.side-marca) { display: none !important; }
+}
+
+
+/* Mejora visual de Vigentes y liberación · versión 53.9 */
+#v-vig > h2 { margin-bottom: 10px; }
+#v-vig .vig-filtros { display:flex; align-items:center; gap:9px; padding:12px; margin:0 0 10px; background:#fff; border:1px solid var(--gray-200); border-radius:10px; box-shadow:var(--shadow-card); }
+#v-vig .vig-filtros > select, #v-vig .vig-filtros > input, #v-vig .vig-orden select { min-height:36px; border:1px solid var(--gray-300); border-radius:7px; background:#fff; padding:6px 10px; }
+#v-vig .vig-filtros > select:focus, #v-vig .vig-filtros > input:focus, #v-vig .vig-orden select:focus { outline:2px solid var(--acento-foco); outline-offset:1px; }
+#v-vig .vig-orden { display:flex; align-items:center; gap:6px; white-space:nowrap; color:var(--gray-600); font-size:13px; }
+#v-vig .card { padding:12px 16px; }
+#v-vig .card .big { font-size:26px; }
+#v-vig details.saldos { margin:8px 0; }
+#v-vig .tw { width:100%; max-height:calc(100vh - 365px); min-height:360px; overflow:auto; }
+#v-vig .tw table { min-width:1120px; }
+#v-vig .tw th { z-index:2; }
+#v-vig .tw td { padding-top:7px; padding-bottom:7px; }
+#v-vig .tw tbody tr:hover td { background:#f7f9fb; }
+#v-vig .tw tbody tr.marc td { background:#f4f8f4; }
+#v-vig .tw tbody tr.marc:hover td { background:#edf5ed; }
+@media(max-width:900px) {
+  main { max-width:none; padding:14px 12px 110px; }
+  #v-vig .vig-filtros { align-items:stretch; }
+  #v-vig .vig-filtros > select, #v-vig .vig-filtros > input { flex:1 1 180px; min-width:0 !important; }
+  #v-vig .tw { max-height:65vh; }
+  #v-vig .vig-orden { flex:1 1 100%; }
 }
