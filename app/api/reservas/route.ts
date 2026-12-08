@@ -108,8 +108,6 @@ export async function POST(req: NextRequest) {
         });
       }
     };
-    const esPrisma = /PRISMA/i.test(resultado.empresa);
-    if (!esPrisma) {
     const f = wr.addWorksheet('RESERVAS FIJAS');
     prepareSheet(f, 'REPORTE DE RESERVAS FIJAS', [42, 23, 18, 19, 19, 19, 19]);
     const headersReservas = ['CONCEPTO', 'ALÍCUOTA', 'PROVISIÓN', 'CONTABILIZADO', 'ACUM. ANTERIOR', 'RESERVA (714.01)', 'ACUM. ACTUAL'];
@@ -178,8 +176,6 @@ export async function POST(req: NextRequest) {
     p.getCell(p.rowCount, 3).numFmt = '#,##0.00;[Red](#,##0.00);-';
     p.getCell(p.rowCount, 4).numFmt = '#,##0.00;[Red](#,##0.00);-';
     for (let ri = distDataStart; ri < p.rowCount; ri++) p.getCell(ri, 2).numFmt = '0.00"%"';
-
-    } // PRISMA no genera hojas ni reportes de reservas.
 
     const al = wr.addWorksheet('APARTADOS LEGALES');
     prepareSheet(al, 'REPORTE DE APARTADOS LEGALES', [38, 20, 22, 22, 24]);
