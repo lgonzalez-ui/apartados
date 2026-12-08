@@ -128,22 +128,25 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const pctPorCC = new Map<string, number>(pctExistente.map(x => [x.cc, x.pct] as [string, number]));
   const distrib = ccs.map(c => ({ cc: c.cc, descripcion: '', colaboradores: c.colab, pct: pctPorCC.get(c.cc) || 0 })).filter(c => c.pct > 0);
   const bal = balanceMap(input.balance);
-  const ventas = getBal(bal, '4.0.0.00.0.000');
-  // Las ventas/base mensual en Bs incluyen ingresos 4.0 + cuentas 6.0 - cuenta de ajuste 6.1.1.12.1.001.
-  // Para servicios prestados en USD se conserva exclusivamente el movimiento de la cuenta 4.0.0.00.0.000.
-  const ventasU = ventas.creditU - ventas.debitU;
-  // Los apartados legales utilizan el movimiento neto del mes (créditos menos débitos)
-  // del Balance de comprobación, no el saldo acumulado de apertura.
-  const movimientoMes = (cuenta: string) => {
-    const x = getBal(bal, cuenta);
+  // La cuenta 4.0.0.00.0.000 puede no existir en el Balance de PRISMA.
+  // Su ausencia no invalida el proceso: se toma como movimiento cero y se
+  // continúan calculando Patente/LOCTI con las demás cuentas disponibles.
+  // Se admite también la variante de nueve dígitos reportada en algunos balances.
+  const movimientoMes = (...cuentas: string[]) => {
+    const x = cuentas.map(c => bal.get(keyAccount(c))).find(Boolean)
+      || { openV: 0, debitV: 0, creditV: 0, openU: 0, debitU: 0, creditU: 0 };
     return { ves: x.creditV - x.debitV, usd: x.creditU - x.debitU };
   };
-  const movIngresos = movimientoMes('4.0.0.00.0.000');
+  // Los apartados legales utilizan el movimiento neto del mes (créditos menos débitos),
+  // no el saldo acumulado de apertura. La cuenta 4.0 es opcional.
+  const movIngresos = movimientoMes('4.0.0.00.0.000', '4.0.0.00.0.00');
+  const ventasU = movIngresos.usd;
   const movOtrosIngresos = movimientoMes('6.0.0.00.0.000');
   const movCuentaAjuste = movimientoMes('6.1.1.12.1.001');
   const baseLegalV = movIngresos.ves + movOtrosIngresos.ves - movCuentaAjuste.ves;
   const ventasV = baseLegalV;
-  const patenteRate = /BEVAL/i.test(ctx.empresa) ? 0.02 : 0.015;
+  const esPrisma = /PRISMA/i.test(ctx.empresa);
+  const patenteRate = /BEVAL/i.test(ctx.empresa) ? 0.02 : esPrisma ? 0.03 : 0.015;
   const patenteV = baseLegalV * patenteRate;
   const patenteU = patenteV / tasaApartados;
   const loctiV = baseLegalV * 0.005;
@@ -264,7 +267,34 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   addLegalPair('LOCTI', '7.1.3.57.1.001', '2.1.3.02.5.001', 'LOCTI', `APARTADO LOCTI ${mesNombre}`, loctiV, loctiU);
   const [cfgNit] = await q('SELECT valor FROM config WHERE empresa_id = $1 AND clave = $2', [empresaId, 'RECUP_NIT']);
   const nitPrisma = String(cfgNit?.valor || 'J407240153').trim().toUpperCase();
-  addLegalPair('Servicios prestados PRISMA', '7.1.3.56.1.001', '2.1.2.09.8.900', 'APARTADO', `APARTADO SERVICIOS PRESTADOS PRISMA ${mesNombre}`, serviciosVes, serviciosUsd, nitPrisma);
+  if (esPrisma) {
+    // En PRISMA los servicios prestados se reconocen como ingreso:
+    // débito a cuentas por cobrar y crédito a ingresos, por el mismo monto
+    // que resulta del cálculo vigente sobre el Mayor (ventas USD × alícuota).
+    const [v, u] = incluir(serviciosVes, serviciosUsd);
+    if (Math.abs(v) >= .005 || Math.abs(u) >= .005) {
+      const mixed = v * u < 0;
+      const pushIngreso = (cuenta: string, debit: boolean, av: number, au: number) => filas.push({
+        nombre: 'Ingresos por servicios prestados PRISMA', cc: ccLegal, cuenta, nit: nitPrisma,
+        fuente: 'INGRESOS SERVICIOS PRISMA', referencia: `SERVICIOS PRESTADOS PRISMA ${mesNombre}`,
+        debV: debit ? Math.abs(av) : 0, debU: debit ? Math.abs(au) : 0,
+        creV: debit ? 0 : Math.abs(av), creU: debit ? 0 : Math.abs(au)
+      });
+      if (mixed) {
+        pushIngreso('1.1.3.01.6.901', v >= 0, v, 0);
+        pushIngreso('6.1.1.20.1.900', v < 0, v, 0);
+        pushIngreso('1.1.3.01.6.901', u >= 0, 0, u);
+        pushIngreso('6.1.1.20.1.900', u < 0, 0, u);
+      } else {
+        const debit = v >= 0 && u >= 0;
+        pushIngreso('1.1.3.01.6.901', debit, v, u);
+        pushIngreso('6.1.1.20.1.900', !debit, v, u);
+      }
+    }
+  } else {
+    // Se conserva sin cambios el tratamiento histórico de las demás filiales.
+    addLegalPair('Servicios prestados PRISMA', '7.1.3.56.1.001', '2.1.2.09.8.900', 'APARTADO', `APARTADO SERVICIOS PRESTADOS PRISMA ${mesNombre}`, serviciosVes, serviciosUsd, nitPrisma);
+  }
   if (!filas.length) throw new Error('El cálculo no generó movimientos para el asiento. Verifique los saldos, el período y la distribución.');
   const fechaRef = new Date(input.fecha + 'T00:00:00');
   const ref = `APARTADO RESERVA ${MESES[fechaRef.getMonth()]}.${String(fechaRef.getFullYear()).slice(-2)}`.substring(0, 250);
