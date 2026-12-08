@@ -60,7 +60,7 @@ header.top .sp { flex: 1; }
 .chip { display: inline-block; background: var(--gray-100); color: var(--black); padding: 3px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .chip:empty { display: none; }
 .chip-pruebas { background: var(--status-bad); color: var(--white); }
-main { width: 100%; max-width: 1360px; padding: 24px 32px 110px; overflow-x: hidden; }
+main { width: 100%; max-width: none; padding: 20px 28px 110px; overflow-x: hidden; }
 
 /* ---------- Componentes ---------- */
 .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
@@ -317,3 +317,43 @@ main:has(> #v-ayuda:not([hidden])) { overflow-x: clip; }
   .app.plegado .side > .side-marca { display: flex !important; }
   .app.plegado .side > *:not(.side-toggle):not(.side-marca) { display: none !important; }
 }
+
+/* ===== v54: aprovechar toda la pantalla, filtros con borde, orden de columnas ===== */
+header.top { padding: 0 28px; }
+/* Las tablas crecen con la altura de la ventana (encabezado fijo dentro de la tabla) */
+main .tw { max-height: max(360px, calc(100vh - 190px)); }
+main .tw.tabla-vig { max-height: max(420px, calc(100vh - 150px)); }
+.tw thead th { z-index: 1; }
+/* Panel de filtros */
+.filtros { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; background: var(--white); border: 1px solid var(--gray-300); border-radius: var(--radius); padding: 10px 14px; margin: 0 0 12px; box-shadow: var(--shadow-card); }
+.fl { display: flex; flex-direction: column; gap: 3px; margin: 0; }
+.fl > span:first-child { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--gray-600); }
+.fl select, .fl input:not([type=checkbox]) { border: 1.5px solid var(--gray-400); background: var(--gray-50); min-height: 36px; }
+.fl select:hover, .fl input:not([type=checkbox]):hover { border-color: var(--gray-700); }
+.fl select:focus, .fl input:not([type=checkbox]):focus { background: var(--white); }
+.fl-cta select { max-width: 280px; }
+.fl-q { flex: 1 1 220px; min-width: 200px; } .fl-q input { width: 100%; }
+.fl-ord { display: flex; gap: 6px; align-items: center; }
+.fl-chk { flex-direction: row; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border: 1.5px solid var(--gray-400); border-radius: var(--radius); background: var(--gray-50); cursor: pointer; }
+.fl-chk span { font-size: 14px !important; font-weight: 400 !important; letter-spacing: 0 !important; text-transform: none !important; color: var(--black) !important; }
+/* Resumen compacto: gastos/ingresos + antigüedad en una sola franja */
+.vig-top { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 12px; margin: 0 0 12px; }
+.vig-box { padding: 10px 12px !important; border-color: var(--gray-300); }
+.vig-tit { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 14px; }
+.vig-box .rgrid { margin: 0; gap: 8px; }
+.vig-box .rgrid:first-of-type { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.vig-top > .vig-box:last-child .rgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vig-box .rcaja { padding: 6px 10px; gap: 0; box-shadow: none; border-color: var(--gray-300); }
+.vig-box .rcaja b { font-size: 19px; line-height: 1.2; }
+.vig-box .rcaja span { font-size: 12px; } .vig-box .rcaja span:last-child { font-size: 12px; }
+@media (max-width: 1250px) { .vig-top { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .vig-box .rgrid:first-of-type, .vig-top > .vig-box:last-child .rgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Saldos plegables más ajustados */
+#v-vig details.saldos.card { padding: 10px 14px; margin: 0 0 12px; }
+/* Encabezados ordenables */
+th.th-ord { cursor: pointer; user-select: none; }
+th.th-ord:hover { background: var(--gray-100); color: var(--black); }
+th.th-ord.on { color: var(--black); }
+.ord-flecha { margin-left: 5px; font-size: 10px; color: var(--gray-400); }
+th.th-ord.on .ord-flecha { color: var(--black); }
+td.td-ref { white-space: nowrap; font-size: 13px; color: var(--gray-700); }
