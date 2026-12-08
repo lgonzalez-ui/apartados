@@ -105,9 +105,10 @@ function bonusFromMayor(rows?: Matrix | null): Money {
 }
 export async function infoReservas(q: Q, empresaId: number) {
   const ctx = await contexto(q, empresaId);
-  const activos = ctx.ccs.filter(c => c.participa && c.colab > 0);
-  if (!activos.length) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
-  const pct = obtenerDistribucion(ctx, 'HC_TOTAL');
+  const esPrisma = /PRISMA/i.test(ctx.empresa);
+  const activos = esPrisma ? [] : ctx.ccs.filter(c => c.participa && c.colab > 0);
+  if (!esPrisma && !activos.length) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
+  const pct = esPrisma ? [] : obtenerDistribucion(ctx, 'HC_TOTAL');
   const porCC = new Map<string, number>(pct.map(x => [x.cc, x.pct] as [string, number]));
   const nombres = new Map<string, string>((await q('SELECT cc, descripcion FROM centros_costo WHERE empresa_id = $1', [empresaId])).map(x => [String(x.cc), String(x.descripcion || '')] as [string, string]));
   return { empresa: ctx.empresa, periodo: ctx.per, centros: activos.map(c => ({ cc: c.cc, colaboradores: c.colab, descripcion: nombres.get(c.cc) || '', pct: (porCC.get(c.cc) || 0) * 100 })) };
@@ -118,13 +119,14 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   if (!input.fecha || !/^\d{4}-\d{2}-\d{2}$/.test(input.fecha) || Number.isNaN(new Date(input.fecha + 'T00:00:00Z').getTime())) throw new Error('Indique una fecha válida para el asiento.');
   if (!String(input.asiento || '').trim()) throw new Error('Indique el número de asiento.');
   if (!input.balance?.length) throw new Error('El Balance de comprobación es obligatorio.');
-  if (!input.mayor714?.length) throw new Error('El Mayor analítico 7.1.4 es obligatorio.');
+  const esPrisma = /PRISMA/i.test(ctx.empresa);
+  if (!esPrisma && !input.mayor714?.length) throw new Error('El Mayor analítico 7.1.4 es obligatorio.');
   const tasaApartados = Number(input.tasaApartados);
   if (!(tasaApartados > 0) || !Number.isFinite(tasaApartados)) throw new Error('Indique una tasa válida y mayor que cero para convertir Patente y LOCTI.');
-  const ccs = ctx.ccs.filter(c => c.participa && c.colab > 0);
+  const ccs = esPrisma ? [] : ctx.ccs.filter(c => c.participa && c.colab > 0);
   const totalColab = ccs.reduce((s, c) => s + c.colab, 0);
-  if (!(totalColab > 0)) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
-  const pctExistente = obtenerDistribucion(ctx, 'HC_TOTAL');
+  if (!esPrisma && !(totalColab > 0)) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
+  const pctExistente = esPrisma ? [] : obtenerDistribucion(ctx, 'HC_TOTAL');
   const pctPorCC = new Map<string, number>(pctExistente.map(x => [x.cc, x.pct] as [string, number]));
   const distrib = ccs.map(c => ({ cc: c.cc, descripcion: '', colaboradores: c.colab, pct: pctPorCC.get(c.cc) || 0 })).filter(c => c.pct > 0);
   const bal = balanceMap(input.balance);
@@ -145,7 +147,6 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const movCuentaAjuste = movimientoMes('6.1.1.12.1.001');
   const baseLegalV = movIngresos.ves + movOtrosIngresos.ves - movCuentaAjuste.ves;
   const ventasV = baseLegalV;
-  const esPrisma = /PRISMA/i.test(ctx.empresa);
   const patenteRate = /BEVAL/i.test(ctx.empresa) ? 0.02 : esPrisma ? 0.03 : 0.015;
   const patenteV = baseLegalV * patenteRate;
   const patenteU = patenteV / tasaApartados;
@@ -155,12 +156,13 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const ventasMesUsd = ventasU;
   const serviciosUsd = ventasMesUsd * serviciosRate;
   const serviciosVes = 0; // El cálculo de servicios prestados se determina directamente sobre ventas en USD.
-  const may714Cols = mayorColumns(input.mayor714, true);
-  const may714 = input.mayor714.slice(may714Cols.start);
+  const may714Cols = esPrisma ? null : mayorColumns(input.mayor714, true);
+  const may714 = esPrisma ? [] : input.mayor714.slice(may714Cols!.start);
   const deptAccum = new Map<string, Money>();
   // El archivo Mayor 7.1.4 ya viene filtrado por esa cuenta; no contiene columna Cuenta.
   // Se acumulan directamente los movimientos por Centro Costos.
   for (const r of may714) {
+    if (!may714Cols) continue;
     const cc = text(r[may714Cols.cc]);
     const m = deptAccum.get(cc) || { ves: 0, usd: 0 };
     m.ves += n(r[may714Cols.debV]) - n(r[may714Cols.creV]);
@@ -169,7 +171,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   }
   const bonus = bonusFromMayor(input.mayor713);
   const fixedDeltas: { def: Reserva; ves: number; usd: number; provisionV: number; provisionU: number; accountedV: number; accountedU: number; previousV: number; previousU: number }[] = [];
-  for (const def of FIJAS) {
+  for (const def of (esPrisma ? [] : FIJAS)) {
     const reserve = getBal(bal, def.cuentaReserva), exp = getBal(bal, def.cuentaCalculo);
     const provV = ventasV * def.rate, provU = ventasU * def.rate;
     const accV = exp.debitV - exp.creditV, accU = exp.debitU - exp.creditU;
@@ -190,7 +192,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const gastosPrestU = social1U + social4U + (liquidacionFija?.usd || 0) + social20U + bonus.usd;
   const prudBaseV = base08V - gastosPrestV;
   const prudBaseU = base08U - gastosPrestU;
-  const prudRows = distrib.map(d => {
+  const prudRows = (esPrisma ? [] : distrib).map(d => {
     const ccDeptRaw = d.cc.split('.').filter(Boolean).at(-2) || d.cc.replace(/\D/g, '').slice(-3);
     const ccDept = String(ccDeptRaw).replace(/^0+/, '') || '0';
     const ccExpense = `01.01.0${ccDept}.01`;

@@ -538,7 +538,7 @@ function pintarVig() {
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td><td>${f.edadMeses === null ? '—' : f.edadMeses === 0 ? 'Mes actual' : f.edadMeses + (f.edadMeses === 1 ? ' mes' : ' meses')}</td>
       <td>${esc(f.apartado)}${f.marcadoPor ? `<br><span class="muted">Marcó: ${esc(f.marcadoPor)}</span>` : ''}</td>
       <td class="td-ref">${esc(f.ref)}</td>
-      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
+      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${f.area === 'FLETES' && f.moneda === 'USD' && empsConta().indexOf(f.emp) >= 0 && f.saldoParcialUsd > 0.005 ? `<br><span class="muted">Liberado: $ ${fmt(f.parcialUsd || 0)} · Saldo: $ ${fmt(f.saldoParcialUsd)}</span><br><button class="btn sm pri bParcial" title="Generar liberación parcial proporcional con tasa histórica">Liberación parcial</button>` : ''}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
   });
@@ -550,6 +550,16 @@ function pintarVig() {
     if (tr.querySelector('.cbLib')) tr.querySelector('.cbLib').onchange = e => marcar(f.emp, f.id, { liberar: e.target.checked });
     if (tr.querySelector('.bComp')) tr.querySelector('.bComp').onclick = () => compensarPatente(f);
     if (tr.querySelector('.bMonto')) tr.querySelector('.bMonto').onclick = () => modificarMonto(f).catch(fallo);
+    if (tr.querySelector('.bParcial')) tr.querySelector('.bParcial').onclick = async () => {
+      const max = Number(f.saldoParcialUsd || 0);
+      const raw = prompt(`Liberación parcial de Fletes · ${f.id}\nSaldo disponible: $ ${fmt(max)}\n\nIndique el monto en USD:`);
+      if (raw === null) return;
+      const monto = parseNum(raw);
+      if (!(monto > 0) || monto > max + 0.005) { msg('Monto inválido o superior al saldo pendiente.', 'err'); return; }
+      if (!confirm(`Se generará un cargador de liberación por $ ${fmt(monto)}. Los Bs se calcularán con la tasa histórica de cada línea. El apartado seguirá vigente. ¿Continuar?`)) return;
+      try { const r = await call(f.emp, 'liberarFletesParcial', f.id, monto); msg(r.mensaje, 'ok'); await verVig(); }
+      catch (e) { fallo(e); }
+    };
     tr.querySelector('.sFac').onchange = e => marcar(f.emp, f.id, { factura: e.target.value }, true);
     tr.querySelector('.iObs').onchange = e => marcar(f.emp, f.id, { obs: e.target.value }, true);
   });
@@ -869,24 +879,25 @@ async function verReservas() {
   RV.resultado = null;
   await cargarXlsxLib();
   const hoy = new Date(); const fecha = hoy.getFullYear() + '-' + String(hoy.getMonth() + 1).padStart(2, '0') + '-' + String(hoy.getDate()).padStart(2, '0');
-  $('#v-reservas').innerHTML = `<div class="rv-head"><div><div class="rv-kicker">HERRAMIENTA CONTABLE</div><h2>Reservas e impuestos semanales</h2><p class="muted">Carga el balance una sola vez para calcular reservas, Patente, LOCTI y servicios prestados, y generar sus cargadores SFL.</p></div><div class="rv-head-note"><b>Procesamiento temporal</b><span>Los archivos y resultados no se guardan en la base de datos.</span></div></div>
+  const esPrisma = /PRISMA/i.test(RV.empresa);
+  $('#v-reservas').innerHTML = `<div class="rv-head"><div><div class="rv-kicker">HERRAMIENTA CONTABLE</div><h2>Reservas e impuestos semanales</h2><p class="muted">${esPrisma ? 'PRISMA: servicios prestados, Patente y LOCTI. Esta filial no genera reservas.' : 'Carga el balance una sola vez para calcular reservas, Patente, LOCTI y servicios prestados, y generar sus cargadores SFL.'}</p></div><div class="rv-head-note"><b>Procesamiento temporal</b><span>Los archivos y resultados no se guardan en la base de datos.</span></div></div>
     <div class="card rv-panel"><div class="rv-section-title"><span class="rv-step">01</span><div><h3>Parámetros del cálculo</h3><p class="muted">Indique la filial, el período y los datos del asiento.</p></div></div><div class="grid rv-fields">
       <div><label>Filial</label><select id="rvEmpresa">${opciones.map(e => `<option ${e === RV.empresa ? 'selected' : ''}>${esc(e)}</option>`).join('')}</select></div>
-      <div><label>Moneda del cargador</label><select id="rvMoneda"><option value="AMBAS">Ambas monedas</option><option value="USD">Solo dólares</option><option value="VES">Solo bolívares</option></select></div>
+      ${esPrisma ? '<div><label>Moneda del cargador</label><input value="Ambas monedas" disabled></div>' : `<div><label>Moneda del cargador</label><select id="rvMoneda"><option value="AMBAS">Ambas monedas</option><option value="USD">Solo dólares</option><option value="VES">Solo bolívares</option></select></div>`}
       <div><label>Ejercicio</label><input id="rvEjercicio" value="25/26" placeholder="25/26"></div>
       <div><label>Fecha del asiento</label><input id="rvFecha" type="date" value="${fecha}"></div>
       <div><label>Número de asiento</label><input id="rvAsiento" value="CG000000" placeholder="CG000000"></div><div><label>Tasa manual para Patente y LOCTI</label><input id="rvTasa" type="number" min="0.000001" step="0.0001" placeholder="Ej. 250.00" required><small>Los importes calculados en Bs se convierten a USD dividiéndolos entre esta tasa.</small></div>
     </div></div>
     <div class="card rv-panel"><div class="rv-section-title"><span class="rv-step">02</span><div><h3>Archivos contables</h3><p class="muted">El balance se carga una sola vez y alimenta todos los cálculos. Cargue además los reportes exportados de SFL. Se utiliza la primera hoja de cada archivo. El Mayor 7.1.4 debe contener Centro Costos y débitos/créditos locales y en dólares; no requiere columna Cuenta. El Mayor 7.1.3.19 es opcional para la bonificación por egreso.</p></div></div><div class="grid rv-files">
       <div class="rv-file"><label>Balance de comprobación <span class="lock">Obligatorio</span></label><input id="rvBalance" type="file" accept=".xls,.xlsx,.xlsb"><small>Base de ventas y saldos contables.</small></div>
-      <div class="rv-file"><label>Mayor analítico 7.1.4 <span class="lock">Obligatorio</span></label><input id="rvMayor714" type="file" accept=".xls,.xlsx,.xlsb"><small>Centro Costos y débitos/créditos locales y en dólares. No requiere columna Cuenta.</small></div>
-      <div class="rv-file"><label>Mayor analítico 7.1.3.19 <span class="pill">Opcional</span></label><input id="rvMayor713" type="file" accept=".xls,.xlsx,.xlsb"><small>Si se omite, la bonificación por egreso se considera cero.</small></div>
-    </div><div class="rv-actions"><button class="btn pri" id="rvProcesar">Calcular reservas y generar cargadores</button><span id="rvEstado" class="muted" role="status">Listo para procesar los archivos.</span></div></div>
+      ${esPrisma ? '' : `<div class="rv-file"><label>Mayor analítico 7.1.4 <span class="lock">Obligatorio</span></label><input id="rvMayor714" type="file" accept=".xls,.xlsx,.xlsb"><small>Centro Costos y débitos/créditos locales y en dólares. No requiere columna Cuenta.</small></div>`}
+      ${esPrisma ? '' : `<div class="rv-file"><label>Mayor analítico 7.1.3.19 <span class="pill">Opcional</span></label><input id="rvMayor713" type="file" accept=".xls,.xlsx,.xlsb"><small>Si se omite, la bonificación por egreso se considera cero.</small></div>`}
+    </div><div class="rv-actions"><button class="btn pri" id="rvProcesar">${esPrisma ? 'Calcular impuestos y servicios' : 'Calcular reservas y generar cargadores'}</button><span id="rvEstado" class="muted" role="status">Listo para procesar los archivos.</span></div></div>
     <div id="rvDistribucion"></div><div id="rvResultado"></div>`;
   $('#rvEmpresa').onchange = () => { RV.empresa = $('#rvEmpresa').value; verReservas().catch(fallo); };
   $('#rvProcesar').onclick = () => procesarReservas().catch(fallo);
   $('#v-reservas').querySelectorAll('input, select').forEach(el => { if (el.id !== 'rvEmpresa') el.addEventListener('change', () => { RV.resultado = null; const out = $('#rvResultado'); if (out) out.innerHTML = ''; }); });
-  await cargarDistribucionReservas();
+  if (esPrisma) $('#rvDistribucion').innerHTML = ''; else await cargarDistribucionReservas();
 }
 async function cargarDistribucionReservas() {
   const r = await fetch('/api/reservas?empresa=' + encodeURIComponent(RV.empresa), { cache: 'no-store' });
@@ -910,12 +921,12 @@ async function procesarReservas() {
   try {
     const [balance, mayor714, mayor713] = await Promise.all([
       leerMatrizReserva($('#rvBalance').files[0], 'Balance de comprobación', true),
-      leerMatrizReserva($('#rvMayor714').files[0], 'Mayor analítico 7.1.4', true),
-      leerMatrizReserva($('#rvMayor713').files[0], 'Mayor analítico 7.1.3.19', false)
+      RV.empresa === 'PRISMA' ? Promise.resolve(null) : leerMatrizReserva($('#rvMayor714').files[0], 'Mayor analítico 7.1.4', true),
+      RV.empresa === 'PRISMA' ? Promise.resolve(null) : leerMatrizReserva($('#rvMayor713').files[0], 'Mayor analítico 7.1.3.19', false)
     ]);
     const tasaApartados = Number($('#rvTasa').value);
     if (!(tasaApartados > 0) || !Number.isFinite(tasaApartados)) throw new Error('Indique una tasa manual válida para Patente y LOCTI.');
-    const body = { empresa: RV.empresa, balance, mayor714, mayor713, fecha: $('#rvFecha').value, asiento: $('#rvAsiento').value.trim(), moneda: $('#rvMoneda').value, ejercicio: $('#rvEjercicio').value.trim(), tasaApartados };
+    const body = { empresa: RV.empresa, balance, mayor714: mayor714 || [], mayor713, fecha: $('#rvFecha').value, asiento: $('#rvAsiento').value.trim(), moneda: $('#rvMoneda')?.value || 'AMBAS', ejercicio: $('#rvEjercicio').value.trim(), tasaApartados };
     let payload = JSON.stringify(body), contentType = 'application/json';
     if (window.CompressionStream) {
       const stream = new Blob([payload]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -923,7 +934,7 @@ async function procesarReservas() {
     }
     const resp = await fetch('/api/reservas', { method: 'POST', headers: { 'Content-Type': contentType }, body: payload });
     const x = await resp.json(); if (!x.ok) throw new Error(x.error || 'No se pudo calcular la reserva.');
-    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
+    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = x.r.prismaCorreo?.encolado ? 'Cálculo terminado. Cargador espejo PRISMA en cola de envío.' : x.r.prismaCorreo?.duplicado ? 'Cálculo terminado. El correo espejo ya había sido generado.' : 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
   } finally { btn.disabled = false; cargando(-1); }
 }
 function pintarResultadoReservas() {
@@ -942,13 +953,14 @@ function pintarResultadoReservas() {
   };
   const detalleBase = `<div class="tw"><table class="rv-report-table"><thead><tr><th>Descripción</th>${mostrarBs?'<th class="num">Monto Bs.</th>':''}${mostrarUsd?'<th class="num">Monto USD</th>':''}</tr></thead><tbody>${(r.prudencialDetalle||[]).map(x=>`<tr class="${x.total?'rv-total':''}"><td>${esc(x.descripcion)}</td>${mostrarBs?`<td class="num">${fmt(x.ves,2)}</td>`:''}${mostrarUsd?`<td class="num">${fmt(x.usd,2)}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
   const deptTable = `<div class="tw"><table class="rv-report-table"><thead><tr><th>Departamento</th><th class="num">Distribución %</th>${mostrarBs?'<th class="num">Monto Bs.</th>':''}${mostrarUsd?'<th class="num">Monto USD</th>':''}</tr></thead><tbody>${r.prudencial.map(x=>`<tr><td>${esc(x.cc)}</td><td class="num">${fmt(x.pct,2)}%</td>${mostrarBs?`<td class="num">${fmt(x.deltaV,2)}</td>`:''}${mostrarUsd?`<td class="num">${fmt(x.deltaU,2)}</td>`:''}</tr>`).join('')}<tr class="rv-total"><td>TOTAL</td><td class="num">${fmt(r.prudencial.reduce((a,x)=>a+x.pct,0),2)}%</td>${mostrarBs?`<td class="num">${fmt(r.prudencialTotal.ves,2)}</td>`:''}${mostrarUsd?`<td class="num">${fmt(r.prudencialTotal.usd,2)}</td>`:''}</tr></tbody></table></div>`;
-  $('#rvResultado').innerHTML = `<div class="card rv-panel rv-result"><div class="rv-report-title"><div><div class="rv-kicker">${esc(r.empresa)}, C.A.</div><h2>REPORTE DE RESERVAS Y CONTINGENCIAS</h2><p>Ejercicio ${esc(r.ejercicio || '—')} · AL ${fechaTexto}</p></div><div class="rv-report-meta"><span>Asiento</span><b>${esc(r.asiento)}</b><span>Moneda del cargador</span><b>${moneda==='AMBAS'?'Ambas monedas':moneda==='USD'?'Dólares (USD)':'Bolívares (Bs.)'}</b></div></div>
-    <div class="grid rv-kpis"><div class="rv-kpi"><span>Ventas netas · Bs</span><strong>${fmt(r.ventas.ves,2)}</strong></div><div class="rv-kpi"><span>Ventas netas · USD</span><strong>${fmt(r.ventas.usd,2)}</strong></div><div class="rv-kpi"><span>Reserva prudencial · Bs</span><strong>${fmt(r.prudBase.ves,2)}</strong></div><div class="rv-kpi"><span>Reserva prudencial · USD</span><strong>${fmt(r.prudBase.usd,2)}</strong></div></div>
-    <div class="rv-tabs" role="tablist"><button class="on" type="button" data-rvtab="fijas">Reporte de reservas</button><button type="button" data-rvtab="prudencial">Base prudencial</button><button type="button" data-rvtab="legales">Apartados legales</button></div>
+  $('#rvResultado').innerHTML = `<div class="card rv-panel rv-result"><div class="rv-report-title"><div><div class="rv-kicker">${esc(r.empresa)}, C.A.</div><h2>${/PRISMA/i.test(r.empresa) ? 'IMPUESTOS Y SERVICIOS PRESTADOS' : 'REPORTE DE RESERVAS Y CONTINGENCIAS'}</h2><p>Ejercicio ${esc(r.ejercicio || '—')} · AL ${fechaTexto}</p></div><div class="rv-report-meta"><span>Asiento</span><b>${esc(r.asiento)}</b><span>Moneda del cargador</span><b>${moneda==='AMBAS'?'Ambas monedas':moneda==='USD'?'Dólares (USD)':'Bolívares (Bs.)'}</b></div></div>
+    <div class="grid rv-kpis"><div class="rv-kpi"><span>Base legal · Bs</span><strong>${fmt(r.apartadosLegales.baseV,2)}</strong></div><div class="rv-kpi"><span>Servicios prestados · USD</span><strong>${fmt(r.apartadosLegales.servicios.usd,2)}</strong></div>${/PRISMA/i.test(r.empresa) ? '' : `<div class="rv-kpi"><span>Reserva prudencial · Bs</span><strong>${fmt(r.prudBase.ves,2)}</strong></div><div class="rv-kpi"><span>Reserva prudencial · USD</span><strong>${fmt(r.prudBase.usd,2)}</strong></div>`}</div>
+    <div class="rv-tabs" role="tablist">${/PRISMA/i.test(r.empresa) ? '<button class="on" type="button" data-rvtab="legales">Impuestos y servicios</button>' : '<button class="on" type="button" data-rvtab="fijas">Reporte de reservas</button><button type="button" data-rvtab="prudencial">Base prudencial</button><button type="button" data-rvtab="legales">Apartados legales</button>'}</div>
     <section class="rv-tab-panel" data-rvpanel="fijas"><h3>Reporte de reservas</h3>${mostrarBs?tablaFijas('bs'):''}${mostrarUsd?tablaFijas('usd'):''}</section>
-    <section class="rv-tab-panel" data-rvpanel="prudencial" hidden><h3>Base de cálculo prudencial</h3>${detalleBase}<h3 class="rv-subheading">Distribución por departamento</h3>${deptTable}</section>
-    <section class="rv-tab-panel" data-rvpanel="legales" hidden><h3>Patente, LOCTI y servicios prestados</h3><p class="muted">Base legal en Bs: movimientos netos del mes de 4.0.0.00.0.000 (si no existe en el Balance se toma como cero) + 6.0.0.00.0.000 − 6.1.1.12.1.001. Para PRISMA Patente es 3% y LOCTI 0,5%. Tasa manual: ${fmt(r.apartadosLegales.tasa,4)}.</p><div class="tw"><table class="rv-report-table"><thead><tr><th>Concepto</th><th>Alícuota</th><th class="num">Base</th><th class="num">Monto Bs.</th><th class="num">Monto USD</th></tr></thead><tbody><tr><td>Patente</td><td>${fmt(r.apartadosLegales.patente.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.usd,2)}</td></tr><tr><td>LOCTI</td><td>0,50%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.usd,2)}</td></tr><tr><td>Servicios prestados PRISMA</td><td>${fmt(r.apartadosLegales.servicios.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.servicios.ventasUsd,2)} USD</td><td class="num">—</td><td class="num">${fmt(r.apartadosLegales.servicios.usd,2)}</td></tr></tbody></table></div><p class="muted">NIT PRISMA usado en el cargador: ${esc(r.apartadosLegales.servicios.nit)}. En PRISMA, los servicios se contabilizan como débito a 1.1.3.01.6.901 y crédito a 6.1.1.20.1.900.</p></section>
+    ${/PRISMA/i.test(r.empresa) ? '' : `<section class="rv-tab-panel" data-rvpanel="prudencial" hidden><h3>Base de cálculo prudencial</h3>${detalleBase}<h3 class="rv-subheading">Distribución por departamento</h3>${deptTable}</section>`}
+    <section class="rv-tab-panel" data-rvpanel="legales" ${/PRISMA/i.test(r.empresa) ? '' : 'hidden'}><h3>Patente, LOCTI y servicios prestados</h3><p class="muted">Base legal en Bs: movimientos netos del mes de 4.0.0.00.0.000 (si no existe en el Balance se toma como cero) + 6.0.0.00.0.000 − 6.1.1.12.1.001. Para PRISMA Patente es 3% y LOCTI 0,5%. Tasa manual: ${fmt(r.apartadosLegales.tasa,4)}.</p><div class="tw"><table class="rv-report-table"><thead><tr><th>Concepto</th><th>Alícuota</th><th class="num">Base</th><th class="num">Monto Bs.</th><th class="num">Monto USD</th></tr></thead><tbody><tr><td>Patente</td><td>${fmt(r.apartadosLegales.patente.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.usd,2)}</td></tr><tr><td>LOCTI</td><td>0,50%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.usd,2)}</td></tr><tr><td>Servicios prestados PRISMA</td><td>${fmt(r.apartadosLegales.servicios.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.servicios.ventasUsd,2)} USD</td><td class="num">—</td><td class="num">${fmt(r.apartadosLegales.servicios.usd,2)}</td></tr></tbody></table></div><p class="muted">NIT PRISMA usado en el cargador: ${esc(r.apartadosLegales.servicios.nit)}. En PRISMA, los servicios se contabilizan como débito a 1.1.3.01.6.901 y crédito a 6.1.1.20.1.900.</p></section>
     <p class="rv-report-foot">Cargador SFL: Paquete CG · Tipo de asiento CG · Contabilidad A · ${r.lineas.length} líneas. Los importes de la vista se muestran según la moneda seleccionada para el reporte.</p>
+    ${r.prismaCorreo ? `<div class="msg ${r.prismaCorreo.encolado ? 'ok' : r.prismaCorreo.duplicado ? 'info' : 'err'}">${r.prismaCorreo.encolado ? `Cargador espejo PRISMA agregado a la bandeja de Contabilidad (${esc((r.prismaCorreo.para || []).join(', '))}). El robot lo enviará con el adjunto.` : r.prismaCorreo.duplicado ? 'Este cargador ya fue encolado anteriormente; no se duplicó el correo.' : esc(r.prismaCorreo.error || 'No se pudo encolar el cargador PRISMA.')}</div>` : ''}
     <div class="row rv-downloads"><button class="btn pri" id="rvDescargarCargador">Descargar cargador SFL</button><button class="btn" id="rvDescargarReporte">Descargar reporte Excel</button></div></div>`;
   $('#rvResultado').querySelectorAll('[data-rvtab]').forEach(b => b.onclick = () => {
     $('#rvResultado').querySelectorAll('[data-rvtab]').forEach(x=>x.classList.toggle('on',x===b));

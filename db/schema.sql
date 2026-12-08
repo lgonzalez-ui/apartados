@@ -351,3 +351,27 @@ lin AS (UPDATE lineas l SET cuenta = '7.1.3.04.1.003', descripcion = COALESCE((S
   FROM apartados a WHERE a.id = l.apartado_id AND a.empresa_id IN (SELECT id FROM pend) AND a.codigo ILIKE '%PATENTE%' AND a.estado = 'VIGENTE' AND l.cuenta = '7.1.3.04.1.900' RETURNING l.id),
 pc AS (INSERT INTO plan_cuentas (empresa_id, cuenta, descripcion) SELECT id, '7.1.3.04.1.003', 'Impuestos Munic. (Ptte e Inmobiliario)' FROM pend ON CONFLICT DO NOTHING RETURNING empresa_id)
 INSERT INTO config (empresa_id, clave, valor) SELECT id, 'MIGRADO_PATENTE_003', 'SI' FROM pend ON CONFLICT DO NOTHING;
+
+
+-- Liberaciones parciales de Fletes: cada operación conserva el detalle histórico por línea.
+CREATE TABLE IF NOT EXISTS liberaciones_fletes_parciales (
+  id serial PRIMARY KEY,
+  empresa_id int NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  apartado_id int NOT NULL REFERENCES apartados(id) ON DELETE CASCADE,
+  monto_usd numeric(18,2) NOT NULL,
+  lineas jsonb NOT NULL,
+  asiento_id int,
+  creado_por text NOT NULL DEFAULT '',
+  creado_en timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS liberaciones_fletes_parciales_ap ON liberaciones_fletes_parciales (empresa_id, apartado_id, creado_en);
+ALTER TABLE correos_salida ADD COLUMN IF NOT EXISTS adjuntos_json jsonb NOT NULL DEFAULT '[]'::jsonb;
+CREATE TABLE IF NOT EXISTS reservas_prisma_envios (
+  id serial PRIMARY KEY,
+  empresa_id int NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  asiento_origen text NOT NULL,
+  fecha date NOT NULL,
+  correo_id int REFERENCES correos_salida(id) ON DELETE SET NULL,
+  creado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, asiento_origen, fecha)
+);

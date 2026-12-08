@@ -26,8 +26,10 @@ export async function GET(req: Request, ctx: { params: Promise<{ accion: string 
     for (const c of filas) {
       const ids: number[] = (c.asiento_ids || []).map((x: unknown) => num(x));
       const adj = ids.length ? await d.q('SELECT s.id, s.numero, s.tipo, s.periodo, e.codigo AS empresa FROM asientos s JOIN empresas e ON e.id = s.empresa_id WHERE s.id = ANY($1)', [ids]) : [];
+      const extra = typeof c.adjuntos_json === 'string' ? JSON.parse(c.adjuntos_json) : (c.adjuntos_json || []);
       out.push({ id: c.id, para: c.para, asunto: c.asunto, html: c.html, empresa: c.empresa,
-        adjuntos: adj.map(a => ({ asiento: a.id, nombre: nombreCargador({ numero: a.numero, tipo: a.tipo, periodo: a.periodo, empresa: a.empresa }) })) });
+        adjuntos: adj.map(a => ({ asiento: a.id, nombre: nombreCargador({ numero: a.numero, tipo: a.tipo, periodo: a.periodo, empresa: a.empresa }) })),
+        adjuntosExtra: extra });
     }
     return Response.json({ ok: true, correos: out });
   }

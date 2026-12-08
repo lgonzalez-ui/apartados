@@ -4,6 +4,7 @@ import { usuarioActual } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { acceso, empresaPorCodigo, exigirConta } from '@/lib/servicio';
 import { calcularReservas, infoReservas, type Matrix } from '@/lib/reservas';
+import { listaCorreos } from '@/lib/util';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -205,7 +206,54 @@ export async function POST(req: NextRequest) {
 
     const report = Buffer.from(await wr.xlsx.writeBuffer()).toString('base64');
 
-    return NextResponse.json({ ok: true, r: { ...resultado, loader, report } });
+    // Cargador espejo PRISMA: se adjunta al correo de Contabilidad de PRISMA,
+    // sin crear movimientos/asientos en su base operativa.
+    let prismaCorreo: any = null;
+    if (!/PRISMA/i.test(resultado.empresa) && /^(FEBECA|BEVAL|SILLACA)$/i.test(resultado.empresa)) {
+      const [prisma] = await d.q("SELECT id FROM empresas WHERE UPPER(codigo) = 'PRISMA' AND activo LIMIT 1");
+      if (prisma) {
+        const [cfgCorreo] = await d.q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'CORREOS_CONTABILIDAD'", [prisma.id]);
+        const destinatarios = listaCorreos(cfgCorreo?.valor);
+        if (destinatarios.length) {
+          const monto = Number(resultado.apartadosLegales.servicios.usd || 0);
+          if (monto <= 0.005) {
+            prismaCorreo = { encolado: false, error: 'El cálculo de servicios prestados es cero; no se generó un cargador espejo.' };
+          } else {
+          const espejo = new ExcelJS.Workbook();
+          const wa = espejo.addWorksheet('Asiento');
+          wa.addRow(['Asiento', 'Paquete', 'Tipo Asiento', 'Fecha', 'Contabilidad']);
+          wa.addRow([resultado.asiento, 'CG', 'CG', new Date(`${resultado.fecha}T00:00:00Z`), 'A']);
+          wa.getCell('D2').numFmt = 'mm-dd-yy'; wa.getRow(1).font = { bold: true };
+          const wn = espejo.addWorksheet('ND');
+          wn.addRow(['Asiento', 'Consecutivo', 'Nit', 'Centro De Costo', 'Cuenta Contable', 'Fuente', 'Referencia', 'Débito Local', 'Débito Dólar', 'Crédito Local', 'Crédito Dólar']);
+          wn.getRow(1).font = { bold: true };
+          const mesRef = `SERVICIOS PRESTADOS ${resultado.empresa} ${new Date(`${resultado.fecha}T00:00:00Z`).toLocaleDateString('es-VE',{timeZone:'UTC',month:'long',year:'numeric'}).toUpperCase()}`;
+          const cc = '01.01.080.01', nit = resultado.apartadosLegales.servicios.nit || 'ND';
+          if (monto > 0.005) {
+            wn.addRow([resultado.asiento, 1, nit, cc, '1.1.3.01.6.901', 'INGRESOS SERVICIOS PRISMA', mesRef, null, monto, null, null]);
+            wn.addRow([resultado.asiento, 2, nit, cc, '6.1.1.20.1.900', 'INGRESOS SERVICIOS PRISMA', mesRef, null, null, null, monto]);
+          }
+          [14,12,14,18,20,26,48,16,16,16,16].forEach((w,i)=>wn.getColumn(i+1).width=w);
+          const espejoB64 = Buffer.from(await espejo.xlsx.writeBuffer()).toString('base64');
+          const asunto = `SERVICIOS PRESTADOS ${resultado.empresa} · ${mesRef.split(' ').slice(-2).join(' ')}`;
+          const htmlCorreo = `<div style="font-family:Arial;font-size:13px"><p>Contabilidad PRISMA:</p><p>Se adjunta el cargador espejo del servicio prestado registrado como gasto por <b>${resultado.empresa}</b>.</p><p><b>Referencia:</b> ${mesRef}<br><b>Monto USD:</b> ${monto.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}</p><p>Registro PRISMA: débito 1.1.3.01.6.901 (cuenta por cobrar) y crédito 6.1.1.20.1.900 (ingreso por servicios). Este cargador no genera movimientos en la base de apartados de PRISMA; debe ser asentado manualmente en SFL.</p></div>`;
+          prismaCorreo = await d.tx(async q => {
+            const [dedup] = await q(`INSERT INTO reservas_prisma_envios (empresa_id, asiento_origen, fecha)
+              VALUES ($1,$2,$3) ON CONFLICT (empresa_id, asiento_origen, fecha) DO NOTHING RETURNING id`,
+              [e.id, resultado.asiento, resultado.fecha]);
+            if (!dedup) return { encolado: false, duplicado: true, para: destinatarios };
+            const [mail] = await q(`INSERT INTO correos_salida (empresa_id, para, asunto, html, adjuntos_json)
+              VALUES ($1,$2,$3,$4,$5::jsonb) RETURNING id`,
+              [prisma.id, destinatarios.join(','), asunto, htmlCorreo, JSON.stringify([{ nombre: `CARGADOR_PRISMA_${resultado.empresa}_${resultado.fecha}.xlsx`, base64: espejoB64 }])]);
+            await q('UPDATE reservas_prisma_envios SET correo_id = $2 WHERE id = $1', [dedup.id, mail.id]);
+            return { encolado: true, correoId: mail.id, para: destinatarios };
+          });
+          }
+        } else prismaCorreo = { encolado: false, error: 'Configure CORREOS_CONTABILIDAD en PRISMA para activar el envío.' };
+      } else prismaCorreo = { encolado: false, error: 'No existe la empresa PRISMA activa.' };
+    }
+
+    return NextResponse.json({ ok: true, r: { ...resultado, loader, report, prismaCorreo } });
   } catch (err: any) {
     console.error('[reservas]', err);
     return NextResponse.json({ ok: false, error: err?.message || String(err) }, { status: 400 });
