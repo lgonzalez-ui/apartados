@@ -135,7 +135,7 @@ window.AYUDA = [
   /* ============================================================ PROVISIÓN SEMANAL */
   { id: 'provision', grupo: 'Provisión semanal', titulo: 'Provisión semanal', para: 'conta', claves: 'provision semanal semana anular cargador',
     cuerpo: `<ol><li>Menú <b>Provisión semanal</b> → elija la semana.</li>
-<li>Revise los montos sugeridos (un % del apartado del mes anterior; solo dólares) y pulse <b>Generar cargador SFL</b>. Lleva la misma fuente y referencia del apartado.</li>
+<li>Revise los montos sugeridos (un 25 % del apartado del mes anterior, en la moneda de cada rubro: Bs o $) y pulse <b>Generar cargador SFL</b>. Lleva la misma fuente y referencia del apartado.</li>
 <li>Antes del apartado final del mes, <b>anule en SFL</b> los asientos de la provisión y márquelos aquí con <b>Anulado en SFL</b>. La herramienta avisa si alguno falta por anular.</li></ol>` },
 
   /* ============================================================ RECUPERACIÓN PRISMA */

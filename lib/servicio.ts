@@ -488,7 +488,7 @@ export async function previaApartado(q: Q, empresaId: number) {
   const P = await import('./provision');
   const rev = await P.reversoDelMes(q, ctx);
   return {
-    reversoSemanal: { total: rev.total, n: rev.aps.length }, provSinAnular: await P.sinAnular(q, ctx),
+    reversoSemanal: { total: rev.total, totalVES: rev.totalVES, n: rev.aps.length }, provSinAnular: await P.sinAnular(q, ctx),
     faltanTasas: false, per: ctx.per, asiento, sinMonto: res.sinMonto, anulados: res.anulados.length, errores: res.errores, avisos: avisoMes(ctx),
     aps: res.apartados.map(ap => ({ apartado: ap.id, area: ap.area, moneda: ap.moneda, usd: ap.totalUSD, ves: ap.totalVES, lineas: ap.lineas.length, ref: ap.ref,
       acum: ap.acum ? { ...ap.acum, reversa: (ap.reemplaza || []).map(r => r.idRegistro + ' ' + r.periodo) } : null })),

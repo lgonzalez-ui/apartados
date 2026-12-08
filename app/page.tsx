@@ -17,6 +17,7 @@ export default async function Inicio() {
     {pruebas && <div className="ambiente">Ambiente de pruebas · los datos son una copia y los correos no se envían</div>}
     <div className="app">
       <aside className="side">
+        <button type="button" id="btnMenu" className="side-toggle" aria-controls="nav" aria-expanded="true" title="Plegar menú" aria-label="Plegar menú">‹</button>
         <div className="side-marca">
           <img id="hLogo" className="h-logo" alt="" hidden />
           <span className="side-app">Apartados contables</span>
@@ -32,7 +33,7 @@ export default async function Inicio() {
           <button data-v="prov" id="navProv" style={{ display: 'none' }}>Provisión semanal</button>
           <button data-v="recup" id="navRecup" style={{ display: 'none' }}>Recuperación PRISMA</button>
           <button data-v="carg">Cargadores SFL</button>
-          <button data-v="reservas" id="navReservas" style={{ display: 'none' }}>Reservas y contingencias</button>
+          <button data-v="reservas" id="navReservas" style={{ display: 'none' }}>Reservas e impuestos semanales</button>
           <button data-v="dist" id="navDist" style={{ display: 'none' }}>Distribuciones</button>
           <button data-v="bit" id="navBit" style={{ display: 'none' }}>Bitácora</button>
           <button data-v="cfg" id="navCfg" style={{ display: 'none' }}>Configuración</button>
