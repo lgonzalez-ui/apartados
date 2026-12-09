@@ -92,7 +92,14 @@ export async function rpc(empresa: string, op: string, args: any[] = []): Promis
     const correr = async (q: Q) => {
       const a = await S.acceso(q, e.id, email);
       if (!a.conta && !a.areas.length) throw new Error('No tiene acceso a ' + e.codigo + '.');
-      if (a.preparada === false && !['parametros','guardarParametros','responsables','guardarResponsables'].includes(op)) throw new Error('Unidad pendiente de parametrización.');
+      // V58.2: navegación y maestros disponibles; operaciones contables y correos siguen bloqueados.
+      if (a.preparada === false && ![
+        'inicio','carga','vigentes','asientos','bitacora','bandeja','liberacionesAutomaticas',
+        'distribuciones','guardarDistribucion','eliminarDistribucion','guardarCentrosCosto',
+        'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
+        'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
+        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision'
+      ].includes(op)) throw new Error('Unidad en parametrización: operación contable o automática aún no habilitada.');
       if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);
     };

@@ -117,7 +117,6 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('button');
 function ir(v) {
   if (vista === 'carga' && v !== 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar en la carga. ¿Salir sin guardar?')) return;
   if (vista === 'dist' && v !== 'dist' && distSucio() && !confirm('Tiene cambios sin guardar en la distribución. ¿Salir sin guardar?')) return;
-  if (S.emps.length && S.emps.every(e=>e.preparada===false) && v!=='cfg') { vista='inicio'; mostrarPendiente(); return; }
   vista = v; msg(''); aplicarMarca();
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
@@ -191,9 +190,9 @@ function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navCorreos').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navReservas').style.display = S.unidad==='MAYOREO' && (empsConta().length || S.admin) ? '' : 'none';
+  $('#navReservas').style.display = empsConta().length ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
+  $('#navRecup').style.display = S.unidad !== 'MAYOREO' ? (empsConta().length ? '' : 'none') : (S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none');
   $('#navCfg').style.display = S.emps.some(e=>e.adminUnidad) ? '' : 'none';
   $('#navBit').style.display = empsConta().length ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
@@ -247,10 +246,11 @@ function ligarImportar() {
 
 /* ================= INICIO ================= */
 async function verInicio() {
+  encabezado();
   const rs = await callAll('inicio', empsVista());
   rs.forEach(x => { if (x.r) S.ini[x.emp] = x.r; });
   encabezado();
-  let h = '';
+  let h = S.emps.some(e=>e.preparada===false) ? '<div class="msg info">Unidad en parametrización. Puede consultar y configurar los módulos. La generación contable y los correos automáticos permanecen bloqueados. Los cálculos y etiquetas de moneda requieren adaptación local.</div>' : '';
   const errs = rs.filter(x => x.err);
   if (errs.length) h += `<div class="msg err">${errs.map(x => esc(x.emp + ': ' + x.err)).join('<br>')}</div>`;
   const ok = rs.filter(x => x.r).map(x => x.r);
@@ -896,6 +896,7 @@ async function verCarg() {
 /* ================= GENERADOR DE RESERVAS Y CONTINGENCIAS ================= */
 const RV = { empresa: '', info: null, resultado: null };
 async function verReservas() {
+  if (S.unidad !== 'MAYOREO') { $('#v-reservas').innerHTML = '<div class="card"><h2>Reservas e impuestos semanales</h2><p>Pendiente de definir las reglas fiscales y cuentas de esta unidad. No se aplicarán las reglas de Mayoreo.</p></div>'; return; }
   const opciones = S.emps.filter(e => e.conta).map(e => e.empresa);
   if (!opciones.length && !S.admin) { $('#v-reservas').innerHTML = '<div class="card empty">Esta sección es exclusiva de Contabilidad.</div>'; return; }
   if (!RV.empresa || !opciones.includes(RV.empresa)) RV.empresa = opciones.includes(S.emp) ? S.emp : (opciones[0] || S.emp);
@@ -1459,6 +1460,7 @@ const MES3 = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OC
 function mesesAtras(per, n) { const m = MES3.indexOf(per.slice(0, 3)), y = 2000 + +per.slice(-2), out = []; for (let i = 0; i < n; i++) { const d = new Date(y, m - i, 1); out.push(MES3[d.getMonth()] + '.' + String(d.getFullYear()).slice(-2)); } return out; }
 async function verRecup() {
   const v = $('#v-recup');
+  if (S.unidad !== 'MAYOREO') { v.innerHTML = '<div class="card"><h2>Recuperaciones</h2><p>Pendiente de definir el proceso de recuperación de esta unidad.</p></div>'; return; }
   if (!S.emps.some(e => e.empresa === 'PRISMA' && e.conta)) { v.innerHTML = '<div class="card empty">Esta sección es para Contabilidad de PRISMA.</div>'; return; }
   RC.d = await call('PRISMA', 'recupDatos', RC.per || ''); RC.per = RC.d.per;
   pintarRecup();
