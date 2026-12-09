@@ -130,6 +130,13 @@ export async function adminRpc(op: string, args: any[] = []): Promise<Resp> {
     await A.exigirAdmin(d.q, email);
     let r: any;
     if (op === 'accesos') r = await d.q('SELECT * FROM accesos_unidad ORDER BY email,unidad');
+    else if (op === 'cargaAccesos') {
+      const filas = args[0];
+      if (!Array.isArray(filas) || !filas.length || filas.length > 2000) throw new Error('Importe entre 1 y 2000 filas.');
+      const vistos = new Set<string>();
+      for (const f of filas) { const k = String(f.email).trim().toLowerCase()+'|'+String(f.unidad); if(vistos.has(k)) throw new Error('Acceso duplicado: '+k); vistos.add(k); }
+      r = await d.tx(async q => { for (const f of filas) await guardarAcceso(q,email,f.email,f.unidad,f.rol); return {total:filas.length}; });
+    }
     else if (op === 'guardarAcceso') r = await d.tx(q => guardarAcceso(q,email,args[0],args[1],args[2]));
     else if (op === 'listar') r = await A.listaAdmins(d.q);
     else if (op === 'agregar') r = await d.tx(q => A.agregarAdmin(q, email, args[0]));
