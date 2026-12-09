@@ -12,6 +12,19 @@ CREATE TABLE IF NOT EXISTS empresas (
   creado_en   timestamptz NOT NULL DEFAULT now()
 );
 
+-- V58: aditiva, sin modificar movimientos existentes.
+ALTER TABLE empresas ADD COLUMN IF NOT EXISTS unidad text NOT NULL DEFAULT 'MAYOREO';
+ALTER TABLE empresas ADD COLUMN IF NOT EXISTS preparada boolean NOT NULL DEFAULT true;
+INSERT INTO empresas (codigo,prefijo,unidad,preparada) VALUES
+ ('MUNDIAL DE PARTES','MUN','MUNDIAL',false),('COFERSA','COF','COFERSA',false)
+ ON CONFLICT (codigo) DO NOTHING;
+CREATE TABLE IF NOT EXISTS accesos_unidad (
+ email text NOT NULL, unidad text NOT NULL CHECK (unidad IN ('MAYOREO','MUNDIAL','COFERSA')),
+ rol text NOT NULL CHECK (rol IN ('ADMIN','CONTABILIDAD','OPERATIVO','DENEGADO')),
+ actualizado_por text NOT NULL, actualizado_en timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(email,unidad)
+);
+
 -- Parámetros por casa (mismas claves de la hoja CONFIG: PERIODO, TASA_CORPORATIVA, SFL_ASIENTO, ...)
 CREATE TABLE IF NOT EXISTS config (
   empresa_id  int  NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
@@ -307,7 +320,7 @@ UPDATE apartados SET lib_asiento_id = NULL, lib_periodo = '', lib_fecha = NULL, 
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulado_por text NOT NULL DEFAULT '';
 ALTER TABLE asientos ADD COLUMN IF NOT EXISTS anulacion_ref text NOT NULL DEFAULT '';
 -- Pestaña REBATE (una sola vez por casa): los ingresos por rebate del catálogo pasan del área FIJOS a REBATE, responsable COMPRAS.
-WITH pend AS (SELECT id FROM empresas e WHERE NOT EXISTS (SELECT 1 FROM config c WHERE c.empresa_id = e.id AND c.clave = 'MIGRADO_REBATE')),
+WITH pend AS (SELECT id FROM empresas e WHERE e.unidad = 'MAYOREO' AND NOT EXISTS (SELECT 1 FROM config c WHERE c.empresa_id = e.id AND c.clave = 'MIGRADO_REBATE')),
 reb AS (
   UPDATE catalogo SET area = 'REBATE', datos = datos || '{"Área": "REBATE", "Responsable": "COMPRAS"}'::jsonb
   WHERE empresa_id IN (SELECT id FROM pend) AND codigo ILIKE '%REBATE%' AND UPPER(TRIM(area)) = 'FIJOS' AND UPPER(COALESCE(datos->>'Tipo', '')) = 'INGRESO'
@@ -344,7 +357,7 @@ CREATE TABLE IF NOT EXISTS ajustes_apartado (
   revertido boolean NOT NULL DEFAULT false
 );
 -- Patentes: la cuenta del apartado y del gasto real es 7.1.3.04.1.003 (una sola vez por casa; corrige catálogo y líneas de patentes vigentes que quedaron en .900).
-WITH pend AS (SELECT id FROM empresas e WHERE NOT EXISTS (SELECT 1 FROM config c WHERE c.empresa_id = e.id AND c.clave = 'MIGRADO_PATENTE_003')),
+WITH pend AS (SELECT id FROM empresas e WHERE e.unidad = 'MAYOREO' AND NOT EXISTS (SELECT 1 FROM config c WHERE c.empresa_id = e.id AND c.clave = 'MIGRADO_PATENTE_003')),
 cat AS (UPDATE catalogo SET datos = datos || '{"Cuenta gasto/ingreso": "7.1.3.04.1.003"}'::jsonb
   WHERE empresa_id IN (SELECT id FROM pend) AND codigo ILIKE '%PATENTE%' AND datos->>'Cuenta gasto/ingreso' = '7.1.3.04.1.900' RETURNING empresa_id),
 lin AS (UPDATE lineas l SET cuenta = '7.1.3.04.1.003', descripcion = COALESCE((SELECT p.descripcion FROM plan_cuentas p JOIN apartados a2 ON a2.empresa_id = p.empresa_id WHERE a2.id = l.apartado_id AND p.cuenta = '7.1.3.04.1.003'), l.descripcion)
@@ -375,3 +388,9 @@ CREATE TABLE IF NOT EXISTS reservas_prisma_envios (
   creado_en timestamptz NOT NULL DEFAULT now(),
   UNIQUE (empresa_id, asiento_origen, fecha)
 );
+
+-- V57: tasas históricas y confirmación SFL
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_corp numeric;
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_bcv numeric;
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_en timestamptz;
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_por text;

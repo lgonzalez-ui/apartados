@@ -14,10 +14,13 @@ export async function GET(req: Request) {
     const pedidas = (new URL(req.url).searchParams.get('casas') || '').split(',').map(x => x.trim()).filter(Boolean);
     if (!pedidas.length) return new Response('Indique las casas.', { status: 400 });
     const ids: number[] = [];
+    let unidad: string | undefined;
     for (const c of pedidas) {
       const e = await S.empresaPorCodigo(d.q, c);
-      if (!(await S.acceso(d.q, e.id, email)).conta) return new Response('El reporte de cuadre es solo para Contabilidad (' + e.codigo + ').', { status: 403 });
-      ids.push(e.id);
+      const a = await S.acceso(d.q,e.id,email);
+      if (!a.conta || a.preparada === false) return new Response('El reporte de cuadre es solo para Contabilidad (' + e.codigo + ').', { status: 403 });
+      if (unidad && unidad !== a.unidad) return new Response('Seleccione casas de una sola unidad.', {status:400});
+      unidad = a.unidad; ids.push(e.id);
     }
     const { buf, nombre } = await reporteCuadre(d.q, ids, email);
     return new Response(new Uint8Array(buf), { headers: {

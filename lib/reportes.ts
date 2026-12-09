@@ -64,6 +64,8 @@ export async function reporteCuadre(q: Q, ids: number[], usuario: string): Promi
   // Si el cuadre corresponde a una sola filial, usa su identidad corporativa.
   // Los reportes consolidados de varias casas conservan el tema neutro para no privilegiar una marca.
   const brand = casas.length === 1 ? ({
+    COFERSA: { main: 'FF009EE3', dark: 'FF006591', ink: 'FFFFFFFF' },
+    'MUNDIAL DE PARTES': { main: 'FFCCDB2A', dark: 'FF5B640F', ink: 'FF172000' },
     FEBECA: { main: 'FF009EE3', dark: 'FF006591', ink: 'FFFFFFFF' },
     BEVAL: { main: 'FFCCDB2A', dark: 'FF5B640F', ink: 'FF172000' },
     SILLACA: { main: 'FFE5007D', dark: 'FF940051', ink: 'FFFFFFFF' },

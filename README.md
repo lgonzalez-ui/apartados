@@ -202,3 +202,6 @@ Ver `CAMBIOS_VERSION_52_3_REPORTE_RESERVAS.md` para el detalle.
 ## Actualización 5.6.1: correo espejo PRISMA y liberación parcial de Fletes
 
 Consulte `CAMBIOS_VERSION_56_1_PRISMA_CORREO_FLETES_PARCIALES.md` para el alcance, configuración de `CORREOS_CONTABILIDAD` en PRISMA y actualización requerida de `robot/Robot.gs`.
+
+## V58 — Apartados Global
+Ver [CAMBIOS_VERSION_58.md](CAMBIOS_VERSION_58.md) para migración, permisos y dominio.

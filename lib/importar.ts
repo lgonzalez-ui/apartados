@@ -56,12 +56,18 @@ export function tabla(libro: Libro, nombre: string): Record<string, any>[] {
 
 export interface ResultadoImport { empresa: string; empresaId: number; conteo: Record<string, number>; avisos: string[] }
 
+// La autorización y la importación deben resolver exactamente la misma empresa.
+export function empresaLibro(libro: Libro): string {
+  const filas=(libro.CONFIG||[]).slice(1).filter(r=>texto(valor(r[0])).toUpperCase()==='EMPRESA');
+  if (filas.length!==1) throw new Error('CONFIG debe contener exactamente una fila EMPRESA.');
+  return texto(valor(filas[0][1])).toUpperCase();
+}
 export async function importarLibro(q: Q, libro: Libro, opciones: { movimientos: boolean; usuario: string; agregar?: boolean }): Promise<ResultadoImport> {
   const agregar = !!opciones.agregar;
   const cfgFilas = (libro.CONFIG || []).slice(1) as unknown[][];
   const cfg: Record<string, unknown> = {};
   cfgFilas.forEach(r => { const k = texto(valor(r[0])).toUpperCase(); if (k && /^[A-Z0-9_]+$/.test(k)) cfg[k] = valor(r[1]); });
-  const empresa = texto(cfg.EMPRESA).toUpperCase();
+  const empresa = empresaLibro(libro);
   if (!empresa) throw new Error('El libro no tiene la EMPRESA en la hoja CONFIG.');
   const avisos: string[] = [], conteo: Record<string, number> = {};
 

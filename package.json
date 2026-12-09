@@ -1,5 +1,5 @@
 {
-  "name": "apartados-contables",
+  "name": "apartados-global",
   "version": "1.0.0",
   "private": true,
   "scripts": {
@@ -8,7 +8,8 @@
     "build": "next build",
     "start": "next start",
     "test": "tsx tests/motor.test.ts",
-    "test:provision": "tsx tests/provision.test.ts"
+    "test:provision": "tsx tests/provision.test.ts",
+    "test:unidades": "tsx tests/unidades.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",

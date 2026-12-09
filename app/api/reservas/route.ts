@@ -15,6 +15,7 @@ async function contextoUsuario(empresa: string) {
   const e = await empresaPorCodigo(d.q, empresa);
   const a = await acceso(d.q, e.id, email);
   exigirConta(a);
+  if (a.unidad !== 'MAYOREO' || a.preparada === false) throw new Error('Reservas no parametrizadas para esta unidad.');
   return { d, e, email };
 }
 
