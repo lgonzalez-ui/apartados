@@ -1,0 +1,8 @@
+const vm=require('node:vm'); const fs=require('node:fs'); const assert=require('node:assert/strict');
+const nodes=new Map(); const $=s=>{if(!nodes.has(s))nodes.set(s,{value:'',style:{},dataset:{},classList:{toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll(){return []}});return nodes.get(s)};
+const calls=[]; const window={addEventListener(){},scrollTo(){},__adminRpc:async(op,args)=>{calls.push([op,args]);return {ok:true,r:op==='accesos'?[{email:'test@example.com',unidad:'COFERSA',rol:'CONTABILIDAD'}]:{}}}};
+const context={window,document:{querySelector:$,getElementById:id=>$("#"+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>true,console};
+const src=fs.readFileSync(require('node:path').join(__dirname,'../public/portal-v585.js'),'utf8');
+// Execute actual portal closure, expose test entry only in memory.
+vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, 'S.admin=true; window.testRoles=verRoles; })();'),context);
+(async()=>{await window.testRoles();assert.match($('#v-roles').innerHTML,/Carga masiva Excel/);assert.match($('#raFilas').innerHTML,/test@example.com/);$('#raBuscar').value='inexistente';$('#raBuscar').oninput();assert.equal($('#raFilas').innerHTML,'');$('#raCorreo').value='nuevo@example.com';$('#raUnidad').value='COFERSA';$('#raRol').value='CONTABILIDAD';await $('#raGuardar').onclick();assert.deepEqual(JSON.parse(JSON.stringify(calls.find(x=>x[0]==='guardarAcceso'))),['guardarAcceso',['nuevo@example.com','COFERSA','CONTABILIDAD']]);console.log('Roles: render, filtro y guardado simulado OK');})().catch(e=>{console.error(e);process.exitCode=1});

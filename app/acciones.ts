@@ -92,7 +92,14 @@ export async function rpc(empresa: string, op: string, args: any[] = []): Promis
     const correr = async (q: Q) => {
       const a = await S.acceso(q, e.id, email);
       if (!a.conta && !a.areas.length) throw new Error('No tiene acceso a ' + e.codigo + '.');
-      if (a.preparada === false && !['parametros','guardarParametros','responsables','guardarResponsables'].includes(op)) throw new Error('Unidad pendiente de parametrización.');
+      // V58.2: navegación y maestros disponibles; operaciones contables y correos siguen bloqueados.
+      if (a.preparada === false && ![
+        'inicio','carga','vigentes','asientos','bitacora','bandeja','liberacionesAutomaticas',
+        'distribuciones','guardarDistribucion','eliminarDistribucion','guardarCentrosCosto',
+        'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
+        'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
+        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision'
+      ].includes(op)) throw new Error('Unidad en parametrización: operación contable o automática aún no habilitada.');
       if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);
     };
@@ -123,6 +130,13 @@ export async function adminRpc(op: string, args: any[] = []): Promise<Resp> {
     await A.exigirAdmin(d.q, email);
     let r: any;
     if (op === 'accesos') r = await d.q('SELECT * FROM accesos_unidad ORDER BY email,unidad');
+    else if (op === 'cargaAccesos') {
+      const filas = args[0];
+      if (!Array.isArray(filas) || !filas.length || filas.length > 2000) throw new Error('Importe entre 1 y 2000 filas.');
+      const vistos = new Set<string>();
+      for (const f of filas) { const k = String(f.email).trim().toLowerCase()+'|'+String(f.unidad); if(vistos.has(k)) throw new Error('Acceso duplicado: '+k); vistos.add(k); }
+      r = await d.tx(async q => { for (const f of filas) await guardarAcceso(q,email,f.email,f.unidad,f.rol); return {total:filas.length}; });
+    }
     else if (op === 'guardarAcceso') r = await d.tx(q => guardarAcceso(q,email,args[0],args[1],args[2]));
     else if (op === 'listar') r = await A.listaAdmins(d.q);
     else if (op === 'agregar') r = await d.tx(q => A.agregarAdmin(q, email, args[0]));

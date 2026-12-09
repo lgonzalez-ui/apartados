@@ -117,12 +117,11 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('button');
 function ir(v) {
   if (vista === 'carga' && v !== 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar en la carga. ¿Salir sin guardar?')) return;
   if (vista === 'dist' && v !== 'dist' && distSucio() && !confirm('Tiene cambios sin guardar en la distribución. ¿Salir sin guardar?')) return;
-  if (S.emps.length && S.emps.every(e=>e.preparada===false) && v!=='cfg') { vista='inicio'; mostrarPendiente(); return; }
   vista = v; msg(''); aplicarMarca();
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, reservas: verReservas, dist: verDist, cfg: verCfg })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, reservas: verReservas, dist: verDist, cfg: verCfg, roles: verRoles })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -191,9 +190,10 @@ function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navCorreos').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navReservas').style.display = S.unidad==='MAYOREO' && (empsConta().length || S.admin) ? '' : 'none';
+  $('#navReservas').style.display = empsConta().length ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
+  $('#navRecup').style.display = S.unidad !== 'MAYOREO' ? (empsConta().length ? '' : 'none') : (S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none');
+  $('#navRoles').style.display = S.admin ? '' : 'none';
   $('#navCfg').style.display = S.emps.some(e=>e.adminUnidad) ? '' : 'none';
   $('#navBit').style.display = empsConta().length ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
@@ -247,10 +247,11 @@ function ligarImportar() {
 
 /* ================= INICIO ================= */
 async function verInicio() {
+  encabezado();
   const rs = await callAll('inicio', empsVista());
   rs.forEach(x => { if (x.r) S.ini[x.emp] = x.r; });
   encabezado();
-  let h = '';
+  let h = S.emps.some(e=>e.preparada===false) ? '<div class="msg info">Unidad en parametrización. Puede consultar y configurar los módulos. La generación contable y los correos automáticos permanecen bloqueados. Los cálculos y etiquetas de moneda requieren adaptación local.</div>' : '';
   const errs = rs.filter(x => x.err);
   if (errs.length) h += `<div class="msg err">${errs.map(x => esc(x.emp + ': ' + x.err)).join('<br>')}</div>`;
   const ok = rs.filter(x => x.r).map(x => x.r);
@@ -288,7 +289,7 @@ async function guardarCfg() {
   const out = [];
   for (const tr of document.querySelectorAll('.cfg tbody tr')) {
     const emp = tr.dataset.emp;
-    try { await call(emp, 'guardarConfig', { periodo: tr.querySelector('.cPer').value, asiento: tr.querySelector('.cAsi').value, tasaCorp: parseNum(tr.querySelector('.cCorp').value), tasaBcv: parseNum(tr.querySelector('.cBcv').value) }); out.push(emp + ': guardado'); }
+    try { await call(emp, 'guardarConfig', { periodo: tr.querySelector('.cPer').value, asiento: tr.querySelector('.cAsi').value, tasaCorp: tr.querySelector('.cCorp').value.trim() ? parseNum(tr.querySelector('.cCorp').value) : '', tasaBcv: tr.querySelector('.cBcv').value.trim() ? parseNum(tr.querySelector('.cBcv').value) : '' }); out.push(emp + ': guardado'); }
     catch (e) { out.push(emp + ': ERROR · ' + e.message); }
   }
   await verInicio();
@@ -896,6 +897,7 @@ async function verCarg() {
 /* ================= GENERADOR DE RESERVAS Y CONTINGENCIAS ================= */
 const RV = { empresa: '', info: null, resultado: null };
 async function verReservas() {
+  if (S.unidad !== 'MAYOREO') { $('#v-reservas').innerHTML = '<div class="card"><h2>Reservas e impuestos semanales</h2><p>Pendiente de definir las reglas fiscales y cuentas de esta unidad. No se aplicarán las reglas de Mayoreo.</p></div>'; return; }
   const opciones = S.emps.filter(e => e.conta).map(e => e.empresa);
   if (!opciones.length && !S.admin) { $('#v-reservas').innerHTML = '<div class="card empty">Esta sección es exclusiva de Contabilidad.</div>'; return; }
   if (!RV.empresa || !opciones.includes(RV.empresa)) RV.empresa = opciones.includes(S.emp) ? S.emp : (opciones[0] || S.emp);
@@ -1459,6 +1461,7 @@ const MES3 = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OC
 function mesesAtras(per, n) { const m = MES3.indexOf(per.slice(0, 3)), y = 2000 + +per.slice(-2), out = []; for (let i = 0; i < n; i++) { const d = new Date(y, m - i, 1); out.push(MES3[d.getMonth()] + '.' + String(d.getFullYear()).slice(-2)); } return out; }
 async function verRecup() {
   const v = $('#v-recup');
+  if (S.unidad !== 'MAYOREO') { v.innerHTML = '<div class="card"><h2>Recuperaciones</h2><p>Pendiente de definir el proceso de recuperación de esta unidad.</p></div>'; return; }
   if (!S.emps.some(e => e.empresa === 'PRISMA' && e.conta)) { v.innerHTML = '<div class="card empty">Esta sección es para Contabilidad de PRISMA.</div>'; return; }
   RC.d = await call('PRISMA', 'recupDatos', RC.per || ''); RC.per = RC.d.per;
   pintarRecup();
@@ -1662,12 +1665,7 @@ async function verCfg() {
         <td><input class="rDias" value="${esc(r.dias)}" style="min-width:70px" placeholder="FIN"></td><td style="text-align:center"><input type="checkbox" class="rEnv" ${r.enviar ? 'checked' : ''}></td></tr>`).join('')}
       </tbody></table></div>
       <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn pri" id="rGuardar">Guardar responsables</button></div></div>`;
-  if (S.admin) {
-    const accesos=await adminCall('accesos');
-    h = `<div class="card sec"><h3>Accesos por unidad</h3><p class="muted">Una fila por correo y unidad. Operativo requiere asignación por área. Denegado revoca el acceso legado de Mayoreo; los administradores corporativos conservan acceso global.</p><div class="tw"><table><thead><tr><th>Correo</th><th>Unidad</th><th>Rol</th></tr></thead><tbody>${accesos.map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(NOMBRES_UNIDAD[a.unidad])}</td><td>${esc(a.rol)}</td></tr>`).join('')}</tbody></table></div><div class="row"><input id="uCorreo" type="email" placeholder="Correo corporativo"><select id="uUnidad">${Object.keys(NOMBRES_UNIDAD).map(u=>`<option value="${u}">${NOMBRES_UNIDAD[u]}</option>`).join('')}</select><select id="uRol"><option value="OPERATIVO">Operativo</option><option value="CONTABILIDAD">Contabilidad</option><option value="ADMIN">Administrador de unidad</option><option value="DENEGADO">Denegado</option></select><button class="btn pri" id="uGuardar">Guardar acceso</button></div></div>`+h;
-  }
   $('#v-cfg').innerHTML = h;
-  if ($('#uGuardar')) $('#uGuardar').onclick=async()=>{try{await adminCall('guardarAcceso',$('#uCorreo').value,$('#uUnidad').value,$('#uRol').value); msg('Acceso guardado.'); verCfg().catch(fallo);}catch(e){fallo(e);}};
   $('#v-cfg').querySelectorAll('[data-ce]').forEach(b => b.onclick = () => { C.emp = b.dataset.ce; verCfg().catch(fallo); });
   $('#aAgregar').onclick = async () => {
     const e = $('#aNuevo').value.trim(); if (!e) return;
@@ -1769,4 +1767,23 @@ if ($('#hAyuda')) $('#hAyuda').onclick = async () => {
   if (vista === 'ayuda') { verAyuda().catch(fallo); return; }
   ir('ayuda');
 };
+/* V58.3: administración corporativa de accesos existentes */
+async function verRoles() {
+  const v = $('#v-roles');
+  if (!S.admin) { v.textContent = 'Solo administradores corporativos.'; return; }
+  const datos = await adminCall('accesos');
+  const roles = ['ADMIN','CONTABILIDAD','OPERATIVO','DENEGADO'];
+  const unidades = Object.keys(NOMBRES_UNIDAD);
+  const opciones = (arr, val) => arr.map(x=>`<option value="${esc(x)}" ${x===val?'selected':''}>${esc(x)}</option>`).join('');
+  v.innerHTML = `<div class="card sec"><h2>Roles y accesos</h2><p class="muted">Accesos explícitos por unidad. Los permisos legados y administradores corporativos se conservan. Operativo requiere responsables por área.</p><div class="row"><input id="raBuscar" placeholder="Buscar correo, unidad o rol"><button class="btn" id="raExport">Exportar accesos</button></div><div class="tw"><table><thead><tr><th>Correo</th><th>Unidad</th><th>Rol</th><th>Acción</th></tr></thead><tbody id="raFilas"></tbody></table></div><h3>Asignar acceso</h3><div class="row"><input id="raCorreo" type="email" placeholder="Correo corporativo"><select id="raUnidad">${opciones(unidades,'')}</select><select id="raRol">${opciones(roles,'OPERATIVO')}</select><button class="btn pri" id="raGuardar">Guardar</button></div></div><div class="card sec"><h3>Carga masiva Excel</h3><p>Una fila por correo y unidad. No elimina accesos ausentes del archivo.</p><div class="row"><button class="btn" id="raPlantilla">Descargar plantilla</button><input type="file" id="raArchivo" accept=".xlsx"><button class="btn pri" id="raImportar" disabled>Confirmar importación</button></div><div id="raPrevia"></div></div>`;
+  const pintar = () => { const f=$('#raBuscar').value.toLowerCase(); $('#raFilas').innerHTML=datos.filter(a=>[a.email,a.unidad,a.rol].join(' ').toLowerCase().includes(f)).map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(a.unidad)}</td><td><select>${opciones(roles,a.rol)}</select></td><td><button class="btn sm" data-email="${esc(a.email)}" data-unidad="${esc(a.unidad)}">Guardar</button></td></tr>`).join(''); $('#raFilas').querySelectorAll('button').forEach(b=>b.onclick=async()=>{try{if(!confirm('¿Actualizar acceso?'))return;await adminCall('guardarAcceso',b.dataset.email,b.dataset.unidad,b.closest('tr').querySelector('select').value);await verRoles();}catch(e){fallo(e);}}); };
+  pintar(); $('#raBuscar').oninput=pintar;
+  $('#raGuardar').onclick=async()=>{try{await adminCall('guardarAcceso',$('#raCorreo').value,$('#raUnidad').value,$('#raRol').value);await verRoles();}catch(e){fallo(e);}};
+  const exportar=async(filas,nombre)=>{await cargarXlsxLib();const X=window.XLSX,w=X.utils.book_new();X.utils.book_append_sheet(w,X.utils.aoa_to_sheet([['Correo','Unidad','Rol'],...filas]),'ACCESOS');X.writeFile(w,nombre);};
+  $('#raPlantilla').onclick=()=>exportar([],'Plantilla_accesos.xlsx').catch(fallo);
+  $('#raExport').onclick=()=>exportar(datos.map(a=>[a.email,a.unidad,a.rol]),'Accesos.xlsx').catch(fallo);
+  let pendientes=[];
+  $('#raArchivo').onchange=async()=>{pendientes=[];$('#raImportar').disabled=true;try{const f=$('#raArchivo').files[0];if(!f)return;await cargarXlsxLib();const X=window.XLSX,w=X.read(await f.arrayBuffer()),rows=X.utils.sheet_to_json(w.Sheets[w.SheetNames[0]],{header:1,defval:''});if(JSON.stringify(rows.shift()?.slice(0,3))!==JSON.stringify(['Correo','Unidad','Rol']))throw Error('Encabezados esperados: Correo, Unidad, Rol.');const vistos=new Set();for(const [i,r] of rows.entries()){if(!r.some(Boolean))continue;const [email,unidad,rol]=r.slice(0,3).map(x=>String(x).trim());const k=email.toLowerCase()+'|'+unidad;if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!unidades.includes(unidad)||!roles.includes(rol)||vistos.has(k))throw Error('Fila inválida o duplicada: '+(i+2));vistos.add(k);pendientes.push({email,unidad,rol});}if(!pendientes.length||pendientes.length>2000)throw Error('Importe entre 1 y 2000 filas.');$('#raPrevia').innerHTML=`<p>${pendientes.length} accesos válidos.</p><div class="tw"><table><tbody>${pendientes.map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(a.unidad)}</td><td>${esc(a.rol)}</td><td>${datos.some(d=>d.email===a.email.toLowerCase()&&d.unidad===a.unidad)?'Actualizar':'Nuevo'}</td></tr>`).join('')}</tbody></table></div>`;$('#raImportar').disabled=false;}catch(e){$('#raPrevia').textContent=e.message;}};
+  $('#raImportar').onclick=async()=>{if(!confirm('¿Aplicar '+pendientes.length+' accesos?'))return;$('#raImportar').disabled=true;try{await adminCall('cargaAccesos',pendientes);await verRoles();msg('Accesos importados.');}catch(e){fallo(e);$('#raImportar').disabled=false;}};
+}
 })();

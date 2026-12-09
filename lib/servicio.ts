@@ -36,13 +36,13 @@ export async function empresaPorCodigo(q: Q, codigo: string): Promise<{ id: numb
   return e;
 }
 
-export async function contexto(q: Q, empresaId: number, exigirTasas = false): Promise<Ctx> {
+export async function contexto(q: Q, empresaId: number, exigirTasas = false, soloMaestros = false): Promise<Ctx> {
   const [e] = await q('SELECT id, codigo, prefijo FROM empresas WHERE id = $1', [empresaId]);
   if (!e) throw new Error('Casa no encontrada.');
   const cfg: Record<string, string> = {};
   (await q('SELECT clave, valor FROM config WHERE empresa_id = $1', [empresaId])).forEach(r => { cfg[r.clave] = r.valor; });
   Object.keys(DEF).forEach(k => { if (cfg[k] === undefined || cfg[k] === '') cfg[k] = DEF[k]; });
-  const fecha = fechaISO(cfg.PERIODO);
+  const fecha = fechaISO(cfg.PERIODO) || (soloMaestros ? new Date(2000, 0, 1) : null);
   if (!fecha) throw new Error(e.codigo + ': falta el mes del asiento (PERIODO).');
   const ctx: Ctx = {
     empresaId, empresa: e.codigo, prefijo: e.prefijo || prefijoEmpresa(e.codigo), cfg, periodo: fecha,
@@ -119,6 +119,10 @@ async function gestionadosDelMes(q: Q, empresaId: number, per: string): Promise<
 }
 
 export async function inicio(q: Q, empresaId: number, a: Acceso) {
+  const [e] = await q('SELECT codigo FROM empresas WHERE id=$1', [empresaId]);
+  const cfg: Record<string,string> = {};
+  (await q('SELECT clave, valor FROM config WHERE empresa_id=$1',[empresaId])).forEach(r=>{cfg[r.clave]=r.valor;});
+  if (!fechaISO(cfg.PERIODO)) return {empresa:e.codigo, per:'', hoy:etiquetaFecha(ahoraCaracas()), conta:a.conta, misAreas:a.areas, tasaCorp:num(cfg.TASA_CORPORATIVA), tasaBcv:num(cfg.TASA_BCV_CIERRE), asiento:cfg.SFL_ASIENTO || '', periodoISO:'', areas:[]};
   const ctx = await contexto(q, empresaId);
   // El período de trabajo lo determina «Mes del asiento» en Datos del mes,
   // no el calendario del servidor. La fecha actual se conserva solo como referencia visual.
@@ -905,7 +909,7 @@ export async function guardarConfig(q: Q, empresaId: number, a: Acceso, v: { asi
   }
   if (v.tasaCorp !== undefined && v.tasaCorp !== '') { const n = num(v.tasaCorp); if (!(n > 0)) throw new Error('Tasa corporativa inválida.'); await poner('TASA_CORPORATIVA', String(n)); cambios.push('tasa corporativa'); }
   if (v.tasaBcv !== undefined && v.tasaBcv !== '') { const n = num(v.tasaBcv); if (!(n > 0)) throw new Error('Tasa BCV inválida.'); await poner('TASA_BCV_CIERRE', String(n)); cambios.push('tasa BCV'); }
-  if (v.periodo) { const m = String(v.periodo).match(/^(\d{4})-(\d{2})$/); if (!m) throw new Error('Mes inválido.'); await poner('PERIODO', m[1] + '-' + m[2] + '-01'); cambios.push('mes'); }
+  if (v.periodo) { const m = String(v.periodo).match(/^(\d{4})-(0[1-9]|1[0-2])$/); if (!m) throw new Error('Mes inválido.'); await poner('PERIODO', m[1] + '-' + m[2] + '-01'); cambios.push('mes'); }
   if (cambios.length) await bitacora(q, empresaId, a.email, 'DATOS DEL MES', cambios.join(', '));
   return inicio(q, empresaId, a);
 }
