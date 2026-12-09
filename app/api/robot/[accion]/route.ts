@@ -34,7 +34,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ accion: string 
     return Response.json({ ok: true, correos: out });
   }
   if (accion === 'remitentes') {
-    const es = await d.q('SELECT id, codigo, prefijo FROM empresas WHERE activo ORDER BY id');
+    const es = await d.q('SELECT id, codigo, prefijo FROM empresas WHERE activo AND preparada ORDER BY id');
     const out = [];
     for (const e of es) {
       const ctxE = await S.contexto(d.q, e.id);
@@ -59,7 +59,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
       const vistos = new Set((await d.q('SELECT mensaje_id FROM correos_revisados WHERE mensaje_id = ANY($1)', [mensajes.map(m => String(m.id))])).map(r => r.mensaje_id));
       const nuevos = mensajes.filter(m => !vistos.has(String(m.id)));
       const res: Record<string, unknown> = {};
-      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo ORDER BY id')) {
+      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo AND preparada ORDER BY id')) {
         res[e.codigo] = await d.tx(q => S.procesarCorreos(q, e.id, nuevos));
       }
       for (const m of nuevos) await d.q('INSERT INTO correos_revisados (mensaje_id) VALUES ($1) ON CONFLICT DO NOTHING', [String(m.id)]);
@@ -68,7 +68,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
     if (accion === 'diario') {
       const url = process.env.NEXTAUTH_URL || '';
       const res: Record<string, unknown> = {};
-      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo ORDER BY id')) {
+      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo AND preparada ORDER BY id')) {
         const r: Record<string, unknown> = {};
         try { r.preparar = await d.tx(q => S.prepararMes(q, e.id, 'robot')); } catch (x: any) { r.preparar = 'Error: ' + x.message; }
         try { r.nomina = await d.tx(q => S.liberarNomina(q, e.id, 'robot', false)); } catch (x: any) { r.nomina = 'Error: ' + x.message; await S.bitacora(d.q, e.id, 'robot', 'LIBERACION AUTOMATICA', 'Error: ' + x.message); }

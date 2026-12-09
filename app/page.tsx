@@ -20,8 +20,9 @@ export default async function Inicio() {
         <button type="button" id="btnMenu" className="side-toggle" aria-controls="nav" aria-expanded="true" title="Plegar menú" aria-label="Plegar menú">‹</button>
         <div className="side-marca">
           <img id="hLogo" className="h-logo" alt="" hidden />
-          <span className="side-app">Apartados contables</span>
+          <span className="side-app">Apartados Global</span>
         </div>
+        <button id="hUnidad" className="btn unidad-switch" type="button">Cambiar unidad</button>
         <label className="side-lbl" htmlFor="hEmp">Casa</label>
         <select id="hEmp" className="sel-emp" title="Casa"></select>
         <nav id="nav">
@@ -73,6 +74,6 @@ export default async function Inicio() {
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
-    <Script src="/portal.js?v=54" strategy="afterInteractive" />
+    <Script src="/portal.js?v=58" strategy="afterInteractive" />
   </>);
 }

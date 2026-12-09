@@ -87,6 +87,8 @@ const MARCAS = {
   SILLACA: { k: 'sillaca', acento: '#e5007d', hover: '#bd0067', foco: '#ec4d9e', suave: '#fdf0f7', suaveBorde: '#f9bcd9', sobre: '#ffffff', texto: '#940051' },
   PRISMA: { k: 'prisma', acento: '#c6c6c6', hover: '#a8a8a8', foco: '#a8a8a8', suave: '#f9fafb', suaveBorde: '#e2e2e2', sobre: '#000000', texto: '#4a4a4a' }
 };
+MARCAS.COFERSA = {...MARCAS.FEBECA, k:'cofersa'};
+MARCAS['MUNDIAL DE PARTES'] = {...MARCAS.BEVAL, k:'mundial'};
 const NEUTRO = { acento: '#000000', hover: '#2b2b2b', foco: '#8a8a8a', suave: '#eeeeee', suaveBorde: '#c6c6c6', sobre: '#ffffff', texto: '#000000' };
 const marca = emp => MARCAS[String(emp || '').toUpperCase()] || null;
 const tag = emp => { const m = marca(emp); return `<span class="emp">${m ? `<img src="/marcas/${m.k}-isotipo.png" alt="">` : ''}${esc(emp)}</span>`; };
@@ -115,6 +117,7 @@ $('#nav').addEventListener('click', e => { const b = e.target.closest('button');
 function ir(v) {
   if (vista === 'carga' && v !== 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar en la carga. ¿Salir sin guardar?')) return;
   if (vista === 'dist' && v !== 'dist' && distSucio() && !confirm('Tiene cambios sin guardar en la distribución. ¿Salir sin guardar?')) return;
+  if (S.emps.length && S.emps.every(e=>e.preparada===false) && v!=='cfg') { vista='inicio'; mostrarPendiente(); return; }
   vista = v; msg(''); aplicarMarca();
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
@@ -129,29 +132,42 @@ async function arrancar() {
     if (/does not exist|no existe/i.test(e.message)) { pantallaInstalar(true); return; }
     $('#v-inicio').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return;
   }
-  S.usuario = d.usuario; S.admin = d.admin; S.emps = d.empresas;
+  S.usuario = d.usuario; S.admin = d.admin; S.allEmps = d.empresas; S.emps = d.empresas;
   $('#hUser').textContent = d.usuario;
   if (!S.emps.length) {
     if (d.admin) { pantallaInstalar(false); return; }
     $('#v-inicio').innerHTML = `<div class="card empty">Su usuario (${esc(d.usuario)}) no tiene casas asignadas.<br>Pida a Contabilidad que lo agregue como responsable de su área.</div>`;
     $('#hEmp').style.display = 'none'; return;
   }
+  $('#hUnidad').onclick = () => { if (!confirmarSalidaUnidad()) return; location.href = '/?unidades=1'; };
+  const u = new URLSearchParams(location.search).get('unidad');
+  if (!u || !S.allEmps.some(e=>e.unidad===u)) { elegirUnidad(); return; }
+  S.unidad = u; S.emps = S.allEmps.filter(e=>e.unidad===u);
+  $('#hUnidad').textContent = NOMBRES_UNIDAD[u] + ' · Cambiar';
   const sel = $('#hEmp');
-  sel.innerHTML = (S.emps.length > 1 ? '<option value="">Todas las casas</option>' : '') + S.emps.map(e => `<option>${esc(e.empresa)}</option>`).join('');
+  sel.innerHTML = (S.emps.length > 1 ? '<option value="">Todas las casas de la unidad</option>' : '') + S.emps.map(e => `<option>${esc(e.empresa)}</option>`).join('');
   S.emp = S.emps.length > 1 ? '' : S.emps[0].empresa; sel.value = S.emp;
   sel.onchange = () => {
-    if (vista === 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar. ¿Cambiar de casa sin guardar?')) { sel.value = S.emp; return; }
-    S.emp = sel.value; S.filtro.emp = ''; S.cambios = {}; S.nuevos = []; recordarCasa(S.emp); ir(vista);
+    if (!confirmarSalidaUnidad()) { sel.value = S.emp; return; }
+    S.emp = sel.value; S.filtro.emp = ''; S.cambios = {}; S.nuevos = []; recordarCasa(S.emp); ir('inicio');
   };
-  // Con varias casas, primero se elige con cuál trabajar (se recuerda mientras la pestaña siga abierta).
   const previa = leerCasa();
   if (S.emps.length > 1 && (previa === null || (previa !== '' && !S.emps.some(e => e.empresa === previa)))) { elegirCasa(); return; }
   if (S.emps.length > 1) { S.emp = previa; sel.value = previa; }
   ir('inicio');
 }
-document.addEventListener('click', e => { if (e.target.closest('a[href="/api/auth/signout"]')) try { sessionStorage.removeItem('apartados.casa'); } catch { } });
-function leerCasa() { try { return sessionStorage.getItem('apartados.casa'); } catch { return null; } }
-function recordarCasa(c) { try { sessionStorage.setItem('apartados.casa', c); } catch { } }
+const NOMBRES_UNIDAD = {MAYOREO:'Mayoreo',MUNDIAL:'Mundial de Partes',COFERSA:'COFERSA'};
+function confirmarSalidaUnidad() { return !((vista==='carga' && hayCambios()) || (vista==='dist' && distSucio())) || confirm('Tiene cambios sin guardar. ¿Salir?'); }
+function elegirUnidad() {
+  $('#nav').style.display='none'; $('#hEmp').style.display='none'; document.querySelector('.side-lbl').style.display='none'; $('#hUnidad').hidden=true;
+  $('#hTitulo').textContent='Apartados Global';
+  const us = Object.keys(NOMBRES_UNIDAD).filter(u=>S.allEmps.some(e=>e.unidad===u));
+  $('#v-inicio').innerHTML = `<div class="elegir"><h2>Seleccione su unidad de negocio</h2><p class="muted">Solo se muestran las unidades autorizadas.</p><div class="casas-grid">${us.map(u=>`<button class="casa-card" data-unidad="${u}" style="--acento-casa:${u==='COFERSA'?'#009EE3':u==='MUNDIAL'?'#CCDB2A':'#000000'}">${u==='MAYOREO'?'<div class="unidad-logos">'+S.allEmps.filter(e=>e.unidad===u&&marca(e.empresa)).map(e=>`<img src="/marcas/${marca(e.empresa).k}-color.png" alt="${esc(e.empresa)}">`).join('')+'</div>':`<img class="casa-logo" src="/marcas/${u==='MUNDIAL'?'mundial':'cofersa'}-color.png" alt="">`}<b>${NOMBRES_UNIDAD[u]}</b><span class="muted">${S.allEmps.filter(e=>e.unidad===u).every(e=>!e.preparada)?'Pendiente de parametrización':'Entrar'}</span></button>`).join('')}</div></div>`;
+  $('#v-inicio').querySelectorAll('[data-unidad]').forEach(b=>b.onclick=()=>location.href='/?unidad='+b.dataset.unidad);
+}
+document.addEventListener('click', e => { if (e.target.closest('a[href="/api/auth/signout"]')) try { Object.keys(sessionStorage).filter(k=>k.startsWith('apartados.casa')).forEach(k=>sessionStorage.removeItem(k)); } catch { } });
+function leerCasa() { try { return sessionStorage.getItem('apartados.casa.'+S.unidad); } catch { return null; } }
+function recordarCasa(c) { try { sessionStorage.setItem('apartados.casa.'+S.unidad, c); } catch { } }
 function elegirCasa() {
   $('#nav').style.display = 'none'; $('#hEmp').style.display = 'none'; $('#hPer').style.display = 'none'; document.querySelector('.side-lbl').style.display = 'none'; if ($('#hTitulo')) $('#hTitulo').textContent = 'Elegir casa'; S.emp = ''; aplicarMarca(); $('#bar').style.display = 'none';
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-inicio');
@@ -164,14 +180,21 @@ function elegirCasa() {
     $('#nav').style.display = ''; $('#hEmp').style.display = ''; $('#hPer').style.display = ''; document.querySelector('.side-lbl').style.display = ''; ir('inicio');
   });
 }
+function mostrarPendiente() {
+  aplicarMarca(); $('#hTitulo').textContent=NOMBRES_UNIDAD[S.unidad]; $('#hPer').textContent=''; $('#bar').style.display='none';
+  document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!=='v-inicio');
+  document.querySelectorAll('#nav button').forEach(b=>b.style.display=(b.dataset.v==='inicio'||(b.dataset.v==='cfg'&&S.emps.some(e=>e.adminUnidad)))?'':'none');
+  $('#v-inicio').innerHTML=`<div class="card"><h2>${esc(NOMBRES_UNIDAD[S.unidad])}</h2><p>Unidad creada. Pendiente de carga y validación de datos contables. La generación de asientos y el robot están deshabilitados.</p>${S.emps.some(e=>e.conta)?formImportar():''}</div>`;
+  ligarImportar();
+}
 function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navCorreos').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navReservas').style.display = empsConta().length || S.admin ? '' : 'none';
+  $('#navReservas').style.display = S.unidad==='MAYOREO' && (empsConta().length || S.admin) ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
   $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
-  $('#navCfg').style.display = S.admin ? '' : 'none';
+  $('#navCfg').style.display = S.emps.some(e=>e.adminUnidad) ? '' : 'none';
   $('#navBit').style.display = empsConta().length ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
@@ -195,7 +218,7 @@ function formImportar() {
   return `<div class="card" style="margin-bottom:12px"><h3>1. Descargue la plantilla</h3>
     <p class="muted" style="margin:0 0 10px">Excel con instrucciones, listas desplegables y notas en cada columna. Se llena y se vuelve a importar aquí abajo.</p>
     <div class="row" style="margin:0">${casa ? `<a class="btn pri" href="/api/plantilla?casa=${encodeURIComponent(casa)}">Descargar datos actuales de ${esc(casa)}</a>` : ''}<a class="btn" href="/api/plantilla">Descargar plantilla en blanco (casa nueva)</a></div>
-    <p class="muted" style="margin:10px 0 0">La casa que se actualiza es la que dice <b>EMPRESA</b> en la hoja CONFIG del archivo, no la elegida en el portal. Cada pestaña que traiga el archivo reemplaza esos datos; si no quiere tocar una, bórrela del archivo.</p></div>
+    <p class="muted" style="margin:10px 0 0">La casa del archivo (<b>EMPRESA</b> en CONFIG) debe coincidir con la seleccionada si hay una casa activa. Cada pestaña que traiga el archivo reemplaza esos datos; si no quiere tocar una, bórrela del archivo.</p></div>
   <form id="fImp" class="card" style="background:#fafbfc"><h3>2. Importe el archivo</h3>
     <input type="file" id="iArch" accept=".xlsx" required>
     <div style="margin:10px 0" class="muted">
@@ -210,7 +233,7 @@ function ligarImportar() {
     e.preventDefault();
     const arch = $('#iArch').files[0]; if (!arch) return;
     if ($('#iMov').checked && !confirm('Se reemplazarán los vigentes, liberados y cargas de la casa del archivo. ¿Continuar?')) return;
-    const fd = new FormData(); fd.append('archivo', arch); fd.append('movimientos', $('#iMov').checked ? 'si' : 'no'); fd.append('modo', (document.querySelector('[name=iModo]:checked') || {}).value || 'maestros');
+    const fd = new FormData(); fd.append('archivo', arch); if (S.emp) fd.append('destino',S.emp); fd.append('movimientos', $('#iMov').checked ? 'si' : 'no'); fd.append('modo', (document.querySelector('[name=iModo]:checked') || {}).value || 'maestros');
     cargando(1);
     try {
       const r = await fetch('/api/importar', { method: 'POST', body: fd }).then(x => x.json());
@@ -1603,12 +1626,12 @@ function ligarCC() {
 const C = { emp: '' };
 const adminCall = (op, ...args) => unwrap(window.__adminRpc(op, args));
 async function verCfg() {
-  if (!S.admin) { $('#v-cfg').innerHTML = '<div class="card empty">Esta sección es solo para administradores.</div>'; return; }
-  const emps = S.emps.map(e => e.empresa);
-  if (emps.indexOf(C.emp) < 0) C.emp = todas() ? emps[0] : S.emp;
-  const [admins, params, resp] = await Promise.all([adminCall('listar'), call(C.emp, 'parametros'), call(C.emp, 'responsables')]);
+  if (!S.emps.some(e=>e.adminUnidad)) { $('#v-cfg').innerHTML = '<div class="card empty">Esta sección es solo para administradores.</div>'; return; }
+  const emps = S.emps.filter(e=>e.adminUnidad).map(e => e.empresa);
+  if (emps.indexOf(C.emp) < 0) C.emp = emps.includes(S.emp) ? S.emp : emps[0];
+  const [admins, params, resp] = await Promise.all([S.admin?adminCall('listar'):Promise.resolve([]), call(C.emp, 'parametros'), call(C.emp, 'responsables')]);
   let h = `<h2>Configuración</h2><p class="muted">Solo la ven los administradores de la aplicación.</p>
-    <div class="card sec"><h3>Administradores de la aplicación</h3><p class="muted">Ven todas las casas como Contabilidad, importan libros y entran a esta configuración.</p>
+    <div class="card sec" ${S.admin?'':'hidden'}><h3>Administradores corporativos</h3><p class="muted">Ven todas las casas como Contabilidad, importan libros y entran a esta configuración.</p>
       <div class="tw"><table><thead><tr><th>Correo</th><th>Agregado por</th><th>Fecha</th><th></th></tr></thead><tbody>
       ${admins.map(a => `<tr><td><b>${esc(a.email)}</b>${a.email === S.usuario ? ' <span class="pill p-blue">usted</span>' : ''}</td><td class="muted">${esc(a.por)}</td><td class="muted">${esc(a.fecha)}</td>
         <td>${a.fijo ? '<span class="pill p-amber" title="Se cambia en Vercel › Settings › Environment Variables › ADMINISTRADORES">fijo</span>' : (a.email === S.usuario ? '' : `<button class="btn sm aQuitar" data-e="${esc(a.email)}">Quitar</button>`)}</td></tr>`).join('')}
@@ -1639,7 +1662,12 @@ async function verCfg() {
         <td><input class="rDias" value="${esc(r.dias)}" style="min-width:70px" placeholder="FIN"></td><td style="text-align:center"><input type="checkbox" class="rEnv" ${r.enviar ? 'checked' : ''}></td></tr>`).join('')}
       </tbody></table></div>
       <div class="row" style="margin-top:12px;justify-content:flex-end"><button class="btn pri" id="rGuardar">Guardar responsables</button></div></div>`;
+  if (S.admin) {
+    const accesos=await adminCall('accesos');
+    h = `<div class="card sec"><h3>Accesos por unidad</h3><p class="muted">Una fila por correo y unidad. Operativo requiere asignación por área. Denegado revoca el acceso legado de Mayoreo; los administradores corporativos conservan acceso global.</p><div class="tw"><table><thead><tr><th>Correo</th><th>Unidad</th><th>Rol</th></tr></thead><tbody>${accesos.map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(NOMBRES_UNIDAD[a.unidad])}</td><td>${esc(a.rol)}</td></tr>`).join('')}</tbody></table></div><div class="row"><input id="uCorreo" type="email" placeholder="Correo corporativo"><select id="uUnidad">${Object.keys(NOMBRES_UNIDAD).map(u=>`<option value="${u}">${NOMBRES_UNIDAD[u]}</option>`).join('')}</select><select id="uRol"><option value="OPERATIVO">Operativo</option><option value="CONTABILIDAD">Contabilidad</option><option value="ADMIN">Administrador de unidad</option><option value="DENEGADO">Denegado</option></select><button class="btn pri" id="uGuardar">Guardar acceso</button></div></div>`+h;
+  }
   $('#v-cfg').innerHTML = h;
+  if ($('#uGuardar')) $('#uGuardar').onclick=async()=>{try{await adminCall('guardarAcceso',$('#uCorreo').value,$('#uUnidad').value,$('#uRol').value); msg('Acceso guardado.'); verCfg().catch(fallo);}catch(e){fallo(e);}};
   $('#v-cfg').querySelectorAll('[data-ce]').forEach(b => b.onclick = () => { C.emp = b.dataset.ce; verCfg().catch(fallo); });
   $('#aAgregar').onclick = async () => {
     const e = $('#aNuevo').value.trim(); if (!e) return;

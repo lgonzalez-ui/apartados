@@ -73,21 +73,24 @@ export async function contexto(q: Q, empresaId: number, exigirTasas = false): Pr
 }
 
 /* ================================================================ permisos */
-export interface Acceso { email: string; conta: boolean; areas: string[] }
+export interface Acceso { email: string; conta: boolean; areas: string[]; adminUnidad?: boolean; unidad?: string; preparada?: boolean }
 import { esAdministrador } from './admins';
+import { permisoUnidad } from './unidades';
 export { esAdministrador };
 
 export async function acceso(q: Q, empresaId: number, email: string): Promise<Acceso> {
   email = email.toLowerCase();
+  const p = await permisoUnidad(q, empresaId, email);
+  if (p.rol === 'DENEGADO') return { email, conta:false, areas:[], unidad:p.unidad, preparada:p.preparada };
   const [c] = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'CORREOS_CONTABILIDAD'", [empresaId]);
-  const conta = (await esAdministrador(q, email)) || listaCorreos(c?.valor).indexOf(email) >= 0;
+  const conta = ['CORPORATIVO','ADMIN','CONTABILIDAD'].includes(p.rol) || (p.rol === 'LEGADO' && listaCorreos(c?.valor).indexOf(email) >= 0);
   const resp = await q('SELECT area, correos, usuarios FROM responsables WHERE empresa_id = $1', [empresaId]);
   const mias = resp.filter(r => listaCorreos(r.usuarios).concat(listaCorreos(r.correos)).indexOf(email) >= 0).map(r => r.area);
   const conCat = (await q('SELECT DISTINCT UPPER(TRIM(area)) AS area FROM catalogo WHERE empresa_id = $1', [empresaId])).map(r => r.area);
   const [oc] = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'AREAS_OCULTAS'", [empresaId]);
   const ocultas = String(oc?.valor || '').toUpperCase().split(/[,;]+/).map(x => x.trim()).filter(Boolean);
   const visibles = AREAS.filter(t => (!t.opcional || conCat.indexOf(t.area) >= 0) && ocultas.indexOf(t.area) < 0).map(t => t.area);
-  return { email, conta, areas: conta ? visibles : visibles.filter(a => mias.indexOf(a) >= 0) };
+  return { email, conta, areas: conta ? visibles : visibles.filter(a => mias.indexOf(a) >= 0), adminUnidad: ['CORPORATIVO','ADMIN'].includes(p.rol), unidad:p.unidad, preparada:p.preparada };
 }
 export function exigirConta(a: Acceso) { if (!a.conta) throw new Error('Esta acción es solo para Contabilidad.'); }
 export function exigirArea(a: Acceso, area: string) { if (!a.conta && a.areas.indexOf(area) < 0) throw new Error('No tiene acceso al área ' + area + '.'); }
@@ -95,10 +98,10 @@ export function exigirArea(a: Acceso, area: string) { if (!a.conta && a.areas.in
 /** Casas en las que el usuario puede trabajar. */
 export async function misEmpresas(q: Q, email: string) {
   const es = await q('SELECT id, codigo FROM empresas WHERE activo ORDER BY id');
-  const out: { empresa: string; conta: boolean; areas: string[] }[] = [];
+  const out: { empresa: string; conta: boolean; areas: string[]; unidad?: string; preparada?: boolean; adminUnidad?: boolean }[] = [];
   for (const e of es) {
     const a = await acceso(q, e.id, email);
-    if (a.conta || a.areas.length) out.push({ empresa: e.codigo, conta: a.conta, areas: a.areas });
+    if (a.conta || a.areas.length) out.push({ empresa: e.codigo, conta: a.conta, areas: a.areas, unidad:a.unidad, preparada:a.preparada, adminUnidad:a.adminUnidad });
   }
   return out;
 }

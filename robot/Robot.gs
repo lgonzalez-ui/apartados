@@ -49,7 +49,7 @@ function enviarCorreos() {
         var bytes = Utilities.base64Decode(a.base64 || '');
         adjuntos.push(Utilities.newBlob(bytes, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', a.nombre || 'CARGADOR_PRISMA.xlsx'));
       });
-      GmailApp.sendEmail(c.para, c.asunto, 'Este correo requiere un lector con HTML.', { htmlBody: c.html, attachments: adjuntos, name: 'Apartados contables' });
+      GmailApp.sendEmail(c.para, c.asunto, 'Este correo requiere un lector con HTML.', { htmlBody: c.html, attachments: adjuntos, name: 'Apartados Global' });
       // Recupera el ID real del mensaje en Enviados para vincular evidencia Gmail al registro.
       var messageId = '';
       try {

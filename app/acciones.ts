@@ -13,6 +13,7 @@ import * as P from '@/lib/provision';
 import * as R from '@/lib/recuperacion';
 import * as X from '@/lib/reexpresar';
 import * as M from '@/lib/modificar';
+import { exigirAdminUnidad, guardarAcceso } from '@/lib/unidades';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -75,22 +76,24 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
   // Configuración de la casa (solo administradores)
-  parametros: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerParametros(q, id); } },
-  guardarParametros: { tx: true, fn: async (q, id, a, [v]) => { await A.exigirAdmin(q, a.email); return A.guardarParametros(q, id, a.email, v); } },
-  responsables: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerResponsables(q, id); } },
-  guardarResponsables: { tx: true, fn: async (q, id, a, [filas]) => { await A.exigirAdmin(q, a.email); return A.guardarResponsables(q, id, a.email, filas); } }
+  parametros: { fn: async (q, id, a) => { await exigirAdminUnidad(q, id, a.email); return A.leerParametros(q, id); } },
+  guardarParametros: { tx: true, fn: async (q, id, a, [v]) => { await exigirAdminUnidad(q, id, a.email); return A.guardarParametros(q, id, a.email, v); } },
+  responsables: { fn: async (q, id, a) => { await exigirAdminUnidad(q, id, a.email); return A.leerResponsables(q, id); } },
+  guardarResponsables: { tx: true, fn: async (q, id, a, [filas]) => { await exigirAdminUnidad(q, id, a.email); return A.guardarResponsables(q, id, a.email, filas); } }
 };
 
 export async function rpc(empresa: string, op: string, args: any[] = []): Promise<Resp> {
   try {
     const o = OPS[op];
-    if (!o) throw new Error('Operación no permitida: ' + op);
+    if (!Object.prototype.hasOwnProperty.call(OPS,op) || !o) throw new Error('Operación no permitida: ' + op);
     const email = await usuarioActual();
     const d = await db();
     const e = await S.empresaPorCodigo(d.q, empresa);
     const correr = async (q: Q) => {
       const a = await S.acceso(q, e.id, email);
       if (!a.conta && !a.areas.length) throw new Error('No tiene acceso a ' + e.codigo + '.');
+      if (a.preparada === false && !['parametros','guardarParametros','responsables','guardarResponsables'].includes(op)) throw new Error('Unidad pendiente de parametrización.');
+      if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);
     };
     const r = o.tx ? await d.tx(correr) : await correr(d.q);
@@ -119,7 +122,9 @@ export async function adminRpc(op: string, args: any[] = []): Promise<Resp> {
     const d = await db();
     await A.exigirAdmin(d.q, email);
     let r: any;
-    if (op === 'listar') r = await A.listaAdmins(d.q);
+    if (op === 'accesos') r = await d.q('SELECT * FROM accesos_unidad ORDER BY email,unidad');
+    else if (op === 'guardarAcceso') r = await d.tx(q => guardarAcceso(q,email,args[0],args[1],args[2]));
+    else if (op === 'listar') r = await A.listaAdmins(d.q);
     else if (op === 'agregar') r = await d.tx(q => A.agregarAdmin(q, email, args[0]));
     else if (op === 'quitar') r = await d.tx(q => A.quitarAdmin(q, email, args[0]));
     else throw new Error('Operación no permitida: ' + op);

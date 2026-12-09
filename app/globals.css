@@ -397,3 +397,7 @@ td.td-ref { white-space: nowrap; font-size: 13px; color: var(--gray-700); }
   .app.plegado #nav button { width: 48px; height: 48px; min-height: 48px; }
   .app.plegado #nav button .nav-icon { width: 36px; height: 36px; flex-basis: 36px; }
 }
+
+.unidad-switch{margin:8px 0;width:100%;font-size:13px}.unidad-logos{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;min-height:72px}.unidad-logos img{width:95px;max-height:44px;object-fit:contain}.casas-grid .casa-card{min-height:145px}.logos-entrar{flex-wrap:wrap}.app.plegado .unidad-switch{font-size:10px;white-space:normal;padding:4px}
+
+.logos-entrar img{max-width:100%;object-fit:contain}.casa-logo{max-width:100%;object-fit:contain}

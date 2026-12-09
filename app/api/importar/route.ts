@@ -1,7 +1,7 @@
 /** Importa el libro de una casa (.xlsx descargado de Google Sheets). Solo administradores o Contabilidad de esa casa. */
 import { db } from '@/lib/db';
 import { usuarioActual } from '@/lib/auth';
-import { importarLibro, leerXlsx } from '@/lib/importar';
+import { importarLibro, leerXlsx, empresaLibro } from '@/lib/importar';
 import * as S from '@/lib/servicio';
 
 export const runtime = 'nodejs';
@@ -16,8 +16,9 @@ export async function POST(req: Request) {
     const movimientos = form.get('movimientos') === 'si', agregar = form.get('modo') === 'agregar';
     const libro = await leerXlsx(await (f as File).arrayBuffer());
     const d = await db();
-    const cfg = (libro.CONFIG || []).find(r => String(r[0] || '').trim().toUpperCase() === 'EMPRESA');
-    const empresa = String(cfg?.[1] || '').trim().toUpperCase();
+    const empresa = empresaLibro(libro);
+    const destino = String(form.get('destino') || '').trim().toUpperCase();
+    if (destino && destino !== empresa) throw new Error('La empresa del archivo no coincide con el destino seleccionado.');
     if (!empresa) throw new Error('El archivo no tiene la hoja CONFIG con la EMPRESA.');
     const [e] = await d.q('SELECT id FROM empresas WHERE codigo = $1', [empresa]);
     if (!(await S.esAdministrador(d.q, email))) {
