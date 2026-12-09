@@ -1767,8 +1767,6 @@ if ($('#hAyuda')) $('#hAyuda').onclick = async () => {
   if (vista === 'ayuda') { verAyuda().catch(fallo); return; }
   ir('ayuda');
 };
-})();
-
 /* V58.3: administración corporativa de accesos existentes */
 async function verRoles() {
   const v = $('#v-roles');
@@ -1788,3 +1786,4 @@ async function verRoles() {
   $('#raArchivo').onchange=async()=>{pendientes=[];$('#raImportar').disabled=true;try{const f=$('#raArchivo').files[0];if(!f)return;await cargarXlsxLib();const X=window.XLSX,w=X.read(await f.arrayBuffer()),rows=X.utils.sheet_to_json(w.Sheets[w.SheetNames[0]],{header:1,defval:''});if(JSON.stringify(rows.shift()?.slice(0,3))!==JSON.stringify(['Correo','Unidad','Rol']))throw Error('Encabezados esperados: Correo, Unidad, Rol.');const vistos=new Set();for(const [i,r] of rows.entries()){if(!r.some(Boolean))continue;const [email,unidad,rol]=r.slice(0,3).map(x=>String(x).trim());const k=email.toLowerCase()+'|'+unidad;if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!unidades.includes(unidad)||!roles.includes(rol)||vistos.has(k))throw Error('Fila inválida o duplicada: '+(i+2));vistos.add(k);pendientes.push({email,unidad,rol});}if(!pendientes.length||pendientes.length>2000)throw Error('Importe entre 1 y 2000 filas.');$('#raPrevia').innerHTML=`<p>${pendientes.length} accesos válidos.</p><div class="tw"><table><tbody>${pendientes.map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(a.unidad)}</td><td>${esc(a.rol)}</td><td>${datos.some(d=>d.email===a.email.toLowerCase()&&d.unidad===a.unidad)?'Actualizar':'Nuevo'}</td></tr>`).join('')}</tbody></table></div>`;$('#raImportar').disabled=false;}catch(e){$('#raPrevia').textContent=e.message;}};
   $('#raImportar').onclick=async()=>{if(!confirm('¿Aplicar '+pendientes.length+' accesos?'))return;$('#raImportar').disabled=true;try{await adminCall('cargaAccesos',pendientes);await verRoles();msg('Accesos importados.');}catch(e){fallo(e);$('#raImportar').disabled=false;}};
 }
+})();
