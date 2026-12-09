@@ -864,7 +864,7 @@ async function verCarg() {
       <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${(a.tipo === 'LIBERACION' || a.tipo === 'RECUPERACION' || a.tipo === 'AJUSTE') && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
     </tbody></table></div>`;
   $('#v-carg').querySelectorAll('[data-anul]').forEach(b => b.onclick = async () => {
-    const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
+    const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL y pulse Aceptar:`, '');
     if (ref === null) return;
     try { const r = await call(b.dataset.anemp, 'anularCargador', +b.dataset.anul, ref); msg(r.mensaje); await verCarg(); } catch (x) { fallo(x); }
   });
@@ -1340,7 +1340,7 @@ async function verProv() {
   const casa = S.emp && empsConta().indexOf(S.emp) >= 0 ? S.emp : '';
   if (!casa) { v.innerHTML = '<div class="card empty">Elija una casa en el selector «Casa» de la izquierda para ver su provisión semanal.</div>'; return; }
   PV.datos = await call(casa, 'provision', PV.semana || 0); PV.semana = PV.datos.semana; PV.casa = casa;
-  PV.montos = {}; PV.datos.filas.forEach(f => { PV.montos[f.codigo] = f.registrado !== null ? f.registrado : f.sugerido; });
+  PV.tasas = { tasaCorp: PV.datos.tasaCorp, tasaBcv: PV.datos.tasaBcv }; PV.asiento = PV.datos.asiento; PV.montos = {}; PV.datos.filas.forEach(f => { PV.montos[f.codigo] = f.registrado !== null ? f.registrado : f.sugerido; });
   pintarProv();
 }
 function pintarProv() {
@@ -1351,23 +1351,27 @@ function pintarProv() {
   const tot = totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0);
   const montoGrupo = () => totProv(filasGrupo, reg ? f => Number(f.registrado) || 0 : f => Number(PV.montos[f.codigo]) || 0);
   v.innerHTML = `<div class="sec"><h2>${tag(PV.casa)} Provisión semanal · ${esc(d.per)}</h2>
-    <p class="muted">Cada rubro se provisiona en su moneda (Bs o $). El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
+    <p class="muted">Cada rubro conserva su moneda base y genera ambas monedas. El monto sugerido es el ${Math.round(d.pct * 100)} % acumulado del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
     <div class="row tabs-area">${d.semanas.map(x => `<button class="${x.semana === d.semana ? 'on' : ''}" data-sem="${x.semana}">Semana ${x.semana}${x.registrada ? (x.anulado ? ' · anulada' : x.asientoId ? ' · cargador' : ' · registrada') : ''}</button>`).join('')}</div>
+    ${!reg ? `<div class="card"><b>Datos contables de la semana</b><div class="row"><label>Tasa corporativa <input id="pvCorp" value="${esc(PV.tasas.tasaCorp)}"></label><label>Tasa BCV <input id="pvBcv" value="${esc(PV.tasas.tasaBcv)}"></label><label>N.º asiento SFL <input id="pvAsiento" value="${esc(PV.asiento)}"></label></div></div>` : `<p class="muted">Tasas originales: Corporativa ${esc(sem.tasaCorp ?? 'No registrada')} · BCV ${esc(sem.tasaBcv ?? 'No registrada')} · ${sem.confirmado ? 'Contabilizado en SFL' : 'Sin confirmación'} ${sem.anulado ? ' · Anulación: '+esc(sem.anuladoEn) : ''}</p>`}
+    ${!reg && d.semanas.some(x=>x.semana<d.semana && x.registrada && !x.anulado && !x.reversada) ? '<div class="msg info">Atención: hay provisiones anteriores pendientes de anular en SFL.</div>' : ''}
     <div class="row tabs-area">${grupos.map(g => `<button class="${g.id === PV.grupo ? 'on' : ''}" data-pv-grupo="${g.id}">${g.nombre} <span class="muted">(${d.filas.filter(f => f.grupo === g.id).length})</span></button>`).join('')}</div>
     ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · ${montoMon(sem.totalUSD, sem.totalVES)} · por ${esc(sem.por)}${sem.anulado ? ' · <b>anulado en SFL</b>' + (sem.anulacionRef ? ' (' + esc(sem.anulacionRef) + ')' : '') + ' por ' + esc(sem.anuladoPor) : sem.asientoId ? ' · <b>pendiente por anular en SFL</b>' : ''}</div>` : ''}
     ${d.conReverso && (d.reversoPendiente || d.reversoPendienteVES) ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: ${montoMon(d.reversoPendiente, d.reversoPendienteVES)}</div>` : ''}
-    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th>Moneda</th><th class="num">Apartado ${esc(d.perAnt)}</th><th class="num">Semana ${d.semana}</th><th class="num">Acumulado registrado</th><th>Semanas</th></tr></thead><tbody>
+    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th>Moneda</th><th class="num">Apartado ${esc(d.perAnt)}</th><th class="num">Semana ${d.semana}</th><th class="num">Saldo vigente registrado</th><th>Semanas</th></tr></thead><tbody>
     ${filasGrupo.map(f => `<tr><td><b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td>${f.moneda === 'VES' ? 'Bs' : '$'}</td><td class="num">${fmt(f.base)}</td>
       <td class="num">${reg ? fmt(f.registrado || 0) : `<input class="monto" inputmode="decimal" data-pv="${esc(f.codigo)}" value="${fmt(PV.montos[f.codigo] || 0, 2)}">`}</td>
       <td class="num">${fmt(f.acumulado)}</td><td>${f.semanas.map(n => 'S' + n).join(', ') || '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No hay rubros con provisión semanal. Se toman solos los de la cuenta 7.1.3.41.1.900; para otros, marque «Provisión semanal» en Distribuciones › Apartados y su reparto.</td></tr>'}
     </tbody><tfoot><tr><th colspan="4">${filasGrupo.length} rubros · total general ${tot}</th><th class="num" id="pvTot">${montoGrupo()}</th><th></th><th></th></tr></tfoot></table></div>
     <div class="row" style="margin-top:14px">
-      <button class="btn" id="bPvLin">Ver líneas para SFL</button>
+      <button class="btn" id="bPvLin">Ver líneas para SFL</button>${reg && sem.asientoId && !sem.anulado && !sem.confirmado && !sem.reversada ? '<button class="btn" id="bPvConf">Confirmar contabilización SFL</button>' : ''}
       ${reg ? (sem.asientoId && !sem.anulado ? '<button class="btn pri" id="bPvAnu">Anulado en SFL</button>' : sem.reversada ? '' : '<button class="btn" id="bPvDes">Volver a generar esta semana</button>') : '<button class="btn pri" id="bPvCar">Generar cargador SFL</button>'}
       <span style="flex:1"></span><button class="btn" id="bPvMail" title="Envía ahora a Contabilidad el correo de la semana (el robot lo envía solo los lunes)">Enviar correo de la semana</button></div></div>`;
   v.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { PV.semana = +b.dataset.sem; verProv().catch(fallo); });
   v.querySelectorAll('[data-pv-grupo]').forEach(b => b.onclick = () => { PV.grupo = b.dataset.pvGrupo; pintarProv(); });
   v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = montoGrupo(); });
+  if ($('#pvCorp')) { $('#pvCorp').oninput = e => PV.tasas.tasaCorp = parseNum(e.target.value); $('#pvBcv').oninput = e => PV.tasas.tasaBcv = parseNum(e.target.value); $('#pvAsiento').oninput = e => PV.asiento = e.target.value; }
+  if ($('#bPvConf')) $('#bPvConf').onclick = async () => { if (!confirm('¿Confirma que el asiento fue contabilizado en SFL?')) return; try { PV.datos = await call(PV.casa, 'confirmarProvision', d.semana); pintarProv(); } catch(x) { fallo(x); } };
   $('#bPvLin').onclick = () => lineasProv().catch(fallo);
   if ($('#bPvReg')) $('#bPvReg').onclick = async () => {
     const n = prompt(`Número de asiento que le dio SFL a la provisión de la semana ${d.semana} (${totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0)}):`);
@@ -1376,11 +1380,11 @@ function pintarProv() {
   };
   if ($('#bPvCar')) $('#bPvCar').onclick = async () => {
     const t = totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0);
-    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por ${t}? Usará el próximo número de asiento.`)) return;
-    try { PV.datos = await call(PV.casa, 'cargadorProvision', d.semana, PV.montos); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
+    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por ${t}? Usará el número ${PV.asiento}.`)) return;
+    try { PV.datos = await call(PV.casa, 'cargadorProvision', d.semana, PV.montos, PV.asiento, PV.tasas); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
   };
   if ($('#bPvAnu')) $('#bPvAnu').onclick = async () => {
-    const r = prompt(`¿Ya anuló en SFL el asiento ${sem.asiento} (provisión semana ${d.semana})?\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
+    const r = prompt(`¿Ya anuló en SFL el asiento ${sem.asiento} (provisión semana ${d.semana})?\nEscriba el N° o referencia de la anulación en SFL y pulse Aceptar:`, '');
     if (r === null) return;
     try { PV.datos = await call(PV.casa, 'anularProvision', d.semana, r); pintarProv(); msg('Semana ' + d.semana + ' marcada como anulada en SFL.'); } catch (x) { fallo(x); }
   };
@@ -1393,13 +1397,13 @@ function pintarProv() {
 async function lineasProv() {
   const d = PV.datos, sem = d.semanas.find(x => x.semana === d.semana);
   const montos = sem && sem.registrada ? Object.fromEntries(d.filas.filter(f => f.registrado).map(f => [f.codigo, f.registrado])) : PV.montos;
-  const r = await call(PV.casa, 'lineasProvision', d.semana, montos);
+  const r = await call(PV.casa, 'lineasProvision', d.semana, montos, PV.tasas);
   const filas = r.items.flatMap(x => x.lineas.map(l => ({ ...l, rubro: x.codigo })));
   const hayU = filas.some(l => l.dUSD || l.cUSD), hayV = filas.some(l => l.dVES || l.cVES);
   const dU = sum(filas, l => l.dUSD), cU = sum(filas, l => l.cUSD), dV = sum(filas, l => l.dVES), cV = sum(filas, l => l.cVES);
   const cuadra = Math.abs(dU - cU) < 0.005 && Math.abs(dV - cV) < 0.005;
   modal(`<h2>Líneas para SFL · semana ${d.semana} · ${esc(d.per)}</h2>
-    <p class="muted">Cada rubro va en su moneda (Bs o $), con 0 en la otra. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
+    <p class="muted">Cada rubro se convierte a ambas monedas según su tasa. Los registros históricos conservan sus líneas originales. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
     ${r.errores.length ? `<div class="msg err">${r.errores.map(esc).join('<br>')}</div>` : ''}
     <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta</th><th>Centro de costo</th><th>NIT</th>${hayU ? '<th class="num">Débito $</th><th class="num">Crédito $</th>' : ''}${hayV ? '<th class="num">Débito Bs</th><th class="num">Crédito Bs</th>' : ''}<th>Referencia</th></tr></thead><tbody>
     ${filas.map(l => `<tr><td>${esc(l.rubro)}</td><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td>${esc(l.nit)}</td>${hayU ? `<td class="num">${l.dUSD ? fmt(l.dUSD) : ''}</td><td class="num">${l.cUSD ? fmt(l.cUSD) : ''}</td>` : ''}${hayV ? `<td class="num">${l.dVES ? fmt(l.dVES) : ''}</td><td class="num">${l.cVES ? fmt(l.cVES) : ''}</td>` : ''}<td>${esc(l.ref)}</td></tr>`).join('')}

@@ -375,3 +375,9 @@ CREATE TABLE IF NOT EXISTS reservas_prisma_envios (
   creado_en timestamptz NOT NULL DEFAULT now(),
   UNIQUE (empresa_id, asiento_origen, fecha)
 );
+
+-- V57: tasas históricas y confirmación SFL
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_corp numeric;
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_bcv numeric;
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_en timestamptz;
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_por text;

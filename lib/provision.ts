@@ -1,8 +1,8 @@
 /**
  * Provisión semanal (por exigencia de Gerencia) de rubros como sistemas (7.1.3.41.1.900).
- *  - Cada rubro se provisiona en SU moneda del catálogo (VES = bolívares, USD = dólares). Cada semana = 25 % del
+ *  - Cada rubro se provisiona en SU moneda del catálogo (VES = bolívares, USD = dólares). Cada semana = 25 % acumulado por semana del
  *    apartado del mes anterior de ese rubro, en esa misma moneda (se puede cambiar el monto).
- *  - Las líneas llevan solo la moneda del rubro y un 0 en la otra, para que el reverso del apartado cierre exacto.
+ *  - Las líneas llevan ambas monedas, con la tasa semanal según catálogo.
  *  - Cada semana la app genera su CARGADOR SFL (con la misma fuente y referencia del apartado, para que se unifiquen).
  *  - Antes del apartado final, Contabilidad anula esos asientos en SFL (proceso de anulación del sistema)
  *    y los marca «anulado en SFL» aquí; la vista previa del apartado avisa si falta alguno.
@@ -59,9 +59,15 @@ async function pesos(q: Q, ctx: Ctx, it: Fila, codigo: string): Promise<{ cc: st
 export async function lineasProvision(q: Q, ctx: Ctx, it: Fila, codigo: string, monto: number, semana: number): Promise<Linea[]> {
   const esVes = monedaDe(it) === 'VES';
   const ps = await pesos(q, ctx, it, codigo);
-  const montos = repartir(monto, ps.map(p => p.pct), 2);
+  const tipo = String(it['Tasa'] || (esVes ? 'CORPORATIVA' : 'BCV')).trim().toUpperCase();
+  if (!['BCV','CORPORATIVA'].includes(tipo)) throw new Error('Tipo de tasa inválido.');
+  const tasa = tipo === 'BCV' ? ctx.tasaBcv : ctx.tasaCorp;
+  if (!Number.isFinite(tasa) || tasa <= 0) throw new Error('Falta tasa ' + tipo);
+  const usd = esVes ? redondear(monto / tasa, 2) : monto;
+  const ves = esVes ? monto : redondear(monto * tasa, 2);
+  const us = repartir(usd, ps.map(p => p.pct), 2), vs = repartir(ves, ps.map(p => p.pct), 2);
   // Mismos textos que el apartado del mes (fuente «APARTADO NOV.26» y la referencia del catálogo) para que SFL las unifique.
-  const subs = sustituciones(ctx, esVes ? 0 : monto, esVes ? monto : 0);
+  const subs = sustituciones(ctx, usd, ves);
   subs.NIT = String(it['NIT'] || '').trim();
   subs.PROVEEDOR = String(ctx.terceros[subs.NIT] || '').replace(/[.,]+\s*$/, '').trim().substring(0, 35);
   const fuente = plantilla(String(it['Tipo'] || '').toUpperCase() === 'INGRESO' ? ctx.cfg.FUENTE_INGRESO : ctx.cfg.FUENTE_GASTO, subs);
@@ -70,8 +76,8 @@ export async function lineasProvision(q: Q, ctx: Ctx, it: Fila, codigo: string, 
   const ref = plantilla(sinMonto, subs).replace(/\s+/g, ' ').trim() || `${codigo} ${ctx.per}`;
   void semana;
   const nit = String(it['NIT'] || '').trim(), cta = String(it['Cuenta gasto/ingreso']).trim(), contra = String(it['Cuenta contrapartida']).trim();
-  const ls: Linea[] = ps.map((p, i) => ({ cc: p.cc, cuenta: cta, desc: codigo, fuente, ref, nit, tasa: 0, dVES: esVes ? montos[i] : 0, dUSD: esVes ? 0 : montos[i], cVES: 0, cUSD: 0 })).filter(l => l.dVES || l.dUSD);
-  ls.push({ cc: ctx.ccContra, cuenta: contra, desc: codigo, fuente, ref, nit, tasa: 0, dVES: 0, dUSD: 0, cVES: esVes ? redondear(monto, 2) : 0, cUSD: esVes ? 0 : redondear(monto, 2) });
+  const ls: Linea[] = ps.map((p, i) => ({ cc: p.cc, cuenta: cta, desc: codigo, fuente, ref, nit, tasa, dVES: vs[i], dUSD: us[i], cVES: 0, cUSD: 0 })).filter(l => l.dVES || l.dUSD);
+  ls.push({ cc: ctx.ccContra, cuenta: contra, desc: codigo, fuente, ref, nit, tasa, dVES: 0, dUSD: 0, cVES: ves, cUSD: usd });
   return ls;
 }
 
@@ -98,28 +104,32 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
     const grupo = area === 'TESORERIA' ? 'TESORERIA' : area === 'FLETES' ? 'FLETES' : area === 'REBATE' ? 'REBATE' : 'FIJO';
     filas.push({
       codigo: cod, moneda: mon, area, grupo, cuenta: String(it['Cuenta gasto/ingreso'] || ''), contra: String(it['Cuenta contrapartida'] || ''), base: redondear(b, 2),
-      sugerido: redondear(b * PCT_SEMANA, 2), registrado: deEsta ? montoDe(deEsta) : null,
-      acumulado: redondear(mias.reduce((s, r) => s + montoDe(r), 0), 2), semanas: mias.map(r => r.semana),
+      sugerido: redondear(b * PCT_SEMANA * semana, 2), registrado: deEsta ? montoDe(deEsta) : null,
+      acumulado: redondear(mias.filter(r => !r.anulado_en && !r.reversada).reduce((s, r) => s + montoDe(r), 0), 2), semanas: mias.map(r => r.semana),
       sinBase: !b
     });
   }
   const semanas = [1, 2, 3, 4].map(n => {
     const rs = reg.filter(r => r.semana === n);
-    return { semana: n, registrada: rs.length > 0, asiento: rs[0]?.asiento_sfl || '', asientoId: rs[0]?.asiento_id ?? null, anulado: !!rs[0]?.anulado_en, anuladoPor: rs[0]?.anulado_por || '', anulacionRef: rs[0]?.anulacion_ref || '', por: rs[0]?.registrada_por || '', total: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalUSD: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalVES: redondear(rs.reduce((s, r) => s + num(r.monto_ves), 0), 2), reversada: rs.length > 0 && rs.every(r => r.reversada) };
+    return { semana: n, registrada: rs.length > 0, asiento: rs[0]?.asiento_sfl || '', asientoId: rs[0]?.asiento_id ?? null, anulado: !!rs[0]?.anulado_en, anuladoEn: rs[0]?.anulado_en ? String(rs[0].anulado_en) : "", confirmado: !!rs[0]?.confirmado_en, tasaCorp: rs[0]?.tasa_corp, tasaBcv: rs[0]?.tasa_bcv, anuladoPor: rs[0]?.anulado_por || '', anulacionRef: rs[0]?.anulacion_ref || '', por: rs[0]?.registrada_por || '', total: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalUSD: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalVES: redondear(rs.reduce((s, r) => s + num(r.monto_ves), 0), 2), reversada: rs.length > 0 && rs.every(r => r.reversada) };
   });
-  return { per: ctx.per, perAnt: ctx.perAnt, semana, pct: PCT_SEMANA, conReverso: esSi(ctx.cfg.PROV_SEM_REVERSO || 'NO'), filas, semanas, reversoPendiente: redondear(reg.filter(r => !r.reversada).reduce((s, r) => s + num(r.monto_usd), 0), 2), reversoPendienteVES: redondear(reg.filter(r => !r.reversada).reduce((s, r) => s + num(r.monto_ves), 0), 2) };
+  return { per: ctx.per, perAnt: ctx.perAnt, semana, pct: PCT_SEMANA * semana, tasaCorp: ctx.tasaCorp, tasaBcv: ctx.tasaBcv, asiento: ctx.cfg.SFL_ASIENTO, conReverso: esSi(ctx.cfg.PROV_SEM_REVERSO || 'NO'), filas, semanas, reversoPendiente: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_usd), 0), 2), reversoPendienteVES: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_ves), 0), 2) };
 }
 
 /** Líneas para transcribir en SFL con los montos indicados (sin guardar). */
-export async function lineasSemana(q: Q, empresaId: number, a: Acceso, semana: number, montos: Record<string, unknown>) {
+export async function lineasSemana(q: Q, empresaId: number, a: Acceso, semana: number, montos: Record<string, unknown>, tasas?: { tasaCorp: number; tasaBcv: number }) {
   exigirConta(a);
   const ctx = await contexto(q, empresaId);
+  if (tasas) { ctx.tasaCorp = Number(tasas.tasaCorp); ctx.tasaBcv = Number(tasas.tasaBcv); if (![ctx.tasaCorp, ctx.tasaBcv].every(t => Number.isFinite(t) && t > 0)) throw new Error("Indique ambas tasas positivas."); }
+  const guardadas = await q('SELECT * FROM provisiones_semanales WHERE empresa_id=$1 AND periodo=$2 AND semana=$3', [empresaId, ctx.per, semana]);
   const out: { codigo: string; moneda: MonedaProv; monto: number; usd: number; ves: number; lineas: Linea[]; error?: string }[] = [];
-  for (const [cod, m] of Object.entries(montos || {})) {
+  if (guardadas.length) {
+    for (const r of guardadas) out.push({ codigo: r.codigo, moneda: r.moneda, monto: num(r.moneda === 'VES' ? r.monto_ves : r.monto_usd), usd: num(r.monto_usd), ves: num(r.monto_ves), lineas: typeof r.lineas === 'string' ? JSON.parse(r.lineas) : r.lineas });
+  } else for (const [cod, m] of Object.entries(montos || {})) {
     const monto = redondear(num(m), 2); if (!(monto > 0)) continue;
-    const it = ctx.cat[cod]; if (!it) continue;
+    const it = ctx.cat[cod]; if (!it || !llevaProvision(it) || !esSi(it["Activo"] ?? "SI")) throw new Error("Rubro no habilitado: " + cod);
     const moneda = monedaDe(it), usd = moneda === 'USD' ? monto : 0, ves = moneda === 'VES' ? monto : 0;
-    try { out.push({ codigo: cod, moneda, monto, usd, ves, lineas: await lineasProvision(q, ctx, it, cod, monto, semana) }); }
+    try { const lineas = await lineasProvision(q, ctx, it, cod, monto, semana); out.push({ codigo: cod, moneda, monto, usd: redondear(lineas.reduce((s,l)=>s+l.dUSD,0),2), ves: redondear(lineas.reduce((s,l)=>s+l.dVES,0),2), lineas }); }
     catch (e: any) { out.push({ codigo: cod, moneda, monto, usd, ves, lineas: [], error: e.message }); }
   }
   const totalUSD = redondear(out.reduce((s, x) => s + x.usd, 0), 2), totalVES = redondear(out.reduce((s, x) => s + x.ves, 0), 2);
@@ -127,28 +137,37 @@ export async function lineasSemana(q: Q, empresaId: number, a: Acceso, semana: n
 }
 
 /** Marca la semana como registrada en SFL (guarda los montos y las líneas exactas, para reversarlas al cierre). */
-export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana: number, montos: Record<string, unknown>, asientoSfl: string, conCargador = false) {
+export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana: number, montos: Record<string, unknown>, asientoSfl: string, conCargador = false, tasas?: { tasaCorp: number; tasaBcv: number }) {
   exigirConta(a);
   semana = Math.round(num(semana));
   if (!(semana >= 1 && semana <= 4)) throw new Error('Semana no válida.');
   asientoSfl = String(asientoSfl || '').trim();
   if (!conCargador && !asientoSfl) throw new Error('Escriba el número de asiento que le dio SFL.');
   const ctx = await contexto(q, empresaId);
+  const S = await import('./servicio');
+  await S.tomarNumero(q, empresaId);
   const [ya] = await q('SELECT COUNT(*)::int n FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3', [empresaId, ctx.per, semana]);
   if (ya.n) throw new Error(`La semana ${semana} de ${ctx.per} ya está registrada. Si hay que corregirla, primero «Deshacer registro».`);
-  const l = await lineasSemana(q, empresaId, a, semana, montos);
+  const l = await lineasSemana(q, empresaId, a, semana, montos, tasas);
   if (l.errores.length) throw new Error('Corrija primero: ' + l.errores.join(' | '));
   if (!l.items.length) throw new Error('No hay montos para registrar.');
   let asientoId: number | null = null, msg = '';
   if (conCargador) {
-    const S = await import('./servicio');
+    if (!asientoSfl) asientoSfl = await S.tomarNumero(q, empresaId);
+    if (asientoSfl) {
+      asientoSfl = asientoSfl.toUpperCase();
+      if (!/\d+$/.test(asientoSfl)) throw new Error('Número SFL inválido.');
+      const dup = await q('SELECT id FROM asientos WHERE empresa_id=$1 AND numero=$2 AND periodo=$3', [empresaId, asientoSfl, ctx.per]);
+      if (dup.length) throw new Error('Número SFL ya utilizado en este mes.');
+      await q("UPDATE config SET valor=$2 WHERE empresa_id=$1 AND clave='SFL_ASIENTO'", [empresaId, asientoSfl]);
+    }
     const c = await S.cargadorProvision(q, ctx, l.items, a.email);
     asientoSfl = c.usados.join(', '); asientoId = c.asientos[0].id;
     msg = `Cargador ${asientoSfl} generado (${c.asientos.reduce((s, x) => s + x.lineas, 0)} líneas, ${textoTotal(l.totalUSD, l.totalVES)}). Descárguelo y súbalo a SFL.`;
   }
   for (const x of l.items) {
-    await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-      [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId]);
+    await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id, tasa_corp, tasa_bcv) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId, tasas?.tasaCorp ?? ctx.tasaCorp, tasas?.tasaBcv ?? ctx.tasaBcv]);
   }
   await bitacora(q, empresaId, a.email, 'PROVISION SEMANAL', `S${semana} ${ctx.per} · ${conCargador ? 'cargador' : 'asiento SFL'} ${asientoSfl} · ${l.items.length} rubros · ${textoTotal(l.totalUSD, l.totalVES)}`);
   return { ...(await provisionSemanal(q, empresaId, a, semana)), mensaje: msg };
@@ -171,8 +190,11 @@ export async function deshacerSemana(q: Q, empresaId: number, a: Acceso, semana:
 export async function anularSemana(q: Q, empresaId: number, a: Acceso, semana: number, ref: string) {
   exigirConta(a);
   const ctx = await contexto(q, empresaId);
+  if (!String(ref || '').trim()) throw new Error('Indique la referencia de anulación.');
   const [r] = await q('SELECT DISTINCT asiento_id, asiento_sfl FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3 AND asiento_id IS NOT NULL', [empresaId, ctx.per, semana]);
   if (!r) throw new Error(`La semana ${semana} no tiene cargador generado.`);
+  const rev = await q("SELECT id FROM provisiones_semanales WHERE asiento_id=$1 AND reversada", [r.asiento_id]);
+  if (rev.length) throw new Error("La provisión ya fue reversada al cierre.");
   await q('UPDATE asientos SET anulado_en = now(), anulado_por = $2, anulacion_ref = $3 WHERE id = $1 AND anulado_en IS NULL', [r.asiento_id, a.email, String(ref || '').trim()]);
   await bitacora(q, empresaId, a.email, 'PROVISION SEMANAL', `Anulado en SFL: S${semana} ${ctx.per} · asiento ${r.asiento_sfl}${ref ? ' · ' + ref : ''}`);
   return provisionSemanal(q, empresaId, a, semana);
@@ -181,14 +203,14 @@ export async function anularSemana(q: Q, empresaId: number, a: Acceso, semana: n
 /** Cargadores de provisión semanal del mes que todavía no se marcaron anulados en SFL. */
 export async function sinAnular(q: Q, ctx: Ctx) {
   const rs = await q(`SELECT p.semana, p.asiento_sfl, SUM(p.monto_usd) usd, SUM(p.monto_ves) ves FROM provisiones_semanales p JOIN asientos s ON s.id = p.asiento_id
-    WHERE p.empresa_id = $1 AND p.periodo = $2 AND s.anulado_en IS NULL GROUP BY p.semana, p.asiento_sfl ORDER BY p.semana`, [ctx.empresaId, ctx.per]);
+    WHERE p.empresa_id = $1 AND p.periodo = $2 AND s.anulado_en IS NULL AND NOT p.reversada GROUP BY p.semana, p.asiento_sfl ORDER BY p.semana`, [ctx.empresaId, ctx.per]);
   return rs.map(r => ({ semana: r.semana, asiento: r.asiento_sfl, usd: redondear(num(r.usd), 2), ves: redondear(num(r.ves), 2) }));
 }
 
 /** Reverso de las provisiones semanales registradas del mes, como "apartados" de solo líneas para el cargador del cierre. */
 export async function reversoDelMes(q: Q, ctx: Ctx): Promise<{ aps: (Apartado & { idRegistro: string })[]; ids: number[]; total: number; totalVES: number }> {
   if (!esSi(ctx.cfg.PROV_SEM_REVERSO || 'NO')) return { aps: [], ids: [], total: 0, totalVES: 0 };
-  const rs = await q('SELECT id, semana, codigo, moneda, monto_usd, monto_ves, lineas FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND NOT reversada ORDER BY codigo, semana', [ctx.empresaId, ctx.per]);
+  const rs = await q('SELECT id, semana, codigo, moneda, monto_usd, monto_ves, lineas FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND NOT reversada AND NOT EXISTS (SELECT 1 FROM asientos s WHERE s.id = provisiones_semanales.asiento_id AND s.anulado_en IS NOT NULL) ORDER BY codigo, semana', [ctx.empresaId, ctx.per]);
   const fuente = `REVERSO PROVISION SEMANAL ${ctx.per}`;
   const aps = rs.map(r => {
     const ls: Linea[] = (typeof r.lineas === 'string' ? JSON.parse(r.lineas) : r.lineas).map((l: Linea) => ({
@@ -213,7 +235,7 @@ export async function correoSemanal(q: Q, empresaId: number, appUrl: string, for
   const para = listaCorreos(ctx.cfg.CORREOS_CONTABILIDAD);
   if (!para.length) return { enviado: false, motivo: 'falta CORREOS_CONTABILIDAD' };
   const tot = textoTotal(redondear(p.filas.filter(x => x.moneda === 'USD').reduce((s, x) => s + x.sugerido, 0), 2), redondear(p.filas.filter(x => x.moneda === 'VES').reduce((s, x) => s + x.sugerido, 0), 2));
-  const html = `<div style="font-family:Arial;font-size:13px"><p>Provisión semanal <b>S${sem}</b> de <b>${ctx.empresa} · ${ctx.per}</b> (25 % del apartado de ${ctx.perAnt}, en la moneda de cada rubro).</p>
+  const html = `<div style="font-family:Arial;font-size:13px"><p>Provisión semanal <b>S${sem}</b> de <b>${ctx.empresa} · ${ctx.per}</b> (${sem * 25} % acumulado del apartado de ${ctx.perAnt}, en la moneda de cada rubro).</p>
     <table cellpadding="5" style="border-collapse:collapse;font-size:12px"><tr style="background:#eee"><th align="left">Rubro</th><th align="left">Cuenta</th><th align="left">Moneda</th><th align="right">Base ${ctx.perAnt}</th><th align="right">Semana</th><th align="right">Acumulado registrado</th></tr>
     ${p.filas.map(x => `<tr><td>${x.codigo}</td><td>${x.cuenta}</td><td>${x.moneda === 'VES' ? 'Bs' : '$'}</td><td align="right">${f2(x.base)}</td><td align="right"><b>${f2(x.sugerido)}</b></td><td align="right">${f2(x.acumulado)}</td></tr>`).join('')}
     <tr><td colspan="4"><b>Total semana</b></td><td align="right" colspan="2"><b>${tot}</b></td></tr></table>
@@ -221,4 +243,12 @@ export async function correoSemanal(q: Q, empresaId: number, appUrl: string, for
   await q('INSERT INTO correos_salida (empresa_id, para, asunto, html) VALUES ($1,$2,$3,$4)', [empresaId, para.join(','), `Provisión semanal S${sem} · ${ctx.empresa} · ${ctx.per} · ${tot}`, html]);
   await q(`INSERT INTO config (empresa_id, clave, valor) VALUES ($1,'PROV_SEM_ULTIMO_CORREO',$2) ON CONFLICT (empresa_id, clave) DO UPDATE SET valor = EXCLUDED.valor`, [empresaId, clave]);
   return { enviado: true, semana: sem };
+}
+
+export async function confirmarSemana(q: Q, empresaId: number, a: Acceso, semana: number) {
+  exigirConta(a); const ctx = await contexto(q, empresaId);
+  const rs = await q(`UPDATE provisiones_semanales p SET confirmado_en=now(), confirmado_por=$4 FROM asientos s WHERE p.asiento_id=s.id AND p.empresa_id=$1 AND p.periodo=$2 AND p.semana=$3 AND s.anulado_en IS NULL AND NOT p.reversada AND p.confirmado_en IS NULL RETURNING p.id`, [empresaId,ctx.per,semana,a.email]);
+  if (!rs.length) throw new Error('No hay cargador pendiente de confirmar.');
+  await bitacora(q,empresaId,a.email,'PROVISION SEMANAL',`Contabilizado en SFL: S${semana} ${ctx.per}`);
+  return provisionSemanal(q,empresaId,a,semana);
 }
