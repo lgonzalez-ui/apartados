@@ -4,6 +4,7 @@ import { usuarioActual } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { acceso, empresaPorCodigo, exigirConta } from '@/lib/servicio';
 import { calcularReservas, infoReservas, type Matrix } from '@/lib/reservas';
+import { calcularMerma } from '@/lib/merma';
 import { listaCorreos } from '@/lib/util';
 
 export const runtime = 'nodejs';
@@ -15,7 +16,7 @@ async function contextoUsuario(empresa: string) {
   const e = await empresaPorCodigo(d.q, empresa);
   const a = await acceso(d.q, e.id, email);
   exigirConta(a);
-  if (a.unidad !== 'MAYOREO' || a.preparada === false) throw new Error('Reservas no parametrizadas para esta unidad.');
+  if (e.codigo !== 'COFERSA' && (a.unidad !== 'MAYOREO' || a.preparada === false)) throw new Error('Reservas no parametrizadas para esta unidad.');
   return { d, e, email };
 }
 
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
     const empresa = String(body.empresa || '').toUpperCase();
     if (!empresa) throw new Error('Seleccione una filial.');
     const { d, e } = await contextoUsuario(empresa);
+    if (e.codigo === 'COFERSA') return NextResponse.json({ok:true,r:await generarMerma(body)});
     const resultado = await calcularReservas(d.q, e.id, {
       balance: (body.balance || []) as Matrix,
       mayor714: (body.mayor714 || []) as Matrix,
@@ -259,4 +261,25 @@ export async function POST(req: NextRequest) {
     console.error('[reservas]', err);
     return NextResponse.json({ ok: false, error: err?.message || String(err) }, { status: 400 });
   }
+}
+
+async function generarMerma(body: any) {
+ const m = calcularMerma(body.balance || [], Number(body.devoluciones));
+ const tasa=Number(body.tasaApartados), fecha=String(body.fecha||''), asiento=String(body.asiento||'').trim(), cc=String(body.cc||'').trim(), ccContra=String(body.ccContra||'').trim();
+ if (!(tasa>0) || !Number.isFinite(tasa)) throw Error('Indique tasa CRC por USD válida.');
+ if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !Number.isFinite(Date.parse(fecha)) || !asiento || !cc || !ccContra) throw Error('Complete fecha, asiento y centros de costo.');
+ const ExcelJS=(await import('exceljs')).default;
+ const wb=new ExcelJS.Workbook(), wa=wb.addWorksheet('Asiento'), wn=wb.addWorksheet('ND');
+ wa.addRow(['Asiento','Paquete','Tipo Asiento','Fecha','Contabilidad']); wa.addRow([asiento,'CG','CG',new Date(fecha+'T00:00:00Z'),'A']); wa.getCell('D2').numFmt='mm-dd-yy'; wa.getRow(1).font={bold:true};
+ wn.addRow(['Asiento','Consecutivo','Nit','Centro De Costo','Cuenta Contable','Fuente','Referencia','Débito Local','Débito Dólar','Crédito Local','Crédito Dólar']); wn.getRow(1).font={bold:true};
+ const local=Math.abs(m.ajuste), usd=Math.round(local/tasa*100)/100, ref='RECU13 MERMA '+fecha.slice(0,7);
+ const lineas=m.ajuste===0?[]:[{cuenta:m.ajuste>0?'5-02-15-01-00':'2-01-06-08-00',cc:m.ajuste>0?cc:ccContra,debV:local,debU:usd,creV:0,creU:0},{cuenta:m.ajuste>0?'2-01-06-08-00':'5-02-15-01-00',cc:m.ajuste>0?ccContra:cc,debV:0,debU:0,creV:local,creU:usd}];
+ lineas.forEach((l,i)=>wn.addRow([asiento,i+1,'ND',l.cc,l.cuenta,'APARTADO RESERVA',ref,l.debV||null,l.debU||null,l.creV||null,l.creU||null]));
+ [14,12,14,18,20,22,42,16,16,16,16].forEach((w,i)=>wn.getColumn(i+1).width=w); for(let c=8;c<=11;c++)wn.getColumn(c).numFmt='#,##0.00';
+ const wr=new ExcelJS.Workbook(), ws=wr.addWorksheet('RESERVA MERMA');
+ ws.mergeCells('A1:D1'); ws.getCell('A1').value='COFERSA · RESERVA POR MERMA'; ws.mergeCells('A2:D2');ws.getCell('A2').value=fecha+' · '+asiento;
+ ws.addRow(['Cuenta','Concepto','Cambio neto CRC','Observación']); m.detalle.forEach(x=>ws.addRow([x.cuenta,x.nombre,x.monto,x.ausente?'No figura: cero':'']));
+ for(const [n,v] of Object.entries({ 'Ventas brutas':m.brutas,'Devoluciones':m.devoluciones,'Descuentos en facturas':m.descuentos,'Otros descuentos':m.otros,'Ventas netas':m.netas,'Reserva 0,5%':m.reserva,'Mercadería dañada':m.danada,'Ajuste':m.ajuste,'Tasa CRC/USD':tasa })) ws.addRow(['',n,v]);
+ [22,42,24,25].forEach((w,i)=>ws.getColumn(i+1).width=w);ws.getColumn(3).numFmt='#,##0.00;[Red](#,##0.00);-'; for(const i of [1,2,3])ws.getRow(i).eachCell(c=>{c.font={bold:true,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF009EE3'}};});ws.views=[{state:'frozen',ySplit:3}];
+ return {...m,fecha,asiento,tasa,lineas,loader:local?Buffer.from(await wb.xlsx.writeBuffer()).toString('base64'):null,report:Buffer.from(await wr.xlsx.writeBuffer()).toString('base64')};
 }
