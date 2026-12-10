@@ -222,6 +222,7 @@ export async function POST(req: NextRequest) {
         const destinatarios = listaCorreos(cfgCorreo?.valor);
         if (destinatarios.length) {
           const monto = Number(resultado.apartadosLegales.servicios.usd || 0);
+          const montoLocal = Number(resultado.apartadosLegales.servicios.ves || 0);
           if (monto <= 0.005) {
             prismaCorreo = { encolado: false, error: 'El cálculo de servicios prestados es cero; no se generó un cargador espejo.' };
           } else {
@@ -236,8 +237,8 @@ export async function POST(req: NextRequest) {
           const mesRef = `SERVICIOS PRESTADOS ${resultado.empresa} ${new Date(`${resultado.fecha}T00:00:00Z`).toLocaleDateString('es-VE',{timeZone:'UTC',month:'long',year:'numeric'}).toUpperCase()}`;
           const cc = '01.01.080.01', nit = resultado.apartadosLegales.servicios.nit || 'ND';
           if (monto > 0.005) {
-            wn.addRow([resultado.asiento, 1, nit, cc, '1.1.3.01.6.901', 'INGRESOS SERVICIOS PRISMA', mesRef, null, monto, null, null]);
-            wn.addRow([resultado.asiento, 2, nit, cc, '6.1.1.20.1.900', 'INGRESOS SERVICIOS PRISMA', mesRef, null, null, null, monto]);
+            wn.addRow([resultado.asiento, 1, nit, cc, '1.1.3.01.6.901', 'INGRESOS SERVICIOS PRISMA', mesRef, montoLocal, monto, null, null]);
+            wn.addRow([resultado.asiento, 2, nit, cc, '6.1.1.20.1.900', 'INGRESOS SERVICIOS PRISMA', mesRef, null, null, montoLocal, monto]);
           }
           [14,12,14,18,20,26,48,16,16,16,16].forEach((w,i)=>wn.getColumn(i+1).width=w);
           const espejoB64 = Buffer.from(await espejo.xlsx.writeBuffer()).toString('base64');
@@ -269,20 +270,21 @@ export async function POST(req: NextRequest) {
 async function generarMerma(body: any) {
  const m = calcularMerma(body.balance || [], Number(body.devoluciones));
  const tasa=Number(body.tasaApartados), fecha=String(body.fecha||''), asiento=String(body.asiento||'').trim(), cc='4-03-00', ccContra='0-00-00';
- if (!(tasa>0) || !Number.isFinite(tasa)) throw Error('Indique tasa CRC por USD válida.');
+ if (!(tasa>0) || !Number.isFinite(tasa)) throw Error('Indique una tasa de cambio del dólar (CRC/USD) válida.');
  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !Number.isFinite(Date.parse(fecha)) || !asiento || !cc || !ccContra) throw Error('Complete fecha, asiento y centros de costo.');
  const ExcelJS=(await import('exceljs')).default;
  const wb=new ExcelJS.Workbook(), wa=wb.addWorksheet('Asiento'), wn=wb.addWorksheet('ND');
  wa.addRow(['Asiento','Paquete','Tipo Asiento','Fecha','Contabilidad']); wa.addRow([asiento,'CG','CG',new Date(fecha+'T00:00:00Z'),'A']); wa.getCell('D2').numFmt='mm-dd-yy'; wa.getRow(1).font={bold:true};
  wn.addRow(['Asiento','Consecutivo','Nit','Centro De Costo','Cuenta Contable','Fuente','Referencia','Débito Local','Débito Dólar','Crédito Local','Crédito Dólar']); wn.getRow(1).font={bold:true};
  const local=Math.abs(m.ajuste), usd=Math.round(local/tasa*100)/100, ref='RECU13 MERMA '+fecha.slice(0,7);
+ if (local>0 && usd===0) throw Error('El ajuste convertido es inferior a un centavo USD.');
  const lineas=m.ajuste===0?[]:[{cuenta:m.ajuste>0?'5-02-15-01-00':'2-01-06-08-00',cc:m.ajuste>0?cc:ccContra,debV:local,debU:usd,creV:0,creU:0},{cuenta:m.ajuste>0?'2-01-06-08-00':'5-02-15-01-00',cc:m.ajuste>0?ccContra:cc,debV:0,debU:0,creV:local,creU:usd}];
- lineas.forEach((l,i)=>wn.addRow([asiento,i+1,'ND',l.cc,l.cuenta,'APARTADO RESERVA',ref,l.debV||null,l.debU||null,l.creV||null,l.creU||null]));
+ lineas.forEach((l,i)=>wn.addRow([asiento,i+1,'ND',l.cc,l.cuenta,'APARTADO RESERVA',ref,null,l.debU||null,null,l.creU||null]));
  [14,12,14,18,20,22,42,16,16,16,16].forEach((w,i)=>wn.getColumn(i+1).width=w); for(let c=8;c<=11;c++)wn.getColumn(c).numFmt='#,##0.00';
  const wr=new ExcelJS.Workbook(), ws=wr.addWorksheet('RESERVA MERMA');
  ws.mergeCells('A1:D1'); ws.getCell('A1').value='COFERSA · RESERVA POR MERMA'; ws.mergeCells('A2:D2');ws.getCell('A2').value=fecha+' · '+asiento;
  ws.addRow(['Cuenta','Concepto','Cambio neto CRC','Observación']); m.detalle.forEach(x=>ws.addRow([x.cuenta,x.nombre,x.monto,x.ausente?'No figura: cero':'']));
- for(const [n,v] of Object.entries({ 'Ventas brutas':m.brutas,'Devoluciones':m.devoluciones,'Descuentos en facturas':m.descuentos,'Otros descuentos':m.otros,'Ventas netas':m.netas,'Reserva 0,5%':m.reserva,'Mercadería dañada':m.danada,'Ajuste':m.ajuste,'Tasa CRC/USD':tasa })) ws.addRow(['',n,v]);
+ for(const [n,v] of Object.entries({ 'Ventas brutas':m.brutas,'Devoluciones':m.devoluciones,'Descuentos en facturas':m.descuentos,'Otros descuentos':m.otros,'Ventas netas':m.netas,'Reserva 0,5%':m.reserva,'Mercadería dañada':m.danada,'Ajuste':m.ajuste,'Tasa CRC/USD':tasa,'Ajuste USD':m.ajuste<0?-usd:usd })) ws.addRow(['',n,v]);
  [22,42,24,25].forEach((w,i)=>ws.getColumn(i+1).width=w);ws.getColumn(3).numFmt='#,##0.00;[Red](#,##0.00);-'; for(const i of [1,2,3])ws.getRow(i).eachCell(c=>{c.font={bold:true,color:{argb:'FFFFFFFF'}};c.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF009EE3'}};});ws.views=[{state:'frozen',ySplit:3}];
  return {...m,fecha,asiento,tasa,lineas,loader:local?Buffer.from(await wb.xlsx.writeBuffer()).toString('base64'):null,report:Buffer.from(await wr.xlsx.writeBuffer()).toString('base64')};
 }

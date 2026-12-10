@@ -157,7 +157,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const serviciosRate = /FEBECA/i.test(ctx.empresa) ? 0.013 : 0.011;
   const ventasMesUsd = ventasU;
   const serviciosUsd = ventasMesUsd * serviciosRate;
-  const serviciosVes = 0; // El cálculo de servicios prestados se determina directamente sobre ventas en USD.
+  const serviciosVes = Math.sign(serviciosUsd) * Math.round(Math.abs(serviciosUsd * tasaBcvDia) * 100) / 100; // Conversión local a BCV del día.
   const may714Cols = esPrisma ? null : mayorColumns(input.mayor714, true);
   const may714 = esPrisma ? [] : input.mayor714.slice(may714Cols!.start);
   const deptAccum = new Map<string, Money>();
