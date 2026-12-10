@@ -48,7 +48,8 @@ export async function POST(req: NextRequest) {
       asiento: String(body.asiento || 'CG000000'),
       moneda: body.moneda === 'USD' || body.moneda === 'VES' ? body.moneda : 'AMBAS',
       ejercicio: String(body.ejercicio || ''),
-      tasaApartados: Number(body.tasaApartados)
+      tasaApartados: Number(body.tasaApartados),
+      tasaBcvDia: Number(body.tasaBcvDia)
     });
 
     const ExcelJS = (await import('exceljs')).default;
@@ -202,6 +203,8 @@ export async function POST(req: NextRequest) {
     styleTotalRow(al, legalTotal, 5);
     legalTotal.getCell(4).numFmt = '#,##0.00;[Red](#,##0.00);-'; legalTotal.getCell(5).numFmt = '#,##0.00;[Red](#,##0.00);-';
     al.addRow([]);
+    const bcvRow = al.addRow(['TASA BCV DEL DÍA (Bs/USD)', legal.tasaBcvDia]);
+    bcvRow.getCell(2).numFmt = '#,##0.0000';
     const tasaRow = al.addRow(['TASA DE CONVERSIÓN PATENTE / LOCTI', legal.tasa]);
     tasaRow.height = 21; tasaRow.getCell(1).font = { name: 'Arial', size: 9, bold: true, color: { argb: brand.dark } }; tasaRow.getCell(2).numFmt = '#,##0.0000'; tasaRow.getCell(2).font = { name: 'Arial', size: 9, bold: true, color: { argb: 'FF202A34' } };
     const salesUsdRow = al.addRow(['VENTAS DEL MES USD', legal.servicios.ventasUsd]);
@@ -265,7 +268,7 @@ export async function POST(req: NextRequest) {
 
 async function generarMerma(body: any) {
  const m = calcularMerma(body.balance || [], Number(body.devoluciones));
- const tasa=Number(body.tasaApartados), fecha=String(body.fecha||''), asiento=String(body.asiento||'').trim(), cc=String(body.cc||'').trim(), ccContra=String(body.ccContra||'').trim();
+ const tasa=Number(body.tasaApartados), fecha=String(body.fecha||''), asiento=String(body.asiento||'').trim(), cc='4-03-00', ccContra='0-00-00';
  if (!(tasa>0) || !Number.isFinite(tasa)) throw Error('Indique tasa CRC por USD válida.');
  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !Number.isFinite(Date.parse(fecha)) || !asiento || !cc || !ccContra) throw Error('Complete fecha, asiento y centros de costo.');
  const ExcelJS=(await import('exceljs')).default;
