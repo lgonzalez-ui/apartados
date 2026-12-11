@@ -109,11 +109,17 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
       sinBase: !b
     });
   }
+  const lotes = Array.from(new Set(reg.map(r => JSON.stringify([r.semana, r.asiento_id, r.asiento_sfl])))).map(k => {
+    const [semana, asientoId, asiento] = JSON.parse(k);
+    const rs = reg.filter(r => r.semana === semana && r.asiento_id === asientoId && r.asiento_sfl === asiento);
+    const r = rs[0];
+    return { semana, asientoId, asiento, registroId: r.id, codigos: rs.map(x => x.codigo), anulado: !!r.anulado_en, confirmado: rs.every(x => !!x.confirmado_en), reversada: rs.some(x => x.reversada), totalUSD: redondear(rs.reduce((a,x)=>a+num(x.monto_usd),0),2), totalVES: redondear(rs.reduce((a,x)=>a+num(x.monto_ves),0),2) };
+  });
   const semanas = [1, 2, 3, 4].map(n => {
     const rs = reg.filter(r => r.semana === n);
     return { semana: n, registrada: rs.length > 0, asiento: rs[0]?.asiento_sfl || '', asientoId: rs[0]?.asiento_id ?? null, anulado: !!rs[0]?.anulado_en, anuladoEn: rs[0]?.anulado_en ? String(rs[0].anulado_en) : "", confirmado: !!rs[0]?.confirmado_en, tasaCorp: rs[0]?.tasa_corp, tasaBcv: rs[0]?.tasa_bcv, anuladoPor: rs[0]?.anulado_por || '', anulacionRef: rs[0]?.anulacion_ref || '', por: rs[0]?.registrada_por || '', total: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalUSD: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalVES: redondear(rs.reduce((s, r) => s + num(r.monto_ves), 0), 2), reversada: rs.length > 0 && rs.every(r => r.reversada) };
   });
-  return { per: ctx.per, perAnt: ctx.perAnt, semana, pct: PCT_SEMANA * semana, tasaCorp: ctx.tasaCorp, tasaBcv: ctx.tasaBcv, asiento: ctx.cfg.SFL_ASIENTO, conReverso: esSi(ctx.cfg.PROV_SEM_REVERSO || 'NO'), filas, semanas, reversoPendiente: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_usd), 0), 2), reversoPendienteVES: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_ves), 0), 2) };
+  return { per: ctx.per, perAnt: ctx.perAnt, semana, pct: PCT_SEMANA * semana, tasaCorp: ctx.tasaCorp, tasaBcv: ctx.tasaBcv, asiento: ctx.cfg.SFL_ASIENTO, conReverso: esSi(ctx.cfg.PROV_SEM_REVERSO || 'NO'), filas, semanas, lotes, reversoPendiente: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_usd), 0), 2), reversoPendienteVES: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_ves), 0), 2) };
 }
 
 /** Líneas para transcribir en SFL con los montos indicados (sin guardar). */
@@ -123,10 +129,9 @@ export async function lineasSemana(q: Q, empresaId: number, a: Acceso, semana: n
   if (tasas) { ctx.tasaCorp = Number(tasas.tasaCorp); ctx.tasaBcv = Number(tasas.tasaBcv); if (![ctx.tasaCorp, ctx.tasaBcv].every(t => Number.isFinite(t) && t > 0)) throw new Error("Indique ambas tasas positivas."); }
   const guardadas = await q('SELECT * FROM provisiones_semanales WHERE empresa_id=$1 AND periodo=$2 AND semana=$3', [empresaId, ctx.per, semana]);
   const out: { codigo: string; moneda: MonedaProv; monto: number; usd: number; ves: number; lineas: Linea[]; error?: string }[] = [];
-  if (guardadas.length) {
-    for (const r of guardadas) out.push({ codigo: r.codigo, moneda: r.moneda, monto: num(r.moneda === 'VES' ? r.monto_ves : r.monto_usd), usd: num(r.monto_usd), ves: num(r.monto_ves), lineas: typeof r.lineas === 'string' ? JSON.parse(r.lineas) : r.lineas });
-  } else for (const [cod, m] of Object.entries(montos || {})) {
+  for (const [cod, m] of Object.entries(montos || {})) {
     const monto = redondear(num(m), 2); if (!(monto > 0)) continue;
+    if (guardadas.some(r => r.codigo === cod)) throw new Error('Rubro ya registrado en esta semana: ' + cod);
     const it = ctx.cat[cod]; if (!it || !llevaProvision(it) || !esSi(it["Activo"] ?? "SI")) throw new Error("Rubro no habilitado: " + cod);
     const moneda = monedaDe(it), usd = moneda === 'USD' ? monto : 0, ves = moneda === 'VES' ? monto : 0;
     try { const lineas = await lineasProvision(q, ctx, it, cod, monto, semana); out.push({ codigo: cod, moneda, monto, usd: redondear(lineas.reduce((s,l)=>s+l.dUSD,0),2), ves: redondear(lineas.reduce((s,l)=>s+l.dVES,0),2), lineas }); }
@@ -146,8 +151,6 @@ export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana
   const ctx = await contexto(q, empresaId);
   const S = await import('./servicio');
   await S.tomarNumero(q, empresaId);
-  const [ya] = await q('SELECT COUNT(*)::int n FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3', [empresaId, ctx.per, semana]);
-  if (ya.n) throw new Error(`La semana ${semana} de ${ctx.per} ya está registrada. Si hay que corregirla, primero «Deshacer registro».`);
   const l = await lineasSemana(q, empresaId, a, semana, montos, tasas);
   if (l.errores.length) throw new Error('Corrija primero: ' + l.errores.join(' | '));
   if (!l.items.length) throw new Error('No hay montos para registrar.');
@@ -173,25 +176,33 @@ export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana
   return { ...(await provisionSemanal(q, empresaId, a, semana)), mensaje: msg };
 }
 
-export async function deshacerSemana(q: Q, empresaId: number, a: Acceso, semana: number) {
+export async function deshacerSemana(q: Q, empresaId: number, a: Acceso, semana: number, registroId: number) {
   exigirConta(a);
   const ctx = await contexto(q, empresaId);
+  await (await import('./servicio')).tomarNumero(q, empresaId);
+  const [objetivo] = await q('SELECT asiento_id, asiento_sfl FROM provisiones_semanales WHERE empresa_id=$1 AND periodo=$2 AND semana=$3 AND id=$4', [empresaId,ctx.per,semana,registroId]);
+  if (!objetivo) throw new Error('Seleccione un asiento válido.');
+
   const rs = await q(`SELECT p.reversada, p.asiento_id, p.asiento_sfl, s.anulado_en FROM provisiones_semanales p LEFT JOIN asientos s ON s.id = p.asiento_id
-    WHERE p.empresa_id = $1 AND p.periodo = $2 AND p.semana = $3`, [empresaId, ctx.per, semana]);
+    WHERE p.empresa_id = $1 AND p.periodo = $2 AND p.semana = $3 AND p.asiento_id IS NOT DISTINCT FROM $4 AND p.asiento_sfl=$5`, [empresaId, ctx.per, semana, objetivo.asiento_id, objetivo.asiento_sfl]);
   if (!rs.length) throw new Error('Esa semana no está registrada.');
-  if (rs[0].asiento_id && !rs[0].anulado_en) throw new Error(`Primero anule el asiento ${rs[0].asiento_sfl} en SFL y márquelo «Anulado en SFL»; después puede volver a generar la semana ${semana}.`);
+  if (rs.some(r => r.asiento_id && !r.anulado_en)) throw new Error(`Primero anule el asiento ${rs[0].asiento_sfl} en SFL y márquelo «Anulado en SFL»; después puede volver a generar la semana ${semana}.`);
   if (rs.some(r => r.reversada)) throw new Error('Esa semana ya se reversó en el apartado del mes: no se puede deshacer.');
-  await q('DELETE FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3', [empresaId, ctx.per, semana]);
+  await q('DELETE FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3 AND asiento_id IS NOT DISTINCT FROM $4 AND asiento_sfl=$5', [empresaId, ctx.per, semana, objetivo.asiento_id, objetivo.asiento_sfl]);
   await bitacora(q, empresaId, a.email, 'PROVISION SEMANAL', `Deshizo el registro de S${semana} ${ctx.per}`);
   return provisionSemanal(q, empresaId, a, semana);
 }
 
 /** Marca como anulado en SFL el cargador de una semana (la anulación se hace en SFL; aquí queda el control). */
-export async function anularSemana(q: Q, empresaId: number, a: Acceso, semana: number, ref: string) {
+export async function anularSemana(q: Q, empresaId: number, a: Acceso, semana: number, ref: string, registroId: number) {
   exigirConta(a);
   const ctx = await contexto(q, empresaId);
+  await (await import('./servicio')).tomarNumero(q, empresaId);
+  const [objetivo] = await q('SELECT asiento_id, asiento_sfl FROM provisiones_semanales WHERE empresa_id=$1 AND periodo=$2 AND semana=$3 AND id=$4', [empresaId,ctx.per,semana,registroId]);
+  if (!objetivo) throw new Error('Seleccione un asiento válido.');
+
   if (!String(ref || '').trim()) throw new Error('Indique la referencia de anulación.');
-  const [r] = await q('SELECT DISTINCT asiento_id, asiento_sfl FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3 AND asiento_id IS NOT NULL', [empresaId, ctx.per, semana]);
+  const [r] = await q('SELECT DISTINCT asiento_id, asiento_sfl FROM provisiones_semanales WHERE empresa_id = $1 AND periodo = $2 AND semana = $3 AND asiento_id=$4', [empresaId, ctx.per, semana, objetivo.asiento_id]);
   if (!r) throw new Error(`La semana ${semana} no tiene cargador generado.`);
   const rev = await q("SELECT id FROM provisiones_semanales WHERE asiento_id=$1 AND reversada", [r.asiento_id]);
   if (rev.length) throw new Error("La provisión ya fue reversada al cierre.");
@@ -245,9 +256,13 @@ export async function correoSemanal(q: Q, empresaId: number, appUrl: string, for
   return { enviado: true, semana: sem };
 }
 
-export async function confirmarSemana(q: Q, empresaId: number, a: Acceso, semana: number) {
+export async function confirmarSemana(q: Q, empresaId: number, a: Acceso, semana: number, registroId: number) {
   exigirConta(a); const ctx = await contexto(q, empresaId);
-  const rs = await q(`UPDATE provisiones_semanales p SET confirmado_en=now(), confirmado_por=$4 FROM asientos s WHERE p.asiento_id=s.id AND p.empresa_id=$1 AND p.periodo=$2 AND p.semana=$3 AND s.anulado_en IS NULL AND NOT p.reversada AND p.confirmado_en IS NULL RETURNING p.id`, [empresaId,ctx.per,semana,a.email]);
+  await (await import('./servicio')).tomarNumero(q, empresaId);
+  const [objetivo] = await q('SELECT asiento_id, asiento_sfl FROM provisiones_semanales WHERE empresa_id=$1 AND periodo=$2 AND semana=$3 AND id=$4', [empresaId,ctx.per,semana,registroId]);
+  if (!objetivo) throw new Error('Seleccione un asiento válido.');
+
+  const rs = await q(`UPDATE provisiones_semanales p SET confirmado_en=now(), confirmado_por=$4 FROM asientos s WHERE p.asiento_id=s.id AND p.empresa_id=$1 AND p.periodo=$2 AND p.semana=$3 AND s.anulado_en IS NULL AND NOT p.reversada AND p.confirmado_en IS NULL AND p.asiento_id=$5 RETURNING p.id`, [empresaId,ctx.per,semana,a.email,objetivo.asiento_id]);
   if (!rs.length) throw new Error('No hay cargador pendiente de confirmar.');
   await bitacora(q,empresaId,a.email,'PROVISION SEMANAL',`Contabilizado en SFL: S${semana} ${ctx.per}`);
   return provisionSemanal(q,empresaId,a,semana);
