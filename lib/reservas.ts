@@ -114,7 +114,7 @@ export async function infoReservas(q: Q, empresaId: number) {
   return { empresa: ctx.empresa, periodo: ctx.per, centros: activos.map(c => ({ cc: c.cc, colaboradores: c.colab, descripcion: nombres.get(c.cc) || '', pct: (porCC.get(c.cc) || 0) * 100 })) };
 }
 
-export async function calcularReservas(q: Q, empresaId: number, input: { balance: Matrix; mayor714: Matrix; mayor713?: Matrix | null; fecha: string; asiento: string; moneda: 'USD'|'VES'|'AMBAS'; ejercicio: string; tasaApartados?: number }) {
+export async function calcularReservas(q: Q, empresaId: number, input: { balance: Matrix; mayor714: Matrix; mayor713?: Matrix | null; fecha: string; asiento: string; moneda: 'USD'|'VES'|'AMBAS'; ejercicio: string; tasaApartados?: number; tasaBcvDia?: number }) {
   const ctx = await contexto(q, empresaId);
   if (!input.fecha || !/^\d{4}-\d{2}-\d{2}$/.test(input.fecha) || Number.isNaN(new Date(input.fecha + 'T00:00:00Z').getTime())) throw new Error('Indique una fecha válida para el asiento.');
   if (!String(input.asiento || '').trim()) throw new Error('Indique el número de asiento.');
@@ -123,6 +123,8 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   if (!esPrisma && !input.mayor714?.length) throw new Error('El Mayor analítico 7.1.4 es obligatorio.');
   const tasaApartados = Number(input.tasaApartados);
   if (!(tasaApartados > 0) || !Number.isFinite(tasaApartados)) throw new Error('Indique una tasa válida y mayor que cero para convertir Patente y LOCTI.');
+  const tasaBcvDia = Number(input.tasaBcvDia);
+  if (!(tasaBcvDia > 0) || !Number.isFinite(tasaBcvDia)) throw new Error('Indique una tasa BCV del día válida y mayor que cero.');
   const ccs = esPrisma ? [] : ctx.ccs.filter(c => c.participa && c.colab > 0);
   const totalColab = ccs.reduce((s, c) => s + c.colab, 0);
   if (!esPrisma && !(totalColab > 0)) throw new Error('No hay colaboradores cargados en Distribuciones por centro de costo para esta filial.');
@@ -155,7 +157,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   const serviciosRate = /FEBECA/i.test(ctx.empresa) ? 0.013 : 0.011;
   const ventasMesUsd = ventasU;
   const serviciosUsd = ventasMesUsd * serviciosRate;
-  const serviciosVes = 0; // El cálculo de servicios prestados se determina directamente sobre ventas en USD.
+  const serviciosVes = Math.sign(serviciosUsd) * Math.round(Math.abs(serviciosUsd * tasaBcvDia) * 100) / 100; // Conversión local a BCV del día.
   const may714Cols = esPrisma ? null : mayorColumns(input.mayor714, true);
   const may714 = esPrisma ? [] : input.mayor714.slice(may714Cols!.start);
   const deptAccum = new Map<string, Money>();
@@ -257,7 +259,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
     if (Math.abs(v) < .005 && Math.abs(u) < .005) return;
     const debito = v >= 0 && u >= 0;
     const mixed = v * u < 0;
-    const pushLegal = (cuenta: string, debit: boolean, av: number, au: number) => filas.push({ nombre, cc: ccLegal, cuenta, nit, fuente, referencia, debV: debit ? Math.abs(av) : 0, debU: debit ? Math.abs(au) : 0, creV: debit ? 0 : Math.abs(av), creU: debit ? 0 : Math.abs(au) });
+    const pushLegal = (cuenta: string, debit: boolean, av: number, au: number) => filas.push({ nombre, cc: ['2.1.2.09.2.001', '2.1.2.09.8.900'].includes(cuenta) ? '00.00.000.00' : ccLegal, cuenta, nit, fuente, referencia, debV: debit ? Math.abs(av) : 0, debU: debit ? Math.abs(au) : 0, creV: debit ? 0 : Math.abs(av), creU: debit ? 0 : Math.abs(au) });
     if (mixed) {
       pushLegal(gasto, v >= 0, v, 0); pushLegal(pasivo, v < 0, v, 0);
       pushLegal(gasto, u >= 0, 0, u); pushLegal(pasivo, u < 0, 0, u);
@@ -306,7 +308,7 @@ export async function calcularReservas(q: Q, empresaId: number, input: { balance
   return {
     empresa: ctx.empresa, periodo: ctx.per, ejercicio: input.ejercicio, fecha: input.fecha, asiento: input.asiento, referencia: ref, moneda: input.moneda,
     cabecera: { paquete: 'CG', tipo: 'CG', contabilidad: 'A' },
-    ventas: { ves: ventasV, usd: ventasU }, apartadosLegales: { tasa: tasaApartados, baseV: baseLegalV, patente: { tasa: patenteRate * 100, ves: patenteV, usd: patenteU }, locti: { tasa: 0.5, ves: loctiV, usd: loctiU }, servicios: { tasa: serviciosRate * 100, ventasUsd: ventasMesUsd, ves: serviciosVes, usd: serviciosUsd, nit: nitPrisma } }, bonus, prudBase: { ves: prudBaseV, usd: prudBaseU },
+    ventas: { ves: ventasV, usd: ventasU }, apartadosLegales: { tasa: tasaApartados, tasaBcvDia, baseV: baseLegalV, patente: { tasa: patenteRate * 100, ves: patenteV, usd: patenteU }, locti: { tasa: 0.5, ves: loctiV, usd: loctiU }, servicios: { tasa: serviciosRate * 100, ventasUsd: ventasMesUsd, ves: serviciosVes, usd: serviciosUsd, nit: nitPrisma } }, bonus, prudBase: { ves: prudBaseV, usd: prudBaseU },
     prudencialDetalle: [
       { descripcion: 'VENTAS NETAS (BASE 100%)', ves: ventasV, usd: ventasU },
       { descripcion: 'Gastos 7.1.1.03.1.001', ves: social1V, usd: social1U },
