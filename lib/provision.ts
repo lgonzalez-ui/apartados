@@ -126,7 +126,7 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
       codigo: cod, moneda: mon, area, grupo, cuenta: String(it['Cuenta gasto/ingreso'] || ''), contra: String(it['Cuenta contrapartida'] || ''), base: redondear(b, 2),
       sugerido: redondear(b * PCT_SEMANA * semana, 2), registrado: deEsta ? montoDe(deEsta) : null,
       acumulado: redondear(mias.filter(r => !r.anulado_en && !r.reversada).reduce((s, r) => s + montoDe(r), 0), 2), semanas: mias.map(r => r.semana),
-      hcm: esSeguroHcm(cod, it), hcmBase: esSeguroHcm(cod, it) ? await baseHcm(q, ctx, cod, it) : null,
+      hcm: esSeguroHcm(cod, it), hcmBase: esSeguroHcm(cod, it) ? (mias.filter(r => r.hcm_mensual != null).sort((a,b) => new Date(b.registrada_en).getTime()-new Date(a.registrada_en).getTime())[0]?.hcm_mensual != null ? num(mias.filter(r => r.hcm_mensual != null).sort((a,b) => new Date(b.registrada_en).getTime()-new Date(a.registrada_en).getTime())[0].hcm_mensual) : await baseHcm(q, ctx, cod, it)) : null,
       sinBase: !b
     });
   }
@@ -191,8 +191,8 @@ export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana
     msg = `Cargador ${asientoSfl} generado (${c.asientos.reduce((s, x) => s + x.lineas, 0)} líneas, ${textoTotal(l.totalUSD, l.totalVES)}). Descárguelo y súbalo a SFL.`;
   }
   for (const x of l.items) {
-    await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id, tasa_corp, tasa_bcv) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-      [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId, tasas?.tasaCorp ?? ctx.tasaCorp, tasas?.tasaBcv ?? ctx.tasaBcv]);
+    await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id, tasa_corp, tasa_bcv, hcm_mensual) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId, tasas?.tasaCorp ?? ctx.tasaCorp, tasas?.tasaBcv ?? ctx.tasaBcv, montos[x.codigo] && typeof montos[x.codigo] === 'object' && 'hcmMensual' in (montos[x.codigo] as any) ? Number((montos[x.codigo] as any).hcmMensual) : null]);
   }
   for (const x of l.items) {
     if (!esSeguroHcm(x.codigo, ctx.cat[x.codigo])) continue;
