@@ -39,7 +39,7 @@ export function explicar(ctx: Ctx, it: Fila, nombres: Record<string, string>) {
 }
 
 async function base(q: Q, empresaId: number) {
-  const ctx = await contexto(q, empresaId);
+  const ctx = await contexto(q, empresaId, false, true);
   const ccs = await q('SELECT cc, descripcion, colaboradores, es_logistica, participa FROM centros_costo WHERE empresa_id = $1 ORDER BY orden, cc', [empresaId]);
   const nombres: Record<string, string> = {};
   ccs.forEach(c => { nombres[c.cc] = c.descripcion; });
@@ -191,7 +191,7 @@ const FMT_RIF = /^([JVEGPC]\d{5,10}|ND)$/;   // J402566263, V12345678, E31014563
 
 export async function leerTerceros(q: Q, empresaId: number, a: Acceso) {
   exigirConta(a);
-  const ctx = await contexto(q, empresaId);
+  const ctx = await contexto(q, empresaId, false, true);
   const uso: Record<string, string[]> = {};
   Object.keys(ctx.cat).forEach(c => { const n = limpiarRif(ctx.cat[c]['NIT']); if (n) (uso[n] = uso[n] || []).push(c); });
   const mov = new Set((await q("SELECT DISTINCT l.nit FROM lineas l JOIN apartados a ON a.id = l.apartado_id WHERE a.empresa_id = $1 AND l.nit <> ''", [empresaId])).map(r => limpiarRif(r.nit)));
@@ -227,7 +227,7 @@ export async function eliminarTercero(q: Q, empresaId: number, a: Acceso, nit: s
 
 export async function leerCuentas(q: Q, empresaId: number, a: Acceso) {
   exigirConta(a);
-  const ctx = await contexto(q, empresaId);
+  const ctx = await contexto(q, empresaId, false, true);
   const usoCat: Record<string, string[]> = {};
   Object.keys(ctx.cat).forEach(c => ['Cuenta gasto/ingreso', 'Cuenta contrapartida'].forEach(k => {
     const x = String(ctx.cat[c][k] || '').trim(); if (x) (usoCat[x] = usoCat[x] || []).push(c);
@@ -311,7 +311,7 @@ async function respPorArea(q: Q, empresaId: number) {
 /** Alta rápida desde la pantalla (o desde la plantilla sencilla). */
 export async function crearSimple(q: Q, empresaId: number, a: Acceso, s: Simple) {
   exigirConta(a);
-  const ctx = await contexto(q, empresaId);
+  const ctx = await contexto(q, empresaId, false, true);
   const datos = desdeSimple(ctx, s, await respPorArea(q, empresaId));
   return guardarItem(q, empresaId, a, datos, '');
 }

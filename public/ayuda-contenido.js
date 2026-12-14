@@ -135,8 +135,8 @@ window.AYUDA = [
   /* ============================================================ PROVISIÓN SEMANAL */
   { id: 'provision', grupo: 'Provisión semanal', titulo: 'Provisión semanal', para: 'conta', claves: 'provision semanal semana anular cargador',
     cuerpo: `<ol><li>Menú <b>Provisión semanal</b> → elija la semana.</li>
-<li>Revise los montos sugeridos (un 25 % del apartado del mes anterior, en la moneda de cada rubro: Bs o $) y pulse <b>Generar cargador SFL</b>. Lleva la misma fuente y referencia del apartado.</li>
-<li>Antes del apartado final del mes, <b>anule en SFL</b> los asientos de la provisión y márquelos aquí con <b>Anulado en SFL</b>. La herramienta avisa si alguno falta por anular.</li></ol>` },
+<li>Revise los montos sugeridos (25 %, 50 %, 75 % o 100 % acumulado del apartado anterior, según la semana) y confirme las tasas corporativa y BCV y el número SFL. Pulse <b>Generar cargador SFL</b> y confirme su contabilización después de registrarlo en SFL. Lleva la misma fuente y referencia del apartado.</li>
+<li>Antes de la siguiente provisión o del apartado final, <b>anule en SFL</b> los asientos de la provisión y márquelos aquí con <b>Anulado en SFL</b>. La herramienta avisa si alguno falta por anular.</li></ol>` },
 
   /* ============================================================ RECUPERACIÓN PRISMA */
   { id: 'recup-real', grupo: 'Recuperación PRISMA', titulo: 'Recuperación de gastos reales', para: 'conta', claves: 'prisma recuperacion real facturacion vinculado datos of.01',

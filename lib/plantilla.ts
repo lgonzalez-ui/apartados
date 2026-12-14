@@ -124,7 +124,7 @@ export async function plantillaCasa(q: Q, empresaId: number | null, codigo: stri
     [''],
     ['Importante', true],
     ['• Cada pestaña que traiga el archivo REEMPLAZA esos datos de la casa. Si no quiere tocar una pestaña, elimínela del archivo antes de importar.'],
-    ['• La casa que se actualiza es la que dice EMPRESA en la hoja CONFIG, no la que esté elegida en el portal.'],
+    ['• La EMPRESA en CONFIG debe coincidir con la casa seleccionada cuando exista una selección.'],
     ['• Una casa nueva solo la puede registrar un administrador del portal. Para el logo de la casa nueva, avise al equipo que mantiene el portal.'],
     ['• Las cuentas que use el CATALOGO deben estar en PLAN_CUENTAS, y los centros de costo de DISTRIBUCIONES deben estar en CENTROS_COSTO.'],
     ['• Los apartados ya registrados (vigentes y liberados) no se tocan con esta plantilla.'],

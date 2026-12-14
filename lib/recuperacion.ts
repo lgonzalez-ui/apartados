@@ -141,7 +141,7 @@ async function armar(q: Q, ctxP: Ctx, tipo: Tipo, per: string, filas: FilaData[]
   const P = params(ctxP.cfg); const avisos: string[] = [];
   const ctxs: Record<string, Ctx> = {};
   for (const c of P.casas) {
-    const [e] = await q('SELECT id FROM empresas WHERE codigo = $1', [c.codigo]);
+    const [e] = await q("SELECT id FROM empresas WHERE codigo = $1 AND unidad = 'MAYOREO' AND preparada AND activo", [c.codigo]);
     if (!e) { avisos.push(`La casa ${c.codigo} no existe en la herramienta: no se genera su parte.`); continue; }
     ctxs[c.codigo] = { ...(await contexto(q, e.id)), per };
   }
@@ -254,7 +254,7 @@ async function armarServ(q: Q, ctxP: Ctx, per: string, serv: ServCasa[]): Promis
   const ctxs: Record<string, Ctx> = {};
   const plan: Plan = { prisma: [], casas: [], avisos };
   for (const c of P.casas) {
-    const [e] = await q('SELECT id FROM empresas WHERE codigo = $1', [c.codigo]);
+    const [e] = await q("SELECT id FROM empresas WHERE codigo = $1 AND unidad = 'MAYOREO' AND preparada AND activo", [c.codigo]);
     if (!e) { avisos.push(`La casa ${c.codigo} no existe en la herramienta.`); continue; }
     const cx = ctxs[c.codigo] = { ...(await contexto(q, e.id)), per };
     const s = (serv || []).find(x => String(x.casa).toUpperCase() === c.codigo) || { casa: c.codigo, venta: '' };
@@ -312,14 +312,23 @@ function resumenPlan(plan: Plan) {
 
 async function yaGenerado(q: Q, per: string, tipo: Tipo, P: Params) {
   const cod = tipo === 'REAL' ? ['RECUP PRISMA'] : tipo === 'EST' ? ['RECUP ESTIMADOS PRISMA'] : ['RECUP SERV PRESTADOS', 'RECUP SERV ADMINISTRATIVOS'].concat(P.casas.map(c => 'RECUP SERV ' + c.codigo));
-  const r = await q(`SELECT e.codigo, a.id_registro FROM apartados a JOIN empresas e ON e.id = a.empresa_id WHERE a.periodo = $1 AND a.codigo = ANY($2::text[]) AND a.estado <> 'ANULADO' AND e.codigo = ANY($3::text[])`,
+  const r = await q(`SELECT e.codigo, a.id_registro FROM apartados a JOIN empresas e ON e.id = a.empresa_id WHERE e.unidad = 'MAYOREO' AND a.periodo = $1 AND a.codigo = ANY($2::text[]) AND a.estado <> 'ANULADO' AND e.codigo = ANY($3::text[])`,
     [per, cod, P.casas.map(c => c.codigo)]);
   return r.map(x => x.codigo + ' ' + x.id_registro);
 }
 
 /** Estado del módulo para un mes: parámetros, lo ya generado y los cargadores. */
+async function validarCasasRecup(q: Q, id: number, a: Acceso) {
+  const ctx = await contexto(q,id);
+  if (ctx.empresa !== 'PRISMA') throw new Error('Solo PRISMA.');
+  for (const c of params(ctx.cfg).casas) {
+    const [e] = await q("SELECT id FROM empresas WHERE codigo=$1 AND unidad='MAYOREO' AND preparada AND activo",[c.codigo]);
+    if (e && !(await acceso(q,e.id,a.email)).conta) throw new Error('Sin acceso de Contabilidad a '+c.codigo);
+  }
+}
 export async function datos(q: Q, empresaId: number, a: Acceso, per?: string) {
   exigirConta(a);
+  await validarCasasRecup(q, empresaId, a);
   const ctx = await contexto(q, empresaId);
   // Deja los parámetros en la configuración de PRISMA (así se ven y se cambian en Configuración).
   for (const [k, v] of Object.entries(DEF_RECUP)) await q('INSERT INTO config (empresa_id, clave, valor) VALUES ($1,$2,$3) ON CONFLICT (empresa_id, clave) DO NOTHING', [empresaId, k, v]);
@@ -327,12 +336,13 @@ export async function datos(q: Q, empresaId: number, a: Acceso, per?: string) {
   per = per || ctx.per;
   const gen = await q(`SELECT e.codigo AS casa, a.codigo, a.id_registro, a.referencia, a.estado, a.total_usd, s.id AS asiento_id, s.numero, s.anulado_en FROM apartados a
     JOIN empresas e ON e.id = a.empresa_id LEFT JOIN asientos s ON s.id = a.asiento_id
-    WHERE a.periodo = $1 AND (a.codigo LIKE 'RECUP %') AND e.codigo = ANY($2::text[]) ORDER BY a.codigo, e.codigo`, [per, P.casas.map(c => c.codigo).concat([ctx.empresa])]);
+    WHERE e.unidad = 'MAYOREO' AND a.periodo = $1 AND (a.codigo LIKE 'RECUP %') AND e.codigo = ANY($2::text[]) ORDER BY a.codigo, e.codigo`, [per, P.casas.map(c => c.codigo).concat([ctx.empresa])]);
   return { per, perActual: ctx.per, mesDato: mesDato(per), params: P, generados: gen.map(g => ({ casa: g.casa, codigo: g.codigo, id: g.id_registro, ref: g.referencia, estado: g.estado, usd: num(g.total_usd), asientoId: g.asiento_id, asiento: g.numero, anulado: !!g.anulado_en })) };
 }
 
 export async function previa(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = [], complemento = false) {
   exigirConta(a);
+  await validarCasasRecup(q, empresaId, a);
   const ctxP = { ...(await contexto(q, empresaId)), per };
   const ya = await yaGenerado(q, per, tipo, params(ctxP.cfg));
   if (tipo === 'SERV') { const { plan, calc } = await armarServ(q, ctxP, per, (filas as any) || []); return { ...resumenPlan(plan), yaGenerado: ya, complemento: false, calc }; }
@@ -342,6 +352,7 @@ export async function previa(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per
 
 export async function generar(q: Q, empresaId: number, a: Acceso, tipo: Tipo, per: string, filas: FilaData[], puntuales: Puntual[], ajustes: Ajuste[] = [], complemento = false) {
   exigirConta(a);
+  await validarCasasRecup(q, empresaId, a);
   const ctxP = { ...(await contexto(q, empresaId)), per };
   const P = params(ctxP.cfg);
   const ya = await yaGenerado(q, per, tipo, P);

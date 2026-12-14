@@ -108,7 +108,7 @@ export async function guardarParametros(q: Q, empresaId: number, quien: string, 
   for (const p of PARAMETROS) {
     if (!(p.clave in valores)) continue;
     let v = String(valores[p.clave] ?? '').trim();
-    if (p.tipo === 'mes') { if (v && !/^\d{4}-\d{2}$/.test(v)) throw new Error(p.etiqueta + ': mes inválido.'); v = v ? v + '-01' : ''; }
+    if (p.tipo === 'mes') { if (v && !/^\d{4}-(0[1-9]|1[0-2])$/.test(v)) throw new Error(p.etiqueta + ': mes inválido.'); v = v ? v + '-01' : ''; }
     if (p.tipo === 'numero' && v !== '') { const n = num(v); if (isNaN(n) || n < 0) throw new Error(p.etiqueta + ': número inválido.'); v = String(n); }
     if (p.tipo === 'sino') v = esSi(v) ? 'SI' : 'NO';
     if (p.tipo === 'correos') {

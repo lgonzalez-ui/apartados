@@ -13,6 +13,7 @@ import * as P from '@/lib/provision';
 import * as R from '@/lib/recuperacion';
 import * as X from '@/lib/reexpresar';
 import * as M from '@/lib/modificar';
+import { exigirAdminUnidad, guardarAcceso } from '@/lib/unidades';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
 
@@ -26,6 +27,7 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   marcarFijos: { tx: true, fn: (q, id, a) => S.marcarFijos(q, id, a) },
   previaLiberacion: { fn: (q, id, a) => S.previaLiberacion(q, id, a) },
   liberar: { tx: true, fn: (q, id, a) => S.liberar(q, id, a) },
+  liberarFletesParcial: { tx: true, fn: (q, id, a, [registro, monto]) => S.liberarFletesParcial(q, id, a, String(registro), Number(monto)) },
   previaApartado: { fn: async (q, id, a) => { S.exigirConta(a); return S.previaApartado(q, id); } },
   generarApartado: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.generarApartado(q, id, a.email); } },
   prepararMes: { tx: true, fn: async (q, id, a) => { S.exigirConta(a); return S.prepararMes(q, id, a.email); } },
@@ -53,16 +55,17 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   eliminarCuenta: { tx: true, fn: (q, id, a, [cuenta]) => C.eliminarCuenta(q, id, a, cuenta) },
   completarCentros: { tx: true, fn: (q, id, a, [area]) => S.completarCentros(q, id, a, area) },
   provision: { fn: (q, id, a, [semana]) => P.provisionSemanal(q, id, a, Number(semana) || undefined) },
-  lineasProvision: { fn: (q, id, a, [semana, montos]) => P.lineasSemana(q, id, a, Number(semana), montos) },
+  lineasProvision: { fn: (q, id, a, [semana, montos, tasas]) => P.lineasSemana(q, id, a, Number(semana), montos, tasas) },
   registrarProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento) },
-  cargadorProvision: { tx: true, fn: (q, id, a, [semana, montos]) => P.registrarSemana(q, id, a, Number(semana), montos, '', true) },
-  anularProvision: { tx: true, fn: (q, id, a, [semana, ref]) => P.anularSemana(q, id, a, Number(semana), String(ref || '')) },
+  cargadorProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento, tasas]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento, true, tasas) },
+  confirmarProvision: { tx: true, fn: (q, id, a, [semana, registroId]) => P.confirmarSemana(q, id, a, Number(semana), Number(registroId)) },
+  anularProvision: { tx: true, fn: (q, id, a, [semana, ref, registroId]) => P.anularSemana(q, id, a, Number(semana), String(ref || ''), Number(registroId)) },
   recupDatos: { tx: true, fn: (q, id, a, [per]) => R.datos(q, id, a, per ? String(per) : undefined) },
   recupPrevia: { fn: (q, id, a, [tipo, per, filas, puntuales, ajustes, comp]) => R.previa(q, id, a, (tipo === 'EST' || tipo === 'SERV') ? tipo : 'REAL', String(per), filas || [], puntuales || [], ajustes || [], !!comp) },
   recupGenerar: { tx: true, fn: (q, id, a, [tipo, per, filas, puntuales, ajustes, comp]) => R.generar(q, id, a, (tipo === 'EST' || tipo === 'SERV') ? tipo : 'REAL', String(per), filas || [], puntuales || [], ajustes || [], !!comp) },
   anularCargador: { tx: true, fn: (q, id, a, [asientoId, ref]) => S.anularCargador(q, id, a, Number(asientoId), String(ref || '')) },
   compensar: { tx: true, fn: (q, id, a, [ids, nota]) => S.compensar(q, id, a, Array.isArray(ids) ? ids : [ids], String(nota || '')) },
-  deshacerProvision: { tx: true, fn: (q, id, a, [semana]) => P.deshacerSemana(q, id, a, Number(semana)) },
+  deshacerProvision: { tx: true, fn: (q, id, a, [semana, registroId]) => P.deshacerSemana(q, id, a, Number(semana), Number(registroId)) },
   correoProvision: { tx: true, fn: (q, id, a) => { if (!a.conta) throw new Error('Solo Contabilidad.'); return P.correoSemanal(q, id, process.env.NEXTAUTH_URL || '', true); } },
   compensarAlcance: { tx: true, fn: (q, id, a, [idr, real, nota]) => M.compensarConAlcance(q, id, a, String(idr), Number(real), String(nota || '')) },
   montoPrevia: { fn: (q, id, a, [idr, nuevo, adicional]) => M.previa(q, id, a, String(idr), Number(nuevo), Number(adicional || 0)) },
@@ -73,22 +76,31 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
   // Configuración de la casa (solo administradores)
-  parametros: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerParametros(q, id); } },
-  guardarParametros: { tx: true, fn: async (q, id, a, [v]) => { await A.exigirAdmin(q, a.email); return A.guardarParametros(q, id, a.email, v); } },
-  responsables: { fn: async (q, id, a) => { await A.exigirAdmin(q, a.email); return A.leerResponsables(q, id); } },
-  guardarResponsables: { tx: true, fn: async (q, id, a, [filas]) => { await A.exigirAdmin(q, a.email); return A.guardarResponsables(q, id, a.email, filas); } }
+  parametros: { fn: async (q, id, a) => { await exigirAdminUnidad(q, id, a.email); return A.leerParametros(q, id); } },
+  guardarParametros: { tx: true, fn: async (q, id, a, [v]) => { await exigirAdminUnidad(q, id, a.email); return A.guardarParametros(q, id, a.email, v); } },
+  responsables: { fn: async (q, id, a) => { await exigirAdminUnidad(q, id, a.email); return A.leerResponsables(q, id); } },
+  guardarResponsables: { tx: true, fn: async (q, id, a, [filas]) => { await exigirAdminUnidad(q, id, a.email); return A.guardarResponsables(q, id, a.email, filas); } }
 };
 
 export async function rpc(empresa: string, op: string, args: any[] = []): Promise<Resp> {
   try {
     const o = OPS[op];
-    if (!o) throw new Error('Operación no permitida: ' + op);
+    if (!Object.prototype.hasOwnProperty.call(OPS,op) || !o) throw new Error('Operación no permitida: ' + op);
     const email = await usuarioActual();
     const d = await db();
     const e = await S.empresaPorCodigo(d.q, empresa);
     const correr = async (q: Q) => {
       const a = await S.acceso(q, e.id, email);
       if (!a.conta && !a.areas.length) throw new Error('No tiene acceso a ' + e.codigo + '.');
+      // V58.2: navegación y maestros disponibles; operaciones contables y correos siguen bloqueados.
+      if (a.preparada === false && ![
+        'inicio','carga','vigentes','asientos','bitacora','bandeja','liberacionesAutomaticas',
+        'distribuciones','guardarDistribucion','eliminarDistribucion','guardarCentrosCosto',
+        'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
+        'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
+        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision'
+      ].includes(op)) throw new Error('Unidad en parametrización: operación contable o automática aún no habilitada.');
+      if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);
     };
     const r = o.tx ? await d.tx(correr) : await correr(d.q);
@@ -117,7 +129,16 @@ export async function adminRpc(op: string, args: any[] = []): Promise<Resp> {
     const d = await db();
     await A.exigirAdmin(d.q, email);
     let r: any;
-    if (op === 'listar') r = await A.listaAdmins(d.q);
+    if (op === 'accesos') r = await d.q('SELECT * FROM accesos_unidad ORDER BY email,unidad');
+    else if (op === 'cargaAccesos') {
+      const filas = args[0];
+      if (!Array.isArray(filas) || !filas.length || filas.length > 2000) throw new Error('Importe entre 1 y 2000 filas.');
+      const vistos = new Set<string>();
+      for (const f of filas) { const k = String(f.email).trim().toLowerCase()+'|'+String(f.unidad); if(vistos.has(k)) throw new Error('Acceso duplicado: '+k); vistos.add(k); }
+      r = await d.tx(async q => { for (const f of filas) await guardarAcceso(q,email,f.email,f.unidad,f.rol); return {total:filas.length}; });
+    }
+    else if (op === 'guardarAcceso') r = await d.tx(q => guardarAcceso(q,email,args[0],args[1],args[2]));
+    else if (op === 'listar') r = await A.listaAdmins(d.q);
     else if (op === 'agregar') r = await d.tx(q => A.agregarAdmin(q, email, args[0]));
     else if (op === 'quitar') r = await d.tx(q => A.quitarAdmin(q, email, args[0]));
     else throw new Error('Operación no permitida: ' + op);

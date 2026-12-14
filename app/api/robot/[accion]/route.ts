@@ -26,13 +26,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ accion: string 
     for (const c of filas) {
       const ids: number[] = (c.asiento_ids || []).map((x: unknown) => num(x));
       const adj = ids.length ? await d.q('SELECT s.id, s.numero, s.tipo, s.periodo, e.codigo AS empresa FROM asientos s JOIN empresas e ON e.id = s.empresa_id WHERE s.id = ANY($1)', [ids]) : [];
+      const extra = typeof c.adjuntos_json === 'string' ? JSON.parse(c.adjuntos_json) : (c.adjuntos_json || []);
       out.push({ id: c.id, para: c.para, asunto: c.asunto, html: c.html, empresa: c.empresa,
-        adjuntos: adj.map(a => ({ asiento: a.id, nombre: nombreCargador({ numero: a.numero, tipo: a.tipo, periodo: a.periodo, empresa: a.empresa }) })) });
+        adjuntos: adj.map(a => ({ asiento: a.id, nombre: nombreCargador({ numero: a.numero, tipo: a.tipo, periodo: a.periodo, empresa: a.empresa }) })),
+        adjuntosExtra: extra });
     }
     return Response.json({ ok: true, correos: out });
   }
   if (accion === 'remitentes') {
-    const es = await d.q('SELECT id, codigo, prefijo FROM empresas WHERE activo ORDER BY id');
+    const es = await d.q('SELECT id, codigo, prefijo FROM empresas WHERE activo AND preparada ORDER BY id');
     const out = [];
     for (const e of es) {
       const ctxE = await S.contexto(d.q, e.id);
@@ -57,7 +59,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
       const vistos = new Set((await d.q('SELECT mensaje_id FROM correos_revisados WHERE mensaje_id = ANY($1)', [mensajes.map(m => String(m.id))])).map(r => r.mensaje_id));
       const nuevos = mensajes.filter(m => !vistos.has(String(m.id)));
       const res: Record<string, unknown> = {};
-      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo ORDER BY id')) {
+      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo AND preparada ORDER BY id')) {
         res[e.codigo] = await d.tx(q => S.procesarCorreos(q, e.id, nuevos));
       }
       for (const m of nuevos) await d.q('INSERT INTO correos_revisados (mensaje_id) VALUES ($1) ON CONFLICT DO NOTHING', [String(m.id)]);
@@ -66,7 +68,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
     if (accion === 'diario') {
       const url = process.env.NEXTAUTH_URL || '';
       const res: Record<string, unknown> = {};
-      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo ORDER BY id')) {
+      for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo AND preparada ORDER BY id')) {
         const r: Record<string, unknown> = {};
         try { r.preparar = await d.tx(q => S.prepararMes(q, e.id, 'robot')); } catch (x: any) { r.preparar = 'Error: ' + x.message; }
         try { r.nomina = await d.tx(q => S.liberarNomina(q, e.id, 'robot', false)); } catch (x: any) { r.nomina = 'Error: ' + x.message; await S.bitacora(d.q, e.id, 'robot', 'LIBERACION AUTOMATICA', 'Error: ' + x.message); }
