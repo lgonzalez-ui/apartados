@@ -55,6 +55,7 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   eliminarCuenta: { tx: true, fn: (q, id, a, [cuenta]) => C.eliminarCuenta(q, id, a, cuenta) },
   completarCentros: { tx: true, fn: (q, id, a, [area]) => S.completarCentros(q, id, a, area) },
   provision: { fn: (q, id, a, [semana]) => P.provisionSemanal(q, id, a, Number(semana) || undefined) },
+  guardarEstimacionHcm: { tx: true, fn: (q, id, a, [codigo, monto]) => P.guardarEstimacionHcm(q, id, a, String(codigo), Number(monto)) },
   lineasProvision: { fn: (q, id, a, [semana, montos, tasas]) => P.lineasSemana(q, id, a, Number(semana), montos, tasas) },
   registrarProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento) },
   cargadorProvision: { tx: true, fn: (q, id, a, [semana, montos, asiento, tasas]) => P.registrarSemana(q, id, a, Number(semana), montos, asiento, true, tasas) },
