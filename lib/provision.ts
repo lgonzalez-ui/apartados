@@ -55,8 +55,17 @@ async function pesos(q: Q, ctx: Ctx, it: Fila, codigo: string): Promise<{ cc: st
   return ls.map(x => ({ cc: x.cc, pct: num(x.u) / t }));
 }
 
+const CUENTA_HCM = '1.1.4.01.1.015';
+function esSeguroHcm(codigo: string, it: Fila): boolean {
+  return /^(SEG CCS MENSUAL|SEGUROS CARACAS)$/i.test(codigo.trim()) || (/SEG.*(?:CCS|CARACAS)/i.test(codigo) && String(it['Cuenta línea adicional'] || '').trim() === CUENTA_HCM);
+}
+async function baseHcm(q: Q, ctx: Ctx, codigo: string, it: Fila): Promise<number | null> {
+  const col = monedaDe(it) === 'VES' ? 'd_ves - l.c_ves' : 'd_usd - l.c_usd';
+  const [r] = await q(`SELECT SUM(l.${col}) monto FROM lineas l JOIN apartados a ON a.id=l.apartado_id WHERE a.empresa_id=$1 AND a.periodo=$2 AND a.codigo=$3 AND l.cuenta=$4`, [ctx.empresaId, ctx.perAnt, codigo, CUENTA_HCM]);
+  return r?.monto == null ? null : redondear(num(r.monto), 2);
+}
 /** Líneas para transcribir en SFL, en la moneda del rubro (Bs o $): débito al gasto por centro de costo, crédito a la cuenta del apartado. */
-export async function lineasProvision(q: Q, ctx: Ctx, it: Fila, codigo: string, monto: number, semana: number): Promise<Linea[]> {
+export async function lineasProvision(q: Q, ctx: Ctx, it: Fila, codigo: string, monto: number, semana: number, hcmMensual?: number): Promise<Linea[]> {
   const esVes = monedaDe(it) === 'VES';
   const ps = await pesos(q, ctx, it, codigo);
   const tipo = String(it['Tasa'] || (esVes ? 'CORPORATIVA' : 'BCV')).trim().toUpperCase();
@@ -65,7 +74,17 @@ export async function lineasProvision(q: Q, ctx: Ctx, it: Fila, codigo: string, 
   if (!Number.isFinite(tasa) || tasa <= 0) throw new Error('Falta tasa ' + tipo);
   const usd = esVes ? redondear(monto / tasa, 2) : monto;
   const ves = esVes ? monto : redondear(monto * tasa, 2);
-  const us = repartir(usd, ps.map(p => p.pct), 2), vs = repartir(ves, ps.map(p => p.pct), 2);
+  let hU = 0, hV = 0;
+  if (esSeguroHcm(codigo, it)) {
+    const mensual = hcmMensual ?? await baseHcm(q, ctx, codigo, it);
+    if (mensual == null || !Number.isFinite(mensual) || mensual < 0) throw new Error('Indique una estimación mensual HCM válida (puede ser cero).');
+    const h = redondear(mensual * PCT_SEMANA * semana, 2);
+    if (h > monto) throw new Error('La retención acumulada HCM supera el seguro bruto.');
+    if (h && !ctx.cuentas[CUENTA_HCM]) throw new Error('La cuenta HCM no existe en el plan de cuentas.');
+    hU = esVes ? redondear(h / tasa, 2) : h;
+    hV = esVes ? h : redondear(h * tasa, 2);
+  }
+  const us = repartir(redondear(usd-hU,2), ps.map(p => p.pct), 2), vs = repartir(redondear(ves-hV,2), ps.map(p => p.pct), 2);
   // Mismos textos que el apartado del mes (fuente «APARTADO NOV.26» y la referencia del catálogo) para que SFL las unifique.
   const subs = sustituciones(ctx, usd, ves);
   subs.NIT = String(it['NIT'] || '').trim();
@@ -77,6 +96,7 @@ export async function lineasProvision(q: Q, ctx: Ctx, it: Fila, codigo: string, 
   void semana;
   const nit = String(it['NIT'] || '').trim(), cta = String(it['Cuenta gasto/ingreso']).trim(), contra = String(it['Cuenta contrapartida']).trim();
   const ls: Linea[] = ps.map((p, i) => ({ cc: p.cc, cuenta: cta, desc: codigo, fuente, ref, nit, tasa, dVES: vs[i], dUSD: us[i], cVES: 0, cUSD: 0 })).filter(l => l.dVES || l.dUSD);
+  if (hU || hV) ls.push({ cc: ctx.ccContra, cuenta: CUENTA_HCM, desc: 'Retenciones HCM', fuente, ref, nit, tasa, dVES: hV, dUSD: hU, cVES: 0, cUSD: 0 });
   ls.push({ cc: ctx.ccContra, cuenta: contra, desc: codigo, fuente, ref, nit, tasa, dVES: 0, dUSD: 0, cVES: ves, cUSD: usd });
   return ls;
 }
@@ -106,6 +126,7 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
       codigo: cod, moneda: mon, area, grupo, cuenta: String(it['Cuenta gasto/ingreso'] || ''), contra: String(it['Cuenta contrapartida'] || ''), base: redondear(b, 2),
       sugerido: redondear(b * PCT_SEMANA * semana, 2), registrado: deEsta ? montoDe(deEsta) : null,
       acumulado: redondear(mias.filter(r => !r.anulado_en && !r.reversada).reduce((s, r) => s + montoDe(r), 0), 2), semanas: mias.map(r => r.semana),
+      hcm: esSeguroHcm(cod, it), hcmBase: esSeguroHcm(cod, it) ? await baseHcm(q, ctx, cod, it) : null,
       sinBase: !b
     });
   }
@@ -130,11 +151,12 @@ export async function lineasSemana(q: Q, empresaId: number, a: Acceso, semana: n
   const guardadas = await q('SELECT * FROM provisiones_semanales WHERE empresa_id=$1 AND periodo=$2 AND semana=$3', [empresaId, ctx.per, semana]);
   const out: { codigo: string; moneda: MonedaProv; monto: number; usd: number; ves: number; lineas: Linea[]; error?: string }[] = [];
   for (const [cod, m] of Object.entries(montos || {})) {
-    const monto = redondear(num(m), 2); if (!(monto > 0)) continue;
+    const entrada: { monto: unknown; hcmMensual?: unknown } = m && typeof m === "object" ? m as { monto: unknown; hcmMensual?: unknown } : { monto: m };
+    const monto = redondear(num(entrada.monto), 2); if (!(monto > 0)) continue;
     if (guardadas.some(r => r.codigo === cod)) throw new Error('Rubro ya registrado en esta semana: ' + cod);
     const it = ctx.cat[cod]; if (!it || !llevaProvision(it) || !esSi(it["Activo"] ?? "SI")) throw new Error("Rubro no habilitado: " + cod);
     const moneda = monedaDe(it), usd = moneda === 'USD' ? monto : 0, ves = moneda === 'VES' ? monto : 0;
-    try { const lineas = await lineasProvision(q, ctx, it, cod, monto, semana); out.push({ codigo: cod, moneda, monto, usd: redondear(lineas.reduce((s,l)=>s+l.dUSD,0),2), ves: redondear(lineas.reduce((s,l)=>s+l.dVES,0),2), lineas }); }
+    try { const hcm = entrada.hcmMensual === undefined ? undefined : Number(entrada.hcmMensual); const lineas = await lineasProvision(q, ctx, it, cod, monto, semana, hcm); out.push({ codigo: cod, moneda, monto, usd: redondear(lineas.reduce((s,l)=>s+l.dUSD,0),2), ves: redondear(lineas.reduce((s,l)=>s+l.dVES,0),2), lineas }); }
     catch (e: any) { out.push({ codigo: cod, moneda, monto, usd, ves, lineas: [], error: e.message }); }
   }
   const totalUSD = redondear(out.reduce((s, x) => s + x.usd, 0), 2), totalVES = redondear(out.reduce((s, x) => s + x.ves, 0), 2);
@@ -171,6 +193,13 @@ export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana
   for (const x of l.items) {
     await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id, tasa_corp, tasa_bcv) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
       [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId, tasas?.tasaCorp ?? ctx.tasaCorp, tasas?.tasaBcv ?? ctx.tasaBcv]);
+  }
+  for (const x of l.items) {
+    if (!esSeguroHcm(x.codigo, ctx.cat[x.codigo])) continue;
+    const entrada = montos[x.codigo];
+    const base = await baseHcm(q, ctx, x.codigo, ctx.cat[x.codigo]);
+    const mensual = entrada && typeof entrada === 'object' && 'hcmMensual' in entrada ? Number(entrada.hcmMensual) : base;
+    await bitacora(q, empresaId, a.email, 'PROVISION HCM', `${ctx.per} S${semana} ${x.codigo} ${x.moneda} · base anterior ${base ?? 'sin dato'} · estimación mensual ${mensual} · asiento ${asientoSfl}`);
   }
   await bitacora(q, empresaId, a.email, 'PROVISION SEMANAL', `S${semana} ${ctx.per} · ${conCargador ? 'cargador' : 'asiento SFL'} ${asientoSfl} · ${l.items.length} rubros · ${textoTotal(l.totalUSD, l.totalVES)}`);
   return { ...(await provisionSemanal(q, empresaId, a, semana)), mensaje: msg };
