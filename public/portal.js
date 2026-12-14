@@ -87,8 +87,6 @@ const MARCAS = {
   SILLACA: { k: 'sillaca', acento: '#e5007d', hover: '#bd0067', foco: '#ec4d9e', suave: '#fdf0f7', suaveBorde: '#f9bcd9', sobre: '#ffffff', texto: '#940051' },
   PRISMA: { k: 'prisma', acento: '#c6c6c6', hover: '#a8a8a8', foco: '#a8a8a8', suave: '#f9fafb', suaveBorde: '#e2e2e2', sobre: '#000000', texto: '#4a4a4a' }
 };
-MARCAS.COFERSA = {...MARCAS.FEBECA, k:'cofersa'};
-MARCAS['MUNDIAL DE PARTES'] = {...MARCAS.BEVAL, k:'mundial'};
 const NEUTRO = { acento: '#000000', hover: '#2b2b2b', foco: '#8a8a8a', suave: '#eeeeee', suaveBorde: '#c6c6c6', sobre: '#ffffff', texto: '#000000' };
 const marca = emp => MARCAS[String(emp || '').toUpperCase()] || null;
 const tag = emp => { const m = marca(emp); return `<span class="emp">${m ? `<img src="/marcas/${m.k}-isotipo.png" alt="">` : ''}${esc(emp)}</span>`; };
@@ -121,7 +119,7 @@ function ir(v) {
   document.querySelectorAll('#nav button').forEach(b => { b.classList.toggle('on', b.dataset.v === v); if (b.dataset.v === v && $('#hTitulo')) $('#hTitulo').textContent = b.textContent.trim(); });
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + v);
   $('#bar').style.display = 'none'; $('#bar').dataset.modo = '';
-  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, reservas: verReservas, dist: verDist, cfg: verCfg, roles: verRoles })[v]().catch(fallo);
+  ({ inicio: verInicio, carga: verCarga, vig: verVig, conta: verConta, correos: verCorreos, prov: verProv, recup: verRecup, bit: verBit, ayuda: verAyuda, carg: verCarg, reservas: verReservas, dist: verDist, cfg: verCfg })[v]().catch(fallo);
 }
 
 async function arrancar() {
@@ -131,42 +129,29 @@ async function arrancar() {
     if (/does not exist|no existe/i.test(e.message)) { pantallaInstalar(true); return; }
     $('#v-inicio').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; return;
   }
-  S.usuario = d.usuario; S.admin = d.admin; S.allEmps = d.empresas; S.emps = d.empresas;
+  S.usuario = d.usuario; S.admin = d.admin; S.emps = d.empresas;
   $('#hUser').textContent = d.usuario;
   if (!S.emps.length) {
     if (d.admin) { pantallaInstalar(false); return; }
     $('#v-inicio').innerHTML = `<div class="card empty">Su usuario (${esc(d.usuario)}) no tiene casas asignadas.<br>Pida a Contabilidad que lo agregue como responsable de su área.</div>`;
     $('#hEmp').style.display = 'none'; return;
   }
-  $('#hUnidad').onclick = () => { if (!confirmarSalidaUnidad()) return; location.href = '/?unidades=1'; };
-  const u = new URLSearchParams(location.search).get('unidad');
-  if (!u || !S.allEmps.some(e=>e.unidad===u)) { elegirUnidad(); return; }
-  S.unidad = u; S.emps = S.allEmps.filter(e=>e.unidad===u);
-  $('#hUnidad').textContent = NOMBRES_UNIDAD[u] + ' · Cambiar';
   const sel = $('#hEmp');
-  sel.innerHTML = (S.emps.length > 1 ? '<option value="">Todas las casas de la unidad</option>' : '') + S.emps.map(e => `<option>${esc(e.empresa)}</option>`).join('');
+  sel.innerHTML = (S.emps.length > 1 ? '<option value="">Todas las casas</option>' : '') + S.emps.map(e => `<option>${esc(e.empresa)}</option>`).join('');
   S.emp = S.emps.length > 1 ? '' : S.emps[0].empresa; sel.value = S.emp;
   sel.onchange = () => {
-    if (!confirmarSalidaUnidad()) { sel.value = S.emp; return; }
-    S.emp = sel.value; S.filtro.emp = ''; S.cambios = {}; S.nuevos = []; recordarCasa(S.emp); ir('inicio');
+    if (vista === 'carga' && hayCambios() && !confirm('Tiene cambios sin guardar. ¿Cambiar de casa sin guardar?')) { sel.value = S.emp; return; }
+    S.emp = sel.value; S.filtro.emp = ''; S.cambios = {}; S.nuevos = []; recordarCasa(S.emp); ir(vista);
   };
+  // Con varias casas, primero se elige con cuál trabajar (se recuerda mientras la pestaña siga abierta).
   const previa = leerCasa();
   if (S.emps.length > 1 && (previa === null || (previa !== '' && !S.emps.some(e => e.empresa === previa)))) { elegirCasa(); return; }
   if (S.emps.length > 1) { S.emp = previa; sel.value = previa; }
   ir('inicio');
 }
-const NOMBRES_UNIDAD = {MAYOREO:'Mayoreo',MUNDIAL:'Mundial de Partes',COFERSA:'COFERSA'};
-function confirmarSalidaUnidad() { return !((vista==='carga' && hayCambios()) || (vista==='dist' && distSucio())) || confirm('Tiene cambios sin guardar. ¿Salir?'); }
-function elegirUnidad() {
-  $('#nav').style.display='none'; $('#hEmp').style.display='none'; document.querySelector('.side-lbl').style.display='none'; $('#hUnidad').hidden=true;
-  $('#hTitulo').textContent='Apartados Global';
-  const us = Object.keys(NOMBRES_UNIDAD).filter(u=>S.allEmps.some(e=>e.unidad===u));
-  $('#v-inicio').innerHTML = `<div class="elegir"><h2>Seleccione su unidad de negocio</h2><p class="muted">Solo se muestran las unidades autorizadas.</p><div class="casas-grid unidades-grid">${us.map(u=>`<button class="casa-card" data-unidad="${u}" aria-label="${esc(NOMBRES_UNIDAD[u])}" title="${esc(NOMBRES_UNIDAD[u])}" style="--acento-casa:${u==='COFERSA'?'#009EE3':u==='MUNDIAL'?'#CCDB2A':'#000000'}">${u==='MAYOREO'?'<div class="unidad-logos">'+S.allEmps.filter(e=>e.unidad===u&&marca(e.empresa)).map(e=>`<img src="/marcas/${marca(e.empresa).k}-color.png" alt="${esc(e.empresa)}">`).join('')+'</div>':`<img class="casa-logo" src="/marcas/${u==='MUNDIAL'?'mundial':'cofersa'}-color.png" alt="">`}</button>`).join('')}</div></div>`;
-  $('#v-inicio').querySelectorAll('[data-unidad]').forEach(b=>b.onclick=()=>location.href='/?unidad='+b.dataset.unidad);
-}
-document.addEventListener('click', e => { if (e.target.closest('a[href="/api/auth/signout"]')) try { Object.keys(sessionStorage).filter(k=>k.startsWith('apartados.casa')).forEach(k=>sessionStorage.removeItem(k)); } catch { } });
-function leerCasa() { try { return sessionStorage.getItem('apartados.casa.'+S.unidad); } catch { return null; } }
-function recordarCasa(c) { try { sessionStorage.setItem('apartados.casa.'+S.unidad, c); } catch { } }
+document.addEventListener('click', e => { if (e.target.closest('a[href="/api/auth/signout"]')) try { sessionStorage.removeItem('apartados.casa'); } catch { } });
+function leerCasa() { try { return sessionStorage.getItem('apartados.casa'); } catch { return null; } }
+function recordarCasa(c) { try { sessionStorage.setItem('apartados.casa', c); } catch { } }
 function elegirCasa() {
   $('#nav').style.display = 'none'; $('#hEmp').style.display = 'none'; $('#hPer').style.display = 'none'; document.querySelector('.side-lbl').style.display = 'none'; if ($('#hTitulo')) $('#hTitulo').textContent = 'Elegir casa'; S.emp = ''; aplicarMarca(); $('#bar').style.display = 'none';
   document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-inicio');
@@ -179,22 +164,14 @@ function elegirCasa() {
     $('#nav').style.display = ''; $('#hEmp').style.display = ''; $('#hPer').style.display = ''; document.querySelector('.side-lbl').style.display = ''; ir('inicio');
   });
 }
-function mostrarPendiente() {
-  aplicarMarca(); $('#hTitulo').textContent=NOMBRES_UNIDAD[S.unidad]; $('#hPer').textContent=''; $('#bar').style.display='none';
-  document.querySelectorAll('main section').forEach(s=>s.hidden=s.id!=='v-inicio');
-  document.querySelectorAll('#nav button').forEach(b=>b.style.display=(b.dataset.v==='inicio'||(b.dataset.v==='cfg'&&S.emps.some(e=>e.adminUnidad)))?'':'none');
-  $('#v-inicio').innerHTML=`<div class="card"><h2>${esc(NOMBRES_UNIDAD[S.unidad])}</h2><p>Unidad creada. Pendiente de carga y validación de datos contables. La generación de asientos y el robot están deshabilitados.</p>${S.emps.some(e=>e.conta)?formImportar():''}</div>`;
-  ligarImportar();
-}
 function encabezado() {
   $('#navConta').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navCorreos').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navDist').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navReservas').style.display = empsConta().length ? '' : 'none';
+  $('#navReservas').style.display = empsConta().length || S.admin ? '' : 'none';
   $('#navProv').style.display = S.emps.some(e => e.conta) ? '' : 'none';
-  $('#navRecup').style.display = S.unidad !== 'MAYOREO' ? (empsConta().length ? '' : 'none') : (S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none');
-  $('#navRoles').style.display = S.admin ? '' : 'none';
-  $('#navCfg').style.display = S.emps.some(e=>e.adminUnidad) ? '' : 'none';
+  $('#navRecup').style.display = S.emps.some(e => e.empresa === 'PRISMA' && e.conta) ? '' : 'none';
+  $('#navCfg').style.display = S.admin ? '' : 'none';
   $('#navBit').style.display = empsConta().length ? '' : 'none';
   const pers = [...new Set(empsVista().map(e => S.ini[e] && S.ini[e].per).filter(Boolean))];
   $('#hPer').textContent = pers.length ? 'Mes ' + pers.join(' · ') : '';
@@ -218,7 +195,7 @@ function formImportar() {
   return `<div class="card" style="margin-bottom:12px"><h3>1. Descargue la plantilla</h3>
     <p class="muted" style="margin:0 0 10px">Excel con instrucciones, listas desplegables y notas en cada columna. Se llena y se vuelve a importar aquí abajo.</p>
     <div class="row" style="margin:0">${casa ? `<a class="btn pri" href="/api/plantilla?casa=${encodeURIComponent(casa)}">Descargar datos actuales de ${esc(casa)}</a>` : ''}<a class="btn" href="/api/plantilla">Descargar plantilla en blanco (casa nueva)</a></div>
-    <p class="muted" style="margin:10px 0 0">La casa del archivo (<b>EMPRESA</b> en CONFIG) debe coincidir con la seleccionada si hay una casa activa. Cada pestaña que traiga el archivo reemplaza esos datos; si no quiere tocar una, bórrela del archivo.</p></div>
+    <p class="muted" style="margin:10px 0 0">La casa que se actualiza es la que dice <b>EMPRESA</b> en la hoja CONFIG del archivo, no la elegida en el portal. Cada pestaña que traiga el archivo reemplaza esos datos; si no quiere tocar una, bórrela del archivo.</p></div>
   <form id="fImp" class="card" style="background:#fafbfc"><h3>2. Importe el archivo</h3>
     <input type="file" id="iArch" accept=".xlsx" required>
     <div style="margin:10px 0" class="muted">
@@ -233,7 +210,7 @@ function ligarImportar() {
     e.preventDefault();
     const arch = $('#iArch').files[0]; if (!arch) return;
     if ($('#iMov').checked && !confirm('Se reemplazarán los vigentes, liberados y cargas de la casa del archivo. ¿Continuar?')) return;
-    const fd = new FormData(); fd.append('archivo', arch); if (S.emp) fd.append('destino',S.emp); fd.append('movimientos', $('#iMov').checked ? 'si' : 'no'); fd.append('modo', (document.querySelector('[name=iModo]:checked') || {}).value || 'maestros');
+    const fd = new FormData(); fd.append('archivo', arch); fd.append('movimientos', $('#iMov').checked ? 'si' : 'no'); fd.append('modo', (document.querySelector('[name=iModo]:checked') || {}).value || 'maestros');
     cargando(1);
     try {
       const r = await fetch('/api/importar', { method: 'POST', body: fd }).then(x => x.json());
@@ -247,11 +224,10 @@ function ligarImportar() {
 
 /* ================= INICIO ================= */
 async function verInicio() {
-  encabezado();
   const rs = await callAll('inicio', empsVista());
   rs.forEach(x => { if (x.r) S.ini[x.emp] = x.r; });
   encabezado();
-  let h = S.emps.some(e=>e.preparada===false) ? '<div class="msg info">Unidad en parametrización. Puede consultar y configurar los módulos. La generación contable y los correos automáticos permanecen bloqueados. Los cálculos y etiquetas de moneda requieren adaptación local.</div>' : '';
+  let h = '';
   const errs = rs.filter(x => x.err);
   if (errs.length) h += `<div class="msg err">${errs.map(x => esc(x.emp + ': ' + x.err)).join('<br>')}</div>`;
   const ok = rs.filter(x => x.r).map(x => x.r);
@@ -289,7 +265,7 @@ async function guardarCfg() {
   const out = [];
   for (const tr of document.querySelectorAll('.cfg tbody tr')) {
     const emp = tr.dataset.emp;
-    try { await call(emp, 'guardarConfig', { periodo: tr.querySelector('.cPer').value, asiento: tr.querySelector('.cAsi').value, tasaCorp: tr.querySelector('.cCorp').value.trim() ? parseNum(tr.querySelector('.cCorp').value) : '', tasaBcv: tr.querySelector('.cBcv').value.trim() ? parseNum(tr.querySelector('.cBcv').value) : '' }); out.push(emp + ': guardado'); }
+    try { await call(emp, 'guardarConfig', { periodo: tr.querySelector('.cPer').value, asiento: tr.querySelector('.cAsi').value, tasaCorp: parseNum(tr.querySelector('.cCorp').value), tasaBcv: parseNum(tr.querySelector('.cBcv').value) }); out.push(emp + ': guardado'); }
     catch (e) { out.push(emp + ': ERROR · ' + e.message); }
   }
   await verInicio();
@@ -562,7 +538,7 @@ function pintarVig() {
       ${multi ? `<td>${tag(f.emp)}</td>` : ''}<td style="white-space:nowrap"><b>${esc(f.id)}</b>${f.auto ? ' <span class="pill p-amber" title="Se libera sola a fin de mes">auto</span>' : ''}</td><td>${esc(f.area)}</td><td>${esc(f.per)}</td><td>${f.edadMeses === null ? '—' : f.edadMeses === 0 ? 'Mes actual' : f.edadMeses + (f.edadMeses === 1 ? ' mes' : ' meses')}</td>
       <td>${esc(f.apartado)}${f.marcadoPor ? `<br><span class="muted">Marcó: ${esc(f.marcadoPor)}</span>` : ''}</td>
       <td class="td-ref">${esc(f.ref)}</td>
-      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${f.area === 'FLETES' && f.moneda === 'USD' && empsConta().indexOf(f.emp) >= 0 && f.saldoParcialUsd > 0.005 ? `<br><span class="muted">Liberado: $ ${fmt(f.parcialUsd || 0)} · Saldo: $ ${fmt(f.saldoParcialUsd)}</span><br><button class="btn sm pri bParcial" title="Generar liberación parcial proporcional con tasa histórica">Liberación parcial</button>` : ''}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
+      <td style="white-space:nowrap">${esc(f.cuenta || '—')}<br><span class="muted">${f.moneda === 'VES' ? 'Bs' : '$'}</span>${f.clase === 'INGRESO' ? ' <span class="pill p-green">Ingreso</span>' : ''}</td><td class="num">${fmt(f.usd)}${empsConta().indexOf(f.emp) >= 0 && !f.liberar && !String(f.apartado).startsWith('RECUP ') ? '<br><button class="btn sm bMonto" title="Cambiar el monto (decisión de gerencia)">Modificar</button>' : ''}</td><td class="num">${fmt(f.ves)}</td>
       <td><select class="sFac">${['PENDIENTE', 'RECIBIDA', 'PAGADA', 'EN DISPUTA'].map(o => `<option ${String(f.factura || 'PENDIENTE').toUpperCase() === o ? 'selected' : ''}>${o}</option>`).join('')}</select></td>
       <td><input class="iObs" value="${esc(f.obs)}" style="min-width:180px"></td></tr>`;
   });
@@ -574,16 +550,6 @@ function pintarVig() {
     if (tr.querySelector('.cbLib')) tr.querySelector('.cbLib').onchange = e => marcar(f.emp, f.id, { liberar: e.target.checked });
     if (tr.querySelector('.bComp')) tr.querySelector('.bComp').onclick = () => compensarPatente(f);
     if (tr.querySelector('.bMonto')) tr.querySelector('.bMonto').onclick = () => modificarMonto(f).catch(fallo);
-    if (tr.querySelector('.bParcial')) tr.querySelector('.bParcial').onclick = async () => {
-      const max = Number(f.saldoParcialUsd || 0);
-      const raw = prompt(`Liberación parcial de Fletes · ${f.id}\nSaldo disponible: $ ${fmt(max)}\n\nIndique el monto en USD:`);
-      if (raw === null) return;
-      const monto = parseNum(raw);
-      if (!(monto > 0) || monto > max + 0.005) { msg('Monto inválido o superior al saldo pendiente.', 'err'); return; }
-      if (!confirm(`Se generará un cargador de liberación por $ ${fmt(monto)}. Los Bs se calcularán con la tasa histórica de cada línea. El apartado seguirá vigente. ¿Continuar?`)) return;
-      try { const r = await call(f.emp, 'liberarFletesParcial', f.id, monto); msg(r.mensaje, 'ok'); await verVig(); }
-      catch (e) { fallo(e); }
-    };
     tr.querySelector('.sFac').onchange = e => marcar(f.emp, f.id, { factura: e.target.value }, true);
     tr.querySelector('.iObs').onchange = e => marcar(f.emp, f.id, { obs: e.target.value }, true);
   });
@@ -888,7 +854,7 @@ async function verCarg() {
       <td class="num">${a.lineas}</td><td class="num">${fmt(a.usd)}</td><td class="num">${fmt(a.ves)}</td><td class="muted">${esc(a.por)}</td><td class="links">${descarga(a)}${(a.tipo === 'LIBERACION' || a.tipo === 'RECUPERACION' || a.tipo === 'AJUSTE') && !a.anulado && empsConta().indexOf(a.emp) >= 0 ? ` <button class="btn sm" data-anul="${a.id}" data-anemp="${esc(a.emp)}" data-anum="${esc(a.numero)}" title="Úselo si anuló este asiento en SFL: los apartados vuelven a vigentes para liberarlos de nuevo">Anulado en SFL</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="empty">Aún no hay cargadores.</td></tr>'}
     </tbody></table></div>`;
   $('#v-carg').querySelectorAll('[data-anul]').forEach(b => b.onclick = async () => {
-    const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL y pulse Aceptar:`, '');
+    const ref = prompt(`¿Ya anuló en SFL la liberación ${b.dataset.anum}?\nSus apartados volverán a «Vigentes» y podrá liberarlos de nuevo.\n\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
     if (ref === null) return;
     try { const r = await call(b.dataset.anemp, 'anularCargador', +b.dataset.anul, ref); msg(r.mensaje); await verCarg(); } catch (x) { fallo(x); }
   });
@@ -897,7 +863,6 @@ async function verCarg() {
 /* ================= GENERADOR DE RESERVAS Y CONTINGENCIAS ================= */
 const RV = { empresa: '', info: null, resultado: null };
 async function verReservas() {
-  if (S.unidad !== 'MAYOREO') { $('#v-reservas').innerHTML = '<div class="card"><h2>Reservas e impuestos semanales</h2><p>Pendiente de definir las reglas fiscales y cuentas de esta unidad. No se aplicarán las reglas de Mayoreo.</p></div>'; return; }
   const opciones = S.emps.filter(e => e.conta).map(e => e.empresa);
   if (!opciones.length && !S.admin) { $('#v-reservas').innerHTML = '<div class="card empty">Esta sección es exclusiva de Contabilidad.</div>'; return; }
   if (!RV.empresa || !opciones.includes(RV.empresa)) RV.empresa = opciones.includes(S.emp) ? S.emp : (opciones[0] || S.emp);
@@ -959,7 +924,7 @@ async function procesarReservas() {
     }
     const resp = await fetch('/api/reservas', { method: 'POST', headers: { 'Content-Type': contentType }, body: payload });
     const x = await resp.json(); if (!x.ok) throw new Error(x.error || 'No se pudo calcular la reserva.');
-    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = x.r.prismaCorreo?.encolado ? 'Cálculo terminado. Cargador espejo PRISMA en cola de envío.' : x.r.prismaCorreo?.duplicado ? 'Cálculo terminado. El correo espejo ya había sido generado.' : 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
+    RV.resultado = x.r; pintarResultadoReservas(); estado.textContent = 'Cálculo terminado. Los archivos de trabajo no se guardaron.';
   } finally { btn.disabled = false; cargando(-1); }
 }
 function pintarResultadoReservas() {
@@ -985,7 +950,6 @@ function pintarResultadoReservas() {
     ${/PRISMA/i.test(r.empresa) ? '' : `<section class="rv-tab-panel" data-rvpanel="prudencial" hidden><h3>Base de cálculo prudencial</h3>${detalleBase}<h3 class="rv-subheading">Distribución por departamento</h3>${deptTable}</section>`}
     <section class="rv-tab-panel" data-rvpanel="legales" ${/PRISMA/i.test(r.empresa) ? '' : 'hidden'}><h3>Patente, LOCTI y servicios prestados</h3><p class="muted">Base legal en Bs: movimientos netos del mes de 4.0.0.00.0.000 (si no existe en el Balance se toma como cero) + 6.0.0.00.0.000 − 6.1.1.12.1.001. Para PRISMA Patente es 3% y LOCTI 0,5%. Tasa manual: ${fmt(r.apartadosLegales.tasa,4)}.</p><div class="tw"><table class="rv-report-table"><thead><tr><th>Concepto</th><th>Alícuota</th><th class="num">Base</th><th class="num">Monto Bs.</th><th class="num">Monto USD</th></tr></thead><tbody><tr><td>Patente</td><td>${fmt(r.apartadosLegales.patente.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.patente.usd,2)}</td></tr><tr><td>LOCTI</td><td>0,50%</td><td class="num">${fmt(r.apartadosLegales.baseV,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.ves,2)}</td><td class="num">${fmt(r.apartadosLegales.locti.usd,2)}</td></tr><tr><td>Servicios prestados PRISMA</td><td>${fmt(r.apartadosLegales.servicios.tasa,2)}%</td><td class="num">${fmt(r.apartadosLegales.servicios.ventasUsd,2)} USD</td><td class="num">—</td><td class="num">${fmt(r.apartadosLegales.servicios.usd,2)}</td></tr></tbody></table></div><p class="muted">NIT PRISMA usado en el cargador: ${esc(r.apartadosLegales.servicios.nit)}. En PRISMA, los servicios se contabilizan como débito a 1.1.3.01.6.901 y crédito a 6.1.1.20.1.900.</p></section>
     <p class="rv-report-foot">Cargador SFL: Paquete CG · Tipo de asiento CG · Contabilidad A · ${r.lineas.length} líneas. Los importes de la vista se muestran según la moneda seleccionada para el reporte.</p>
-    ${r.prismaCorreo ? `<div class="msg ${r.prismaCorreo.encolado ? 'ok' : r.prismaCorreo.duplicado ? 'info' : 'err'}">${r.prismaCorreo.encolado ? `Cargador espejo PRISMA agregado a la bandeja de Contabilidad (${esc((r.prismaCorreo.para || []).join(', '))}). El robot lo enviará con el adjunto.` : r.prismaCorreo.duplicado ? 'Este cargador ya fue encolado anteriormente; no se duplicó el correo.' : esc(r.prismaCorreo.error || 'No se pudo encolar el cargador PRISMA.')}</div>` : ''}
     <div class="row rv-downloads"><button class="btn pri" id="rvDescargarCargador">Descargar cargador SFL</button><button class="btn" id="rvDescargarReporte">Descargar reporte Excel</button></div></div>`;
   $('#rvResultado').querySelectorAll('[data-rvtab]').forEach(b => b.onclick = () => {
     $('#rvResultado').querySelectorAll('[data-rvtab]').forEach(x=>x.classList.toggle('on',x===b));
@@ -1359,13 +1323,15 @@ function ligarCtas() {
 /* ---------- Provisión semanal (cada rubro en su moneda, Bs o $; se sube a SFL y se reversa en el apartado del mes) ---------- */
 const montoMon = (u, v) => [u ? '$ ' + fmt(u) : '', v ? 'Bs ' + fmt(v) : ''].filter(Boolean).join(' + ') || '$ ' + fmt(0);
 const totProv = (fs, get) => montoMon(sum(fs.filter(f => f.moneda !== 'VES'), get), sum(fs.filter(f => f.moneda === 'VES'), get));
-const PV = { semana: 0, datos: null, montos: {}, grupo: 'FIJO' };
+const PV = { semana: 0, datos: null, montos: {}, hcm: {}, grupo: 'FIJO' };
+const montosHcm = (montos) => Object.fromEntries(Object.entries(montos).map(([k,v])=>[k,PV.datos.filas.find(f=>f.codigo===k)?.hcm?{monto:v,hcmMensual:PV.hcm[k]}:v]));
 async function verProv() {
   const v = $('#v-prov');
   const casa = S.emp && empsConta().indexOf(S.emp) >= 0 ? S.emp : '';
   if (!casa) { v.innerHTML = '<div class="card empty">Elija una casa en el selector «Casa» de la izquierda para ver su provisión semanal.</div>'; return; }
   PV.datos = await call(casa, 'provision', PV.semana || 0); PV.semana = PV.datos.semana; PV.casa = casa;
-  PV.tasas = { tasaCorp: PV.datos.tasaCorp, tasaBcv: PV.datos.tasaBcv }; PV.asiento = PV.datos.asiento; PV.montos = {}; PV.datos.filas.forEach(f => { PV.montos[f.codigo] = f.registrado !== null ? f.registrado : f.sugerido; });
+  PV.hcm = Object.fromEntries(PV.datos.filas.filter(f=>f.hcm).map(f=>[f.codigo,f.hcmMensual ?? ""]));
+  PV.montos = {}; PV.datos.filas.forEach(f => { PV.montos[f.codigo] = f.registrado !== null ? f.registrado : f.sugerido; });
   pintarProv();
 }
 function pintarProv() {
@@ -1376,40 +1342,38 @@ function pintarProv() {
   const tot = totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0);
   const montoGrupo = () => totProv(filasGrupo, reg ? f => Number(f.registrado) || 0 : f => Number(PV.montos[f.codigo]) || 0);
   v.innerHTML = `<div class="sec"><h2>${tag(PV.casa)} Provisión semanal · ${esc(d.per)}</h2>
-    <p class="muted">Cada rubro conserva su moneda base y genera ambas monedas. El monto sugerido es el ${Math.round(d.pct * 100)} % acumulado del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
+    <p class="muted">Cada rubro se provisiona en su moneda (Bs o $). El monto sugerido es el ${Math.round(d.pct * 100)} % del apartado de ${esc(d.perAnt)}. Cada semana sale con su cargador SFL (misma fuente y referencia del apartado). Antes del apartado final, anule esos asientos en SFL y márquelos aquí con «Anulado en SFL».</p>
     <div class="row tabs-area">${d.semanas.map(x => `<button class="${x.semana === d.semana ? 'on' : ''}" data-sem="${x.semana}">Semana ${x.semana}${x.registrada ? (x.anulado ? ' · anulada' : x.asientoId ? ' · cargador' : ' · registrada') : ''}</button>`).join('')}</div>
-    ${!reg ? `<div class="card"><b>Datos contables de la semana</b><div class="row"><label>Tasa corporativa <input id="pvCorp" value="${esc(PV.tasas.tasaCorp)}"></label><label>Tasa BCV <input id="pvBcv" value="${esc(PV.tasas.tasaBcv)}"></label><label>N.º asiento SFL <input id="pvAsiento" value="${esc(PV.asiento)}"></label></div></div>` : `<p class="muted">Tasas originales: Corporativa ${esc(sem.tasaCorp ?? 'No registrada')} · BCV ${esc(sem.tasaBcv ?? 'No registrada')} · ${sem.confirmado ? 'Contabilizado en SFL' : 'Sin confirmación'} ${sem.anulado ? ' · Anulación: '+esc(sem.anuladoEn) : ''}</p>`}
-    ${!reg && d.semanas.some(x=>x.semana<d.semana && x.registrada && !x.anulado && !x.reversada) ? '<div class="msg info">Atención: hay provisiones anteriores pendientes de anular en SFL.</div>' : ''}
     <div class="row tabs-area">${grupos.map(g => `<button class="${g.id === PV.grupo ? 'on' : ''}" data-pv-grupo="${g.id}">${g.nombre} <span class="muted">(${d.filas.filter(f => f.grupo === g.id).length})</span></button>`).join('')}</div>
     ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · ${montoMon(sem.totalUSD, sem.totalVES)} · por ${esc(sem.por)}${sem.anulado ? ' · <b>anulado en SFL</b>' + (sem.anulacionRef ? ' (' + esc(sem.anulacionRef) + ')' : '') + ' por ' + esc(sem.anuladoPor) : sem.asientoId ? ' · <b>pendiente por anular en SFL</b>' : ''}</div>` : ''}
     ${d.conReverso && (d.reversoPendiente || d.reversoPendienteVES) ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: ${montoMon(d.reversoPendiente, d.reversoPendienteVES)}</div>` : ''}
-    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th>Moneda</th><th class="num">Apartado ${esc(d.perAnt)}</th><th class="num">Semana ${d.semana}</th><th class="num">Saldo vigente registrado</th><th>Semanas</th></tr></thead><tbody>
+    ${filasGrupo.filter(f=>f.hcm).map(f=>`<div class="card"><b>${esc(f.codigo)} · Retenciones HCM</b><p class="muted">Mes anterior: ${f.hcmAnterior==null?'Sin historial':fmt(f.hcmAnterior)} ${esc(f.moneda)}. Estimación mensual editable; se aplica el 25% semanal.</p>${reg?'':`<input class="monto" type="number" min="0" step="0.01" data-hcm="${esc(f.codigo)}" value="${esc(PV.hcm[f.codigo] ?? '')}" placeholder="Monto mensual">`}</div>`).join('')}
+    <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th>Moneda</th><th class="num">Apartado ${esc(d.perAnt)}</th><th class="num">Semana ${d.semana}</th><th class="num">Acumulado registrado</th><th>Semanas</th></tr></thead><tbody>
     ${filasGrupo.map(f => `<tr><td><b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td>${f.moneda === 'VES' ? 'Bs' : '$'}</td><td class="num">${fmt(f.base)}</td>
       <td class="num">${reg ? fmt(f.registrado || 0) : `<input class="monto" inputmode="decimal" data-pv="${esc(f.codigo)}" value="${fmt(PV.montos[f.codigo] || 0, 2)}">`}</td>
       <td class="num">${fmt(f.acumulado)}</td><td>${f.semanas.map(n => 'S' + n).join(', ') || '—'}</td></tr>`).join('') || '<tr><td colspan="7" class="empty">No hay rubros con provisión semanal. Se toman solos los de la cuenta 7.1.3.41.1.900; para otros, marque «Provisión semanal» en Distribuciones › Apartados y su reparto.</td></tr>'}
     </tbody><tfoot><tr><th colspan="4">${filasGrupo.length} rubros · total general ${tot}</th><th class="num" id="pvTot">${montoGrupo()}</th><th></th><th></th></tr></tfoot></table></div>
     <div class="row" style="margin-top:14px">
-      <button class="btn" id="bPvLin">Ver líneas para SFL</button>${reg && sem.asientoId && !sem.anulado && !sem.confirmado && !sem.reversada ? '<button class="btn" id="bPvConf">Confirmar contabilización SFL</button>' : ''}
+      <button class="btn" id="bPvLin">Ver líneas para SFL</button>
       ${reg ? (sem.asientoId && !sem.anulado ? '<button class="btn pri" id="bPvAnu">Anulado en SFL</button>' : sem.reversada ? '' : '<button class="btn" id="bPvDes">Volver a generar esta semana</button>') : '<button class="btn pri" id="bPvCar">Generar cargador SFL</button>'}
       <span style="flex:1"></span><button class="btn" id="bPvMail" title="Envía ahora a Contabilidad el correo de la semana (el robot lo envía solo los lunes)">Enviar correo de la semana</button></div></div>`;
   v.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { PV.semana = +b.dataset.sem; verProv().catch(fallo); });
   v.querySelectorAll('[data-pv-grupo]').forEach(b => b.onclick = () => { PV.grupo = b.dataset.pvGrupo; pintarProv(); });
   v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = montoGrupo(); });
-  if ($('#pvCorp')) { $('#pvCorp').oninput = e => PV.tasas.tasaCorp = parseNum(e.target.value); $('#pvBcv').oninput = e => PV.tasas.tasaBcv = parseNum(e.target.value); $('#pvAsiento').oninput = e => PV.asiento = e.target.value; }
-  if ($('#bPvConf')) $('#bPvConf').onclick = async () => { if (!confirm('¿Confirma que el asiento fue contabilizado en SFL?')) return; try { PV.datos = await call(PV.casa, 'confirmarProvision', d.semana); pintarProv(); } catch(x) { fallo(x); } };
+  v.querySelectorAll('[data-hcm]').forEach(i=>i.oninput=()=>{PV.hcm[i.dataset.hcm]=i.value;});
   $('#bPvLin').onclick = () => lineasProv().catch(fallo);
   if ($('#bPvReg')) $('#bPvReg').onclick = async () => {
     const n = prompt(`Número de asiento que le dio SFL a la provisión de la semana ${d.semana} (${totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0)}):`);
     if (!n) return;
-    try { PV.datos = await call(PV.casa, 'registrarProvision', d.semana, PV.montos, n.trim()); pintarProv(); msg('Semana ' + d.semana + ' registrada. Se reversará en el apartado de ' + d.per + '.'); } catch (x) { fallo(x); }
+    try { PV.datos = await call(PV.casa, 'registrarProvision', d.semana, montosHcm(PV.montos), n.trim()); pintarProv(); msg('Semana ' + d.semana + ' registrada. Se reversará en el apartado de ' + d.per + '.'); } catch (x) { fallo(x); }
   };
   if ($('#bPvCar')) $('#bPvCar').onclick = async () => {
     const t = totProv(d.filas, f => Number(PV.montos[f.codigo]) || 0);
-    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por ${t}? Usará el número ${PV.asiento}.`)) return;
-    try { PV.datos = await call(PV.casa, 'cargadorProvision', d.semana, PV.montos, PV.asiento, PV.tasas); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
+    if (!confirm(`¿Generar el cargador SFL de la provisión semana ${d.semana} de ${d.per} por ${t}? Usará el próximo número de asiento.`)) return;
+    try { PV.datos = await call(PV.casa, 'cargadorProvision', d.semana, montosHcm(PV.montos)); const m = PV.datos.mensaje; pintarProv(); msg(m); } catch (x) { fallo(x); }
   };
   if ($('#bPvAnu')) $('#bPvAnu').onclick = async () => {
-    const r = prompt(`¿Ya anuló en SFL el asiento ${sem.asiento} (provisión semana ${d.semana})?\nEscriba el N° o referencia de la anulación en SFL y pulse Aceptar:`, '');
+    const r = prompt(`¿Ya anuló en SFL el asiento ${sem.asiento} (provisión semana ${d.semana})?\nEscriba el N° o referencia de la anulación en SFL (opcional) y pulse Aceptar:`, '');
     if (r === null) return;
     try { PV.datos = await call(PV.casa, 'anularProvision', d.semana, r); pintarProv(); msg('Semana ' + d.semana + ' marcada como anulada en SFL.'); } catch (x) { fallo(x); }
   };
@@ -1422,13 +1386,13 @@ function pintarProv() {
 async function lineasProv() {
   const d = PV.datos, sem = d.semanas.find(x => x.semana === d.semana);
   const montos = sem && sem.registrada ? Object.fromEntries(d.filas.filter(f => f.registrado).map(f => [f.codigo, f.registrado])) : PV.montos;
-  const r = await call(PV.casa, 'lineasProvision', d.semana, montos, PV.tasas);
+  const r = await call(PV.casa, 'lineasProvision', d.semana, montosHcm(montos));
   const filas = r.items.flatMap(x => x.lineas.map(l => ({ ...l, rubro: x.codigo })));
   const hayU = filas.some(l => l.dUSD || l.cUSD), hayV = filas.some(l => l.dVES || l.cVES);
   const dU = sum(filas, l => l.dUSD), cU = sum(filas, l => l.cUSD), dV = sum(filas, l => l.dVES), cV = sum(filas, l => l.cVES);
   const cuadra = Math.abs(dU - cU) < 0.005 && Math.abs(dV - cV) < 0.005;
   modal(`<h2>Líneas para SFL · semana ${d.semana} · ${esc(d.per)}</h2>
-    <p class="muted">Cada rubro se convierte a ambas monedas según su tasa. Los registros históricos conservan sus líneas originales. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
+    <p class="muted">Cada rubro va en su moneda (Bs o $), con 0 en la otra. Transcríbalas en SFL con la fuente «${esc(filas[0] ? filas[0].fuente : '')}».</p>
     ${r.errores.length ? `<div class="msg err">${r.errores.map(esc).join('<br>')}</div>` : ''}
     <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta</th><th>Centro de costo</th><th>NIT</th>${hayU ? '<th class="num">Débito $</th><th class="num">Crédito $</th>' : ''}${hayV ? '<th class="num">Débito Bs</th><th class="num">Crédito Bs</th>' : ''}<th>Referencia</th></tr></thead><tbody>
     ${filas.map(l => `<tr><td>${esc(l.rubro)}</td><td>${esc(l.cuenta)}</td><td>${esc(l.cc)}</td><td>${esc(l.nit)}</td>${hayU ? `<td class="num">${l.dUSD ? fmt(l.dUSD) : ''}</td><td class="num">${l.cUSD ? fmt(l.cUSD) : ''}</td>` : ''}${hayV ? `<td class="num">${l.dVES ? fmt(l.dVES) : ''}</td><td class="num">${l.cVES ? fmt(l.cVES) : ''}</td>` : ''}<td>${esc(l.ref)}</td></tr>`).join('')}
@@ -1461,7 +1425,6 @@ const MES3 = ['ENE', 'FEB', 'MAR', 'ABR', 'MAY', 'JUN', 'JUL', 'AGO', 'SEP', 'OC
 function mesesAtras(per, n) { const m = MES3.indexOf(per.slice(0, 3)), y = 2000 + +per.slice(-2), out = []; for (let i = 0; i < n; i++) { const d = new Date(y, m - i, 1); out.push(MES3[d.getMonth()] + '.' + String(d.getFullYear()).slice(-2)); } return out; }
 async function verRecup() {
   const v = $('#v-recup');
-  if (S.unidad !== 'MAYOREO') { v.innerHTML = '<div class="card"><h2>Recuperaciones</h2><p>Pendiente de definir el proceso de recuperación de esta unidad.</p></div>'; return; }
   if (!S.emps.some(e => e.empresa === 'PRISMA' && e.conta)) { v.innerHTML = '<div class="card empty">Esta sección es para Contabilidad de PRISMA.</div>'; return; }
   RC.d = await call('PRISMA', 'recupDatos', RC.per || ''); RC.per = RC.d.per;
   pintarRecup();
@@ -1629,12 +1592,12 @@ function ligarCC() {
 const C = { emp: '' };
 const adminCall = (op, ...args) => unwrap(window.__adminRpc(op, args));
 async function verCfg() {
-  if (!S.emps.some(e=>e.adminUnidad)) { $('#v-cfg').innerHTML = '<div class="card empty">Esta sección es solo para administradores.</div>'; return; }
-  const emps = S.emps.filter(e=>e.adminUnidad).map(e => e.empresa);
-  if (emps.indexOf(C.emp) < 0) C.emp = emps.includes(S.emp) ? S.emp : emps[0];
-  const [admins, params, resp] = await Promise.all([S.admin?adminCall('listar'):Promise.resolve([]), call(C.emp, 'parametros'), call(C.emp, 'responsables')]);
+  if (!S.admin) { $('#v-cfg').innerHTML = '<div class="card empty">Esta sección es solo para administradores.</div>'; return; }
+  const emps = S.emps.map(e => e.empresa);
+  if (emps.indexOf(C.emp) < 0) C.emp = todas() ? emps[0] : S.emp;
+  const [admins, params, resp] = await Promise.all([adminCall('listar'), call(C.emp, 'parametros'), call(C.emp, 'responsables')]);
   let h = `<h2>Configuración</h2><p class="muted">Solo la ven los administradores de la aplicación.</p>
-    <div class="card sec" ${S.admin?'':'hidden'}><h3>Administradores corporativos</h3><p class="muted">Ven todas las casas como Contabilidad, importan libros y entran a esta configuración.</p>
+    <div class="card sec"><h3>Administradores de la aplicación</h3><p class="muted">Ven todas las casas como Contabilidad, importan libros y entran a esta configuración.</p>
       <div class="tw"><table><thead><tr><th>Correo</th><th>Agregado por</th><th>Fecha</th><th></th></tr></thead><tbody>
       ${admins.map(a => `<tr><td><b>${esc(a.email)}</b>${a.email === S.usuario ? ' <span class="pill p-blue">usted</span>' : ''}</td><td class="muted">${esc(a.por)}</td><td class="muted">${esc(a.fecha)}</td>
         <td>${a.fijo ? '<span class="pill p-amber" title="Se cambia en Vercel › Settings › Environment Variables › ADMINISTRADORES">fijo</span>' : (a.email === S.usuario ? '' : `<button class="btn sm aQuitar" data-e="${esc(a.email)}">Quitar</button>`)}</td></tr>`).join('')}
@@ -1767,23 +1730,4 @@ if ($('#hAyuda')) $('#hAyuda').onclick = async () => {
   if (vista === 'ayuda') { verAyuda().catch(fallo); return; }
   ir('ayuda');
 };
-/* V58.3: administración corporativa de accesos existentes */
-async function verRoles() {
-  const v = $('#v-roles');
-  if (!S.admin) { v.textContent = 'Solo administradores corporativos.'; return; }
-  const datos = await adminCall('accesos');
-  const roles = ['ADMIN','CONTABILIDAD','OPERATIVO','DENEGADO'];
-  const unidades = Object.keys(NOMBRES_UNIDAD);
-  const opciones = (arr, val) => arr.map(x=>`<option value="${esc(x)}" ${x===val?'selected':''}>${esc(x)}</option>`).join('');
-  v.innerHTML = `<div class="card sec"><h2>Roles y accesos</h2><p class="muted">Accesos explícitos por unidad. Los permisos legados y administradores corporativos se conservan. Operativo requiere responsables por área.</p><div class="row"><input id="raBuscar" placeholder="Buscar correo, unidad o rol"><button class="btn" id="raExport">Exportar accesos</button></div><div class="tw"><table><thead><tr><th>Correo</th><th>Unidad</th><th>Rol</th><th>Acción</th></tr></thead><tbody id="raFilas"></tbody></table></div><h3>Asignar acceso</h3><div class="row"><input id="raCorreo" type="email" placeholder="Correo corporativo"><select id="raUnidad">${opciones(unidades,'')}</select><select id="raRol">${opciones(roles,'OPERATIVO')}</select><button class="btn pri" id="raGuardar">Guardar</button></div></div><div class="card sec"><h3>Carga masiva Excel</h3><p>Una fila por correo y unidad. No elimina accesos ausentes del archivo.</p><div class="row"><button class="btn" id="raPlantilla">Descargar plantilla</button><input type="file" id="raArchivo" accept=".xlsx"><button class="btn pri" id="raImportar" disabled>Confirmar importación</button></div><div id="raPrevia"></div></div>`;
-  const pintar = () => { const f=$('#raBuscar').value.toLowerCase(); $('#raFilas').innerHTML=datos.filter(a=>[a.email,a.unidad,a.rol].join(' ').toLowerCase().includes(f)).map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(a.unidad)}</td><td><select>${opciones(roles,a.rol)}</select></td><td><button class="btn sm" data-email="${esc(a.email)}" data-unidad="${esc(a.unidad)}">Guardar</button></td></tr>`).join(''); $('#raFilas').querySelectorAll('button').forEach(b=>b.onclick=async()=>{try{if(!confirm('¿Actualizar acceso?'))return;await adminCall('guardarAcceso',b.dataset.email,b.dataset.unidad,b.closest('tr').querySelector('select').value);await verRoles();}catch(e){fallo(e);}}); };
-  pintar(); $('#raBuscar').oninput=pintar;
-  $('#raGuardar').onclick=async()=>{try{await adminCall('guardarAcceso',$('#raCorreo').value,$('#raUnidad').value,$('#raRol').value);await verRoles();}catch(e){fallo(e);}};
-  const exportar=async(filas,nombre)=>{await cargarXlsxLib();const X=window.XLSX,w=X.utils.book_new();X.utils.book_append_sheet(w,X.utils.aoa_to_sheet([['Correo','Unidad','Rol'],...filas]),'ACCESOS');X.writeFile(w,nombre);};
-  $('#raPlantilla').onclick=()=>exportar([],'Plantilla_accesos.xlsx').catch(fallo);
-  $('#raExport').onclick=()=>exportar(datos.map(a=>[a.email,a.unidad,a.rol]),'Accesos.xlsx').catch(fallo);
-  let pendientes=[];
-  $('#raArchivo').onchange=async()=>{pendientes=[];$('#raImportar').disabled=true;try{const f=$('#raArchivo').files[0];if(!f)return;await cargarXlsxLib();const X=window.XLSX,w=X.read(await f.arrayBuffer()),rows=X.utils.sheet_to_json(w.Sheets[w.SheetNames[0]],{header:1,defval:''});if(JSON.stringify(rows.shift()?.slice(0,3))!==JSON.stringify(['Correo','Unidad','Rol']))throw Error('Encabezados esperados: Correo, Unidad, Rol.');const vistos=new Set();for(const [i,r] of rows.entries()){if(!r.some(Boolean))continue;const [email,unidad,rol]=r.slice(0,3).map(x=>String(x).trim());const k=email.toLowerCase()+'|'+unidad;if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!unidades.includes(unidad)||!roles.includes(rol)||vistos.has(k))throw Error('Fila inválida o duplicada: '+(i+2));vistos.add(k);pendientes.push({email,unidad,rol});}if(!pendientes.length||pendientes.length>2000)throw Error('Importe entre 1 y 2000 filas.');$('#raPrevia').innerHTML=`<p>${pendientes.length} accesos válidos.</p><div class="tw"><table><tbody>${pendientes.map(a=>`<tr><td>${esc(a.email)}</td><td>${esc(a.unidad)}</td><td>${esc(a.rol)}</td><td>${datos.some(d=>d.email===a.email.toLowerCase()&&d.unidad===a.unidad)?'Actualizar':'Nuevo'}</td></tr>`).join('')}</tbody></table></div>`;$('#raImportar').disabled=false;}catch(e){$('#raPrevia').textContent=e.message;}};
-  $('#raImportar').onclick=async()=>{if(!confirm('¿Aplicar '+pendientes.length+' accesos?'))return;$('#raImportar').disabled=true;try{await adminCall('cargaAccesos',pendientes);await verRoles();msg('Accesos importados.');}catch(e){fallo(e);$('#raImportar').disabled=false;}};
-}
 })();

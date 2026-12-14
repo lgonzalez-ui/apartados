@@ -36,13 +36,13 @@ export async function empresaPorCodigo(q: Q, codigo: string): Promise<{ id: numb
   return e;
 }
 
-export async function contexto(q: Q, empresaId: number, exigirTasas = false, soloMaestros = false): Promise<Ctx> {
+export async function contexto(q: Q, empresaId: number, exigirTasas = false): Promise<Ctx> {
   const [e] = await q('SELECT id, codigo, prefijo FROM empresas WHERE id = $1', [empresaId]);
   if (!e) throw new Error('Casa no encontrada.');
   const cfg: Record<string, string> = {};
   (await q('SELECT clave, valor FROM config WHERE empresa_id = $1', [empresaId])).forEach(r => { cfg[r.clave] = r.valor; });
   Object.keys(DEF).forEach(k => { if (cfg[k] === undefined || cfg[k] === '') cfg[k] = DEF[k]; });
-  const fecha = fechaISO(cfg.PERIODO) || (soloMaestros ? new Date(2000, 0, 1) : null);
+  const fecha = fechaISO(cfg.PERIODO);
   if (!fecha) throw new Error(e.codigo + ': falta el mes del asiento (PERIODO).');
   const ctx: Ctx = {
     empresaId, empresa: e.codigo, prefijo: e.prefijo || prefijoEmpresa(e.codigo), cfg, periodo: fecha,
@@ -73,24 +73,21 @@ export async function contexto(q: Q, empresaId: number, exigirTasas = false, sol
 }
 
 /* ================================================================ permisos */
-export interface Acceso { email: string; conta: boolean; areas: string[]; adminUnidad?: boolean; unidad?: string; preparada?: boolean }
+export interface Acceso { email: string; conta: boolean; areas: string[] }
 import { esAdministrador } from './admins';
-import { permisoUnidad } from './unidades';
 export { esAdministrador };
 
 export async function acceso(q: Q, empresaId: number, email: string): Promise<Acceso> {
   email = email.toLowerCase();
-  const p = await permisoUnidad(q, empresaId, email);
-  if (p.rol === 'DENEGADO') return { email, conta:false, areas:[], unidad:p.unidad, preparada:p.preparada };
   const [c] = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'CORREOS_CONTABILIDAD'", [empresaId]);
-  const conta = ['CORPORATIVO','ADMIN','CONTABILIDAD'].includes(p.rol) || (p.rol === 'LEGADO' && listaCorreos(c?.valor).indexOf(email) >= 0);
+  const conta = (await esAdministrador(q, email)) || listaCorreos(c?.valor).indexOf(email) >= 0;
   const resp = await q('SELECT area, correos, usuarios FROM responsables WHERE empresa_id = $1', [empresaId]);
   const mias = resp.filter(r => listaCorreos(r.usuarios).concat(listaCorreos(r.correos)).indexOf(email) >= 0).map(r => r.area);
   const conCat = (await q('SELECT DISTINCT UPPER(TRIM(area)) AS area FROM catalogo WHERE empresa_id = $1', [empresaId])).map(r => r.area);
   const [oc] = await q("SELECT valor FROM config WHERE empresa_id = $1 AND clave = 'AREAS_OCULTAS'", [empresaId]);
   const ocultas = String(oc?.valor || '').toUpperCase().split(/[,;]+/).map(x => x.trim()).filter(Boolean);
   const visibles = AREAS.filter(t => (!t.opcional || conCat.indexOf(t.area) >= 0) && ocultas.indexOf(t.area) < 0).map(t => t.area);
-  return { email, conta, areas: conta ? visibles : visibles.filter(a => mias.indexOf(a) >= 0), adminUnidad: ['CORPORATIVO','ADMIN'].includes(p.rol), unidad:p.unidad, preparada:p.preparada };
+  return { email, conta, areas: conta ? visibles : visibles.filter(a => mias.indexOf(a) >= 0) };
 }
 export function exigirConta(a: Acceso) { if (!a.conta) throw new Error('Esta acción es solo para Contabilidad.'); }
 export function exigirArea(a: Acceso, area: string) { if (!a.conta && a.areas.indexOf(area) < 0) throw new Error('No tiene acceso al área ' + area + '.'); }
@@ -98,10 +95,10 @@ export function exigirArea(a: Acceso, area: string) { if (!a.conta && a.areas.in
 /** Casas en las que el usuario puede trabajar. */
 export async function misEmpresas(q: Q, email: string) {
   const es = await q('SELECT id, codigo FROM empresas WHERE activo ORDER BY id');
-  const out: { empresa: string; conta: boolean; areas: string[]; unidad?: string; preparada?: boolean; adminUnidad?: boolean }[] = [];
+  const out: { empresa: string; conta: boolean; areas: string[] }[] = [];
   for (const e of es) {
     const a = await acceso(q, e.id, email);
-    if (a.conta || a.areas.length) out.push({ empresa: e.codigo, conta: a.conta, areas: a.areas, unidad:a.unidad, preparada:a.preparada, adminUnidad:a.adminUnidad });
+    if (a.conta || a.areas.length) out.push({ empresa: e.codigo, conta: a.conta, areas: a.areas });
   }
   return out;
 }
@@ -119,10 +116,6 @@ async function gestionadosDelMes(q: Q, empresaId: number, per: string): Promise<
 }
 
 export async function inicio(q: Q, empresaId: number, a: Acceso) {
-  const [e] = await q('SELECT codigo FROM empresas WHERE id=$1', [empresaId]);
-  const cfg: Record<string,string> = {};
-  (await q('SELECT clave, valor FROM config WHERE empresa_id=$1',[empresaId])).forEach(r=>{cfg[r.clave]=r.valor;});
-  if (!fechaISO(cfg.PERIODO)) return {empresa:e.codigo, per:'', hoy:etiquetaFecha(ahoraCaracas()), conta:a.conta, misAreas:a.areas, tasaCorp:num(cfg.TASA_CORPORATIVA), tasaBcv:num(cfg.TASA_BCV_CIERRE), asiento:cfg.SFL_ASIENTO || '', periodoISO:'', areas:[]};
   const ctx = await contexto(q, empresaId);
   // El período de trabajo lo determina «Mes del asiento» en Datos del mes,
   // no el calendario del servidor. La fecha actual se conserva solo como referencia visual.
@@ -638,12 +631,10 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
   // Cuenta de balance del apartado (pasivo, o activo en los de ingreso): la contrapartida, que es la línea de balance de mayor monto.
   // (Ej.: SEG CCS debita una parte a 1.1.4.01.1.015 prepagado y acredita el total a 2.1.2.09.6.900: la cuenta del apartado es la segunda.)
   const ofs = leerOficinas(ctx.cfg.OFICINAS);
-  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos, oc.ofis, ad.usd AS monto_adicional_usd, ad.ves AS monto_adicional_ves,
-      COALESCE(lp.usd, 0) AS parcial_usd FROM apartados a
+  const filas = await q(`SELECT a.*, c.cuenta AS cta, COALESCE(pc.descripcion, '') AS cta_nombre, gs.gastos, oc.ofis, ad.usd AS monto_adicional_usd, ad.ves AS monto_adicional_ves FROM apartados a
     LEFT JOIN LATERAL (SELECT l.cuenta FROM lineas l WHERE l.apartado_id = a.id AND l.cuenta ~ '^[12]\\.' GROUP BY l.cuenta ORDER BY ABS(SUM(l.d_ves - l.c_ves)) + ABS(SUM(l.d_usd - l.c_usd)) DESC, MIN(l.n) LIMIT 1) c ON true
     LEFT JOIN plan_cuentas pc ON pc.empresa_id = a.empresa_id AND pc.cuenta = c.cuenta
     LEFT JOIN catalogo cat ON cat.empresa_id = a.empresa_id AND cat.codigo = a.codigo
-    LEFT JOIN LATERAL (SELECT SUM(monto_usd) AS usd FROM liberaciones_fletes_parciales WHERE empresa_id = a.empresa_id AND apartado_id = a.id) lp ON true
     LEFT JOIN LATERAL (SELECT ABS(SUM(l.d_usd - l.c_usd)) AS usd, ABS(SUM(l.d_ves - l.c_ves)) AS ves
       FROM lineas l WHERE l.apartado_id = a.id AND NULLIF(TRIM(cat.datos->>'Cuenta línea adicional'), '') IS NOT NULL
       AND l.cuenta = TRIM(cat.datos->>'Cuenta línea adicional')) ad ON true
@@ -664,7 +655,6 @@ export async function vigentes(q: Q, empresaId: number, a: Acceso) {
     filas: filas.filter(r => a.conta || a.areas.indexOf(r.area) >= 0).map(r => {
       const it = ctx.cat[r.codigo];
       return { id: r.id_registro, area: r.area, per: r.periodo, apartado: r.codigo, ref: r.referencia, moneda: r.moneda, ves: num(r.total_ves), usd: num(r.total_usd),
-        parcialUsd: num(r.parcial_usd), saldoParcialUsd: Math.max(0, num(r.total_usd) - num(r.parcial_usd)),
         cuentaAdicional: String(it?.['Cuenta línea adicional'] || '').trim(), etiquetaAdicional: String(it?.['Etiqueta línea adicional'] || 'Retenciones HCM'), montoAdicionalUsd: num(r.monto_adicional_usd), montoAdicionalVes: num(r.monto_adicional_ves),
         cuenta: r.cta || String(it?.['Cuenta contrapartida'] ?? ''), cuentaNombre: r.cta_nombre || '',
         gastos: (typeof r.gastos === 'string' ? JSON.parse(r.gastos) : r.gastos || []).map((g: any) => ({ cuenta: g.cuenta, nombre: ctx.cuentas[g.cuenta] || '', usd: num(g.usd), ves: num(g.ves) })),
@@ -752,34 +742,9 @@ async function prepararLiberacion(q: Q, ctx: Ctx, f: FiltroLib) {
   for (const r of elegidos) {
     const ls = await q('SELECT * FROM lineas WHERE apartado_id = $1 ORDER BY n', [r.id]);
     if (!ls.length) { errores.push(r.codigo + ' (' + r.id_registro + '): no se encontraron sus líneas.'); continue; }
-    let orig: Linea[] = ls.map(l => ({ cc: l.cc, cuenta: l.cuenta, desc: l.descripcion, fuente: l.fuente, ref: l.referencia, nit: l.nit, tasa: num(l.tasa),
+    const orig: Linea[] = ls.map(l => ({ cc: l.cc, cuenta: l.cuenta, desc: l.descripcion, fuente: l.fuente, ref: l.referencia, nit: l.nit, tasa: num(l.tasa),
       dVES: num(l.d_ves), dUSD: num(l.d_usd), cVES: num(l.c_ves), cUSD: num(l.c_usd) }));
-    let tot = { totalVES: num(r.total_ves), totalUSD: num(r.total_usd) };
-    // Si Fletes tuvo liberaciones parciales, la liberación final solo invierte el saldo restante.
-    if (String(r.area).toUpperCase() === 'FLETES') {
-      const previos = await q('SELECT monto_usd, lineas FROM liberaciones_fletes_parciales WHERE empresa_id = $1 AND apartado_id = $2 ORDER BY id', [ctx.empresaId, r.id]);
-      if (previos.length) {
-        const usadas: Record<number, { usd: number; ves: number }> = {};
-        for (const p of previos) {
-          const detalle = typeof p.lineas === 'string' ? JSON.parse(p.lineas) : p.lineas;
-          for (const x of detalle || []) {
-            const k = Number(x.n); usadas[k] = usadas[k] || { usd: 0, ves: 0 };
-            usadas[k].usd += num(x.usd); usadas[k].ves += num(x.ves);
-          }
-        }
-        let liberadoVES = 0;
-        orig = orig.map((l, i) => {
-          const n = Number(ls[i].n), usado = usadas[n] || { usd: 0, ves: 0 };
-          const netU = l.dUSD - l.cUSD, netV = l.dVES - l.cVES;
-          if (netV >= 0) liberadoVES += usado.ves;
-          const remU = Math.max(0, Math.abs(netU) - usado.usd), remV = Math.max(0, Math.abs(netV) - usado.ves);
-          return { ...l, dUSD: netU >= 0 ? remU : 0, cUSD: netU < 0 ? remU : 0,
-            dVES: netV >= 0 ? remV : 0, cVES: netV < 0 ? remV : 0 };
-        });
-        tot = { totalUSD: Math.max(0, num(r.total_usd) - previos.reduce((s, x) => s + num(x.monto_usd), 0)),
-          totalVES: Math.max(0, num(r.total_ves) - liberadoVES) };
-      }
-    }
+    const tot = { totalVES: num(r.total_ves), totalUSD: num(r.total_usd) };
     aps.push({ dbId: r.id, r, idRegistro: r.id_registro, id: r.codigo, clase: r.clase || 'GASTO', ...tot, lineas: construirLiberacion(ctx, tot, orig) });
   }
   return { aps, errores };
@@ -829,75 +794,6 @@ export async function liberarNomina(q: Q, empresaId: number, quien: string, forz
   return { liberados: r ? r.liberados : 0, mensaje: r?.mensaje };
 }
 
-
-/** Libera parcialmente un apartado de FLETES. El apartado sigue vigente y cada línea
- * usa su tasa histórica; el acumulado no puede superar el saldo original. */
-export async function liberarFletesParcial(q: Q, empresaId: number, a: Acceso, idRegistro: string, montoUSD: number) {
-  exigirConta(a);
-  const monto = redondear(num(montoUSD), 2);
-  if (!(monto > 0)) throw new Error('Indique un monto en USD mayor que cero.');
-  const [ap] = await q(`SELECT * FROM apartados WHERE empresa_id = $1 AND id_registro = $2 AND estado = 'VIGENTE' FOR UPDATE`, [empresaId, idRegistro]);
-  if (!ap) throw new Error('El apartado no está vigente o no existe.');
-  if (String(ap.area).toUpperCase() !== 'FLETES' || String(ap.moneda).toUpperCase() !== 'USD') throw new Error('La liberación parcial solo aplica a apartados de FLETES en USD.');
-  const originales = await q('SELECT * FROM lineas WHERE apartado_id = $1 ORDER BY n', [ap.id]);
-  const previos = await q('SELECT monto_usd, lineas FROM liberaciones_fletes_parciales WHERE empresa_id = $1 AND apartado_id = $2 ORDER BY id', [empresaId, ap.id]);
-  const usados: Record<number, number> = {};
-  for (const p of previos) {
-    const ls = typeof p.lineas === 'string' ? JSON.parse(p.lineas) : p.lineas;
-    for (const l of ls || []) usados[Number(l.n)] = (usados[Number(l.n)] || 0) + num(l.usd);
-  }
-  const restantes = originales.map(l => {
-    const original = Math.abs(num(l.d_usd) - num(l.c_usd));
-    const usd = Math.max(0, original - (usados[Number(l.n)] || 0));
-    return { l, usd, tasa: num(l.tasa) || num(ap.tasa) };
-  });
-  const saldo = Math.max(0, num(ap.total_usd) - previos.reduce((s, p) => s + num(p.monto_usd), 0));
-  if (monto > saldo + 0.005) throw new Error(`La liberación excede el saldo pendiente de $ ${fmtMiles(saldo)}.`);
-  const factor = monto / Math.max(0.000001, saldo);
-  const elegibles = restantes.filter(x => x.usd > 0);
-  const ultimos: Record<string, number> = {};
-  elegibles.forEach((x, i) => { const lado = num(x.l.d_usd) - num(x.l.c_usd) >= 0 ? 'D' : 'C'; ultimos[lado] = i; });
-  const asignado: Record<string, number> = { D: 0, C: 0 };
-  const detalle = elegibles.map((x, i) => {
-    const lado = num(x.l.d_usd) - num(x.l.c_usd) >= 0 ? 'D' : 'C';
-    let usd = i === ultimos[lado] ? redondear(monto - asignado[lado], 2) : redondear(x.usd * factor, 2);
-    usd = Math.max(0, Math.min(x.usd, usd)); asignado[lado] += usd;
-    const ves = redondear(usd * x.tasa, 2);
-    return { n: Number(x.l.n), usd, ves, tasa: x.tasa };
-  }).filter(x => x.usd > 0);
-  const lados = detalle.reduce((o: any, x: any) => { const orig = originales.find((l: any) => Number(l.n) === x.n); const lado = num(orig?.d_usd) - num(orig?.c_usd) >= 0 ? 'D' : 'C'; o[lado] += x.usd; return o; }, { D: 0, C: 0 });
-  if (!detalle.length || Math.abs(lados.D - monto) > 0.02 || Math.abs(lados.C - monto) > 0.02) throw new Error('No fue posible distribuir la liberación proporcionalmente entre los débitos y créditos originales.');
-  const byN = new Map(detalle.map(x => [x.n, x]));
-  const totalBs = detalle.reduce((s, x) => {
-    const original = originales.find((l: any) => Number(l.n) === x.n);
-    return s + (num(original?.d_ves) - num(original?.c_ves) >= 0 ? x.ves : 0);
-  }, 0);
-  const lineas: Linea[] = originales.flatMap(l => {
-    const d = byN.get(Number(l.n)); if (!d) return [];
-    const netU = num(l.d_usd) - num(l.c_usd), netV = num(l.d_ves) - num(l.c_ves);
-    // Conserva el sentido contable original y revierte proporcionalmente cada línea.
-    const usd = d.usd, ves = d.ves;
-    return [{
-      cc: l.cc, cuenta: l.cuenta, desc: `Liberación parcial Fletes · ${l.descripcion}`,
-      fuente: 'LIBERACION PARCIAL FLETES', ref: `LIBERACION PARCIAL FLETES ${ap.id_registro} · ${ap.periodo}`,
-      nit: l.nit, tasa: d.tasa,
-      dVES: netV < 0 ? ves : 0, dUSD: netU < 0 ? usd : 0,
-      cVES: netV >= 0 ? ves : 0, cUSD: netU >= 0 ? usd : 0
-    }];
-  });
-  const virtual: any = { idRegistro: ap.id_registro, id: ap.codigo, clase: ap.clase || 'GASTO', lineas };
-  const lt = lote('LP');
-  const { asientos, usados: nums } = await crearAsientos(q, await contexto(q, empresaId), 'LIBERACION', [virtual], a.email, lt);
-  const asiento = asientos[0];
-  await q(`INSERT INTO liberaciones_fletes_parciales (empresa_id, apartado_id, monto_usd, lineas, asiento_id, creado_por)
-    VALUES ($1,$2,$3,$4,$5,$6)`, [empresaId, ap.id, monto, JSON.stringify(detalle), asiento.id, a.email]);
-  await q('UPDATE apartados SET liberar = false, marcado_por = \'\', fecha_marca = NULL WHERE id = $1', [ap.id]);
-  await bitacora(q, empresaId, a.email, 'LIBERACION PARCIAL FLETES',
-    `${ap.id_registro} · USD ${fmtMiles(monto)} · Bs ${fmtMiles(totalBs)} · tasa histórica por línea · asiento ${nums.join(', ')}`);
-  await encolarCargador(q, await contexto(q, empresaId), 'LIBERACION', asientos, [{ ...virtual, totalUSD: monto, totalVES: totalBs, ref: ap.referencia, moneda: 'USD' }], a.email, [], `Liberación parcial de Fletes ${ap.id_registro}`);
-  return { mensaje: `Liberación parcial generada: $ ${fmtMiles(monto)} · Bs ${fmtMiles(totalBs)}. El apartado conserva un saldo de $ ${fmtMiles(saldo - monto)}.`, asientos, saldoUSD: saldo - monto };
-}
-
 /* ================================================================ configuración y asientos */
 export async function guardarConfig(q: Q, empresaId: number, a: Acceso, v: { asiento?: string; tasaCorp?: number | string; tasaBcv?: number | string; periodo?: string }) {
   exigirConta(a);
@@ -909,7 +805,7 @@ export async function guardarConfig(q: Q, empresaId: number, a: Acceso, v: { asi
   }
   if (v.tasaCorp !== undefined && v.tasaCorp !== '') { const n = num(v.tasaCorp); if (!(n > 0)) throw new Error('Tasa corporativa inválida.'); await poner('TASA_CORPORATIVA', String(n)); cambios.push('tasa corporativa'); }
   if (v.tasaBcv !== undefined && v.tasaBcv !== '') { const n = num(v.tasaBcv); if (!(n > 0)) throw new Error('Tasa BCV inválida.'); await poner('TASA_BCV_CIERRE', String(n)); cambios.push('tasa BCV'); }
-  if (v.periodo) { const m = String(v.periodo).match(/^(\d{4})-(0[1-9]|1[0-2])$/); if (!m) throw new Error('Mes inválido.'); await poner('PERIODO', m[1] + '-' + m[2] + '-01'); cambios.push('mes'); }
+  if (v.periodo) { const m = String(v.periodo).match(/^(\d{4})-(\d{2})$/); if (!m) throw new Error('Mes inválido.'); await poner('PERIODO', m[1] + '-' + m[2] + '-01'); cambios.push('mes'); }
   if (cambios.length) await bitacora(q, empresaId, a.email, 'DATOS DEL MES', cambios.join(', '));
   return inicio(q, empresaId, a);
 }

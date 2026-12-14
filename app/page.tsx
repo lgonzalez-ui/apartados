@@ -20,9 +20,8 @@ export default async function Inicio() {
         <button type="button" id="btnMenu" className="side-toggle" aria-controls="nav" aria-expanded="true" title="Plegar menú" aria-label="Plegar menú">‹</button>
         <div className="side-marca">
           <img id="hLogo" className="h-logo" alt="" hidden />
-          <span className="side-app">Apartados Global</span>
+          <span className="side-app">Apartados contables</span>
         </div>
-        <button id="hUnidad" className="btn unidad-switch" type="button">Cambiar unidad</button>
         <label className="side-lbl" htmlFor="hEmp">Casa</label>
         <select id="hEmp" className="sel-emp" title="Casa"></select>
         <nav id="nav">
@@ -38,7 +37,6 @@ export default async function Inicio() {
           <button data-v="dist" id="navDist" style={{ display: 'none' }} title="Distribuciones" aria-label="Distribuciones"><img className="nav-icon" src="/icons/icon-157.png" alt="" aria-hidden="true" /><span className="nav-label">Distribuciones</span></button>
           <button data-v="bit" id="navBit" style={{ display: 'none' }} title="Bitácora" aria-label="Bitácora"><img className="nav-icon" src="/icons/icon-87.png" alt="" aria-hidden="true" /><span className="nav-label">Bitácora</span></button>
           <button data-v="cfg" id="navCfg" style={{ display: 'none' }} title="Configuración" aria-label="Configuración"><img className="nav-icon" src="/icons/icon-71.png" alt="" aria-hidden="true" /><span className="nav-label">Configuración</span></button>
-          <button data-v="roles" id="navRoles" style={{ display: 'none' }}><span className="nav-label">Roles y accesos</span></button>
           <button data-v="ayuda" id="navAyuda" title="Ayuda" aria-label="Ayuda"><img className="nav-icon" src="/icons/icon-41.png" alt="" aria-hidden="true" /><span className="nav-label">Ayuda</span></button>
         </nav>
         <div className="side-user">
@@ -68,7 +66,6 @@ export default async function Inicio() {
           <section id="v-reservas" hidden></section>
           <section id="v-dist" hidden></section>
           <section id="v-cfg" hidden></section>
-          <section id="v-roles" hidden></section>
           <section id="v-ayuda" hidden></section>
         </main>
       </div>
@@ -76,6 +73,6 @@ export default async function Inicio() {
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
-    <Script src="/portal-v5814.js?v=5814" strategy="afterInteractive" />
+    <Script src="/portal.js?v=54" strategy="afterInteractive" />
   </>);
 }
