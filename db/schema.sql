@@ -394,3 +394,21 @@ ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_corp numeric;
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_bcv numeric;
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_en timestamptz;
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_por text;
+
+
+-- V58.20/V58.22: Auxiliar mensual de anticipos y retenciones de Seguros Caracas.
+CREATE TABLE IF NOT EXISTS seguros_caracas_auxiliar (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo text NOT NULL,
+  anticipo_usd numeric(18,2) NOT NULL DEFAULT 0,
+  retenciones_hcm_usd numeric(18,2) NOT NULL DEFAULT 0,
+  tasa_cierre numeric(18,6),
+  facturado boolean NOT NULL DEFAULT false,
+  observaciones text NOT NULL DEFAULT '',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, periodo)
+);
+CREATE INDEX IF NOT EXISTS seguros_caracas_auxiliar_empresa_periodo
+  ON seguros_caracas_auxiliar (empresa_id, periodo);
