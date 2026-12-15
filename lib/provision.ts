@@ -423,3 +423,19 @@ export async function guardarAuxiliarUtilidades(q: Q, empresaId: number, a: Acce
   await bitacora(q,empresaId,a.email,'AUXILIAR UTILIDADES',`${codigo}|${periodo}|${cc}|${redondear(monto,2)}|${!!dato.facturado}`);
   return {codigo,periodo,cc,monto: redondear(monto,2),facturado:!!dato.facturado};
 }
+
+
+/** Guarda en una sola operación la distribución mensual completa de utilidades por centro de costo. */
+export async function guardarAuxiliarUtilidadesLote(q: Q, empresaId: number, a: Acceso, datos: any[]) {
+  exigirConta(a);
+  if (!Array.isArray(datos) || !datos.length) throw new Error('No hay importes para guardar.');
+  const vistos = new Set<string>();
+  const resultados = [];
+  for (const dato of datos) {
+    const cc = String(dato.cc || '').trim();
+    if (!cc || vistos.has(cc)) throw new Error('Hay centros de costos vacíos o duplicados.');
+    vistos.add(cc);
+    resultados.push(await guardarAuxiliarUtilidades(q, empresaId, a, dato));
+  }
+  return { guardados: resultados.length, resultados };
+}

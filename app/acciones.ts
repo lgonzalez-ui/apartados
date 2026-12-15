@@ -60,6 +60,8 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   guardarAuxiliarCompromiso: { tx: true, fn: (q, id, a, [dato]) => P.guardarAuxiliarCompromiso(q, id, a, dato || {}) },
   leerAuxiliarUtilidades: { fn: (q, id, a, [codigo]) => P.leerAuxiliarUtilidades(q, id, a, String(codigo || '')) },
   guardarAuxiliarUtilidades: { tx: true, fn: (q, id, a, [dato]) => P.guardarAuxiliarUtilidades(q, id, a, dato || {}) },
+  guardarAuxiliarUtilidadesLote: { tx: true, fn: (q, id, a, [datos]) => P.guardarAuxiliarUtilidadesLote(q, id, a, Array.isArray(datos) ? datos : []) },
+  guardarAuxiliarUtilidadesLote: { tx: true, fn: (q, id, a, [datos]) => P.guardarAuxiliarUtilidadesLote(q, id, a, Array.isArray(datos) ? datos : []) },
   leerAuxiliarSegurosCaracas: { fn: (q, id, a) => P.leerAuxiliarSegurosCaracas(q, id, a) },
   guardarAuxiliarSegurosCaracas: { tx: true, fn: (q, id, a, [dato]) => P.guardarAuxiliarSegurosCaracas(q, id, a, dato || {}) },
   lineasProvision: { fn: (q, id, a, [semana, montos, tasas]) => P.lineasSemana(q, id, a, Number(semana), montos, tasas) },
