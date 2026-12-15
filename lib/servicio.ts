@@ -211,7 +211,7 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
   const validos: Record<string, boolean> = {};
   Object.keys(ctx.cat).forEach(c => { if (areaDe(ctx.cat[c]) === area && esSi(ctx.cat[c]['Activo'])) validos[c] = true; });
   const actuales: Record<number, any> = {};
-  (await q('SELECT id, codigo FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, area])).forEach(r => { actuales[r.id] = r; });
+  (await q('SELECT id, codigo, cc, monto FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, area])).forEach(r => { actuales[r.id] = r; });
   const [mx] = await q('SELECT COALESCE(MAX(orden), 0) AS m FROM cargas WHERE empresa_id = $1 AND area = $2', [empresaId, area]);
   let orden = num(mx.m) + 1;
   const errores: string[] = []; let hechos = 0;
@@ -224,7 +224,17 @@ export async function guardarCarga(q: Q, empresaId: number, a: Acceso, area: str
         if (!r || r.codigo !== String(c.original || '').trim()) throw new Error('la fila cambió desde que abrió la pantalla. Recargue.');
         const cod = String(v.codigo ?? r.codigo).trim();
         const quita = c.borrar || cod !== r.codigo || String(v.estado || '').toUpperCase() === 'ANULADO';
-        if (quita && !a.conta && obligatorioEnMes(ctx.cat[r.codigo], fechaTrabajo) && esSi(ctx.cat[r.codigo]?.['Activo'])) throw new Error('"' + r.codigo + '" es obligatorio este mes. Solo Contabilidad puede quitarlo o anularlo.');
+        let borrarCentroSinSaldo = false;
+        if (c.borrar && tab.porCC) {
+          const montoFila = num(r.monto);
+          if (montoFila !== 0) throw new Error('No se puede eliminar este centro porque tiene un importe cargado. Deje el monto en cero y guarde primero.');
+          const [saldoCC] = await q(`SELECT COALESCE(ABS(SUM(l.d_usd-l.c_usd)) + ABS(SUM(l.d_ves-l.c_ves)),0) AS saldo
+            FROM apartados a JOIN lineas l ON l.apartado_id = a.id
+            WHERE a.empresa_id=$1 AND a.codigo=$2 AND l.cc=$3 AND a.estado='VIGENTE'`, [empresaId, r.codigo, String(r.cc || '')]);
+          if (num(saldoCC?.saldo) > 0.000001) throw new Error('No se puede eliminar: este centro de costo mantiene saldo vigente.');
+          borrarCentroSinSaldo = true;
+        }
+        if (quita && !borrarCentroSinSaldo && !a.conta && obligatorioEnMes(ctx.cat[r.codigo], fechaTrabajo) && esSi(ctx.cat[r.codigo]?.['Activo'])) throw new Error('"' + r.codigo + '" es obligatorio este mes. Solo Contabilidad puede quitarlo o anularlo.');
         if (c.borrar) { await q('DELETE FROM cargas WHERE id = $1', [c.id]); hechos++; continue; }
         if (!validos[cod]) throw new Error('"' + cod + '" no es un apartado activo de ' + area + '.');
         validar(ctx, tab, v);

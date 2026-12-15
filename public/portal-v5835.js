@@ -378,7 +378,7 @@ function pintarCarga() {
       <div style="max-width:260px;margin:12px 0"><label>Mes de reconocimiento<input id="uPeriodo" type="month" value="${esc(S.utilPeriodo || '')}" style="display:block;width:100%;padding:9px;border:1px solid #94a3b8;border-radius:7px"></label></div>
       <div class="tw"><table class="rv-report-table"><thead><tr><th>Centro de costo</th><th class="num">Importe mensual USD</th><th>Factura</th><th class="num">Acumulado pendiente USD</th></tr></thead><tbody>${(d.ccsInfo||[]).map(c=>{const rec=(S.utilAux||[]).find(x=>x.periodo===(S.utilPeriodo||'')&&x.cc===c.cc);const total=(S.utilAux||[]).filter(x=>x.cc===c.cc&&!x.facturado).reduce((a,x)=>a+Number(x.monto_usd||0),0);return `<tr><td><b>${esc(c.cc)}</b><div class="muted">${esc(c.nombre||'')}</div></td><td class="num"><input class="monto" data-u-monto="${esc(c.cc)}" type="number" min="0" step="0.01" placeholder="0.00" value="${rec?esc(rec.monto_usd):''}" style="max-width:180px;text-align:right"></td><td><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-u-facturado="${esc(c.cc)}" ${rec?.facturado?'checked':''}> Facturado</label></td><td class="num"><b>${fmt(total)}</b></td></tr>`;}).join('') || '<tr><td colspan="4">No hay centros de costos configurados para esta empresa.</td></tr>'}</tbody><tfoot><tr><th>Total del mes</th><th class="num" id="uTotalMes">0.00</th><th></th><th class="num" id="uTotalPendiente">${fmt((S.utilAux||[]).filter(x=>!x.facturado).reduce((a,x)=>a+Number(x.monto_usd||0),0))}</th></tr></tfoot></table></div>
       <label style="display:block;margin-top:10px">Observaciones generales<input id="uObs" placeholder="Detalle del cálculo o período" style="width:100%"></label>
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px"><span class="muted">Se guardarán todos los centros de costos en una sola operación.</span><button class="btn pri" id="uGuardar" type="button">Guardar distribución del mes</button></div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px"><span class="muted">Puedes dejar en blanco los centros que no aplican. Solo se guardarán los importes que introduzcas.</span><button class="btn pri" id="uGuardar" type="button">Guardar distribución del mes</button></div>
     </div>` : ''}
     <datalist id="dlCod">${opts.map(o => `<option value="${esc(o.cod)}">${esc(o.moneda)} · ${esc(o.cuenta)}</option>`).join('')}</datalist>
     ${(d.ccsInfo || []).length ? `<datalist id="dlCC">${(d.ccsInfo || []).map(c => `<option value="${esc(c.cc)}">${esc(c.nombre)}</option>`).join('')}</datalist>` : ''}
@@ -437,7 +437,7 @@ function pintarCarga() {
   h += `</tbody></table></div>`;
   if (filasCC.length) h += `<h3 style="margin:18px 0 4px">Por centro de costo</h3><p class="muted">Estos apartados traen una fila por centro de costo: escriba el monto de cada centro y deje en blanco los que no apliquen.</p>
     <div class="tw"><table><thead><tr><th>Apartado</th>${thAnt}${COLS.porCC.map(([k, t]) => `<th class="${k === 'monto' ? 'num' : ''}">${esc(t)}</th>`).join('')}<th>Moneda</th><th></th></tr></thead><tbody>${grupoCC(filasCC, COLS.porCC)}</tbody></table></div>`;
-  h += `<div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${(d.porCC || filasCC.length) && d.filas.length ? '<button class="btn" id="bCompletar" title="Agrega una fila por cada centro de costo que participa, a los apartados que ya están en la lista">Completar centros de costo</button>' : ''}</div>`;
+  h += `<div class="row" style="margin-top:10px"><button class="btn" id="bAgregar">+ Agregar apartado</button>${(d.area === 'PERSONAL' || d.porCC || filasCC.length) ? '<button class="btn" id="bCompletar" title="Agrega los centros de costo faltantes a los apartados configurados">Completar centros de costo</button>' : ''}</div>`;
   const v = $('#v-carga'); v.innerHTML = h;
   const cargarUtilidadesMes = () => {
     const periodo = $('#uPeriodo')?.value || '';
@@ -461,7 +461,7 @@ function pintarCarga() {
   if ($('#uGuardar')) $('#uGuardar').onclick = async () => {
     const periodo = $('#uPeriodo')?.value || '';
     if (!periodo) return msg('Seleccione el mes de reconocimiento.', 'err');
-    const datos = [...v.querySelectorAll('[data-u-monto]')].filter(inp => String(inp.value).trim() !== '').map(inp => ({
+    const datos = [...v.querySelectorAll('[data-u-monto]')].filter(inp => String(inp.value ?? '').trim() !== '').map(inp => ({
       codigo: S.utilCodigo, periodo, cc: inp.dataset.uMonto, monto: Number(inp.value),
       facturado: !!v.querySelector(`[data-u-facturado="${CSS.escape(inp.dataset.uMonto)}"]`)?.checked,
       observaciones: $('#uObs')?.value || ''

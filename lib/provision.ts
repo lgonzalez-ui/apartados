@@ -407,12 +407,22 @@ export async function leerAuxiliarUtilidades(q: Q, empresaId: number, a: Acceso,
 }
 export async function guardarAuxiliarUtilidades(q: Q, empresaId: number, a: Acceso, dato: any) {
   exigirConta(a);
-  await contexto(q, empresaId);
-  const codigo=String(dato.codigo||'').trim(), cc=String(dato.cc||'').trim();
-  const raw=String(dato.periodo||'').trim(), m=raw.match(/^(\\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\\d{1,2})?$/);
-  const periodo=m?`${m[1]}-${m[2]}`:'', monto=Number(dato.monto);
-  if(!/UTILIDAD/i.test(codigo)||!cc||!periodo) throw new Error('Indique concepto de utilidades, centro de costo y mes.');
-  if(!Number.isFinite(monto)||monto<0) throw new Error('Indique un importe válido en USD.');
+  const ctx = await contexto(q, empresaId);
+  const cc = String(dato.cc || '').trim();
+  const raw = String(dato.periodo || '').trim();
+  const m = raw.match(/^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  const periodo = m ? `${m[1]}-${m[2]}` : '';
+  const monto = Number(dato.monto);
+  // Resolver el concepto desde el catálogo de PERSONAL; no depender del texto que envía el navegador.
+  const solicitado = String(dato.codigo || '').trim();
+  const codigo = (solicitado && ctx.cat[solicitado] && /UTILIDAD/i.test(solicitado))
+    ? solicitado
+    : Object.keys(ctx.cat).find(k => /UTILIDAD/i.test(k) && areaDe(ctx.cat[k]) === 'PERSONAL');
+  if (!codigo) throw new Error('No se encontró UTILIDADES CONVENCIONALES activo en el catálogo de Personal.');
+  if (!cc) throw new Error('Seleccione un centro de costo.');
+  if (!periodo) throw new Error('Seleccione el mes de reconocimiento.');
+  if (!Number.isFinite(monto) || monto < 0) throw new Error('Indique un importe válido en USD.');
+  if (!ctx.ccValido[cc]) throw new Error('El centro de costo ' + cc + ' no está activo en la empresa.');
   await q(`INSERT INTO utilidades_auxiliar
     (empresa_id,codigo,periodo,cc,monto_usd,facturado,observaciones,actualizado_por,actualizado_en)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())
@@ -421,19 +431,20 @@ export async function guardarAuxiliarUtilidades(q: Q, empresaId: number, a: Acce
       actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,
     [empresaId,codigo,periodo,cc,redondear(monto,2),!!dato.facturado,String(dato.observaciones||''),a.email]);
   await bitacora(q,empresaId,a.email,'AUXILIAR UTILIDADES',`${codigo}|${periodo}|${cc}|${redondear(monto,2)}|${!!dato.facturado}`);
-  return {codigo,periodo,cc,monto: redondear(monto,2),facturado:!!dato.facturado};
+  return {codigo,periodo,cc,monto:redondear(monto,2),facturado:!!dato.facturado};
 }
-
 
 /** Guarda en una sola operación la distribución mensual completa de utilidades por centro de costo. */
 export async function guardarAuxiliarUtilidadesLote(q: Q, empresaId: number, a: Acceso, datos: any[]) {
   exigirConta(a);
-  if (!Array.isArray(datos) || !datos.length) throw new Error('No hay importes para guardar.');
+  if (!Array.isArray(datos)) throw new Error('Formato de distribución inválido.');
+  const conMonto = datos.filter(d => String(d?.monto ?? '').trim() !== '');
+  if (!conMonto.length) throw new Error('Introduce al menos un importe; los centros en blanco se ignoran.');
   const vistos = new Set<string>();
   const resultados = [];
-  for (const dato of datos) {
+  for (const dato of conMonto) {
     const cc = String(dato.cc || '').trim();
-    if (!cc || vistos.has(cc)) throw new Error('Hay centros de costos vacíos o duplicados.');
+    if (!cc || vistos.has(cc)) throw new Error('Hay un centro de costo vacío o repetido entre los importes capturados.');
     vistos.add(cc);
     resultados.push(await guardarAuxiliarUtilidades(q, empresaId, a, dato));
   }
