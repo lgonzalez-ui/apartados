@@ -62,7 +62,7 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
   const asiento=str(input.asiento||'');
   const mayorB64=str(input.mayor||''); if(!mayorB64) throw new Error('Cargue el mayor contable.');
   const auxB64=str(input.auxiliar||'');
-  const wb=new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(mayorB64,'base64'));
+  const wb=new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(mayorB64,'base64') as unknown as Parameters<typeof wb.xlsx.load>[0]);
   const movs:any[]=[]; const warnings:string[]=[];
   for(const ws of wb.worksheets){
     const rows:any[][]=[]; ws.eachRow({includeEmpty:false},r=>{ const values=r.values; rows.push((Array.isArray(values)?values.slice(1):[]).map((x:any)=>x?.result??x?.text??x)); });
@@ -81,7 +81,7 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
   if(!movs.length) throw new Error(`No se encontraron movimientos de ${PREP} / ${AMORT}. Verifique los encabezados y las cuentas.`);
   const mayorDesde=movs.map(x=>x.periodo).sort()[0];
   let auxMeta: Record<string,any> = {}, auxHistory: Record<string,{BS:number;USD:number}> = {}, auxCompleto=false;
-  if(auxB64){ const auxWb=new ExcelJS.Workbook(); await auxWb.xlsx.load(Buffer.from(auxB64,'base64')); const parsed=parseAuxiliarWorkbook(auxWb,mayorDesde); auxMeta=parsed.meta; auxHistory=parsed.history; auxCompleto=parsed.completo; }
+  if(auxB64){ const auxWb=new ExcelJS.Workbook(); await auxWb.xlsx.load(Buffer.from(auxB64,'base64') as unknown as Parameters<typeof auxWb.xlsx.load>[0]); const parsed=parseAuxiliarWorkbook(auxWb,mayorDesde); auxMeta=parsed.meta; auxHistory=parsed.history; auxCompleto=parsed.completo; }
   const grouped=new Map<string,any>();
   for(const m of movs){ const doc=m.fuente.replace(/[^A-Z0-9]/gi,'').replace(/^(FACVAL|FACA|FACB|FAC|OC)(?=\d)/i,''); const key=doc?`${doc}|${m.nit}`:`REF|${norm(m.ref).replace(/[^A-Z0-9]/g,'').slice(0,40)}|${m.nit}`; let g=grouped.get(key); if(!g){g={clave:key,fecha:m.fecha,fuente:m.fuente,nit:m.nit,ref:m.ref,cargosBs:0,cargosUsd:0,abonosBs:0,abonosUsd:0,amortBs:0,amortUsd:0,amortBsByPeriod:{},amortUsdByPeriod:{},abonoBsByPeriod:{},abonoUsdByPeriod:{}};grouped.set(key,g);} if(m.cuenta==='PREP'){g.cargosBs+=m.debBs;g.cargosUsd+=m.debUsd;g.abonosBs+=m.creBs;g.abonosUsd+=m.creUsd;g.abonoBsByPeriod[m.periodo]=(g.abonoBsByPeriod[m.periodo]||0)+m.creBs;g.abonoUsdByPeriod[m.periodo]=(g.abonoUsdByPeriod[m.periodo]||0)+m.creUsd;} else {const ab=m.creBs-m.debBs, au=m.creUsd-m.debUsd;g.amortBs+=ab;g.amortUsd+=au;g.amortBsByPeriod[m.periodo]=(g.amortBsByPeriod[m.periodo]||0)+ab;g.amortUsdByPeriod[m.periodo]=(g.amortUsdByPeriod[m.periodo]||0)+au;} }
   const [saved]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[empresaId,per]);
