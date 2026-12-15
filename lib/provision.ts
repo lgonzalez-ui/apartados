@@ -417,7 +417,7 @@ export async function guardarAuxiliarUtilidades(q: Q, empresaId: number, a: Acce
   const solicitado = String(dato.codigo || '').trim();
   const codigo = (solicitado && ctx.cat[solicitado] && /UTILIDAD/i.test(solicitado))
     ? solicitado
-    : Object.keys(ctx.cat).find(k => /UTILIDAD/i.test(k) && areaDe(ctx.cat[k]) === 'PERSONAL');
+    : Object.keys(ctx.cat).find(k => /UTILIDAD/i.test(k));
   if (!codigo) throw new Error('No se encontró UTILIDADES CONVENCIONALES activo en el catálogo de Personal.');
   if (!cc) throw new Error('Seleccione un centro de costo.');
   if (!periodo) throw new Error('Seleccione el mes de reconocimiento.');
