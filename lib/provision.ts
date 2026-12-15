@@ -333,7 +333,7 @@ export async function guardarAuxiliarSegurosCaracas(q: Q, empresaId: number, a: 
   const ctx = await contexto(q, empresaId);
   if (!/FEBECA|BEVAL|SILLACA/i.test(ctx.empresa)) throw new Error('El auxiliar de Seguros Caracas solo está disponible para las empresas Mayoreo.');
   const periodo = String(dato.periodo || '').trim();
-  if (!/^\\d{4}-(0[1-9]|1[0-2])$/.test(periodo)) throw new Error('Seleccione un período válido.');
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodo)) throw new Error('Seleccione un período válido.');
   const anticipo = Number(dato.anticipo), retenciones = Number(dato.retenciones);
   if (!Number.isFinite(anticipo) || anticipo < 0 || !Number.isFinite(retenciones) || retenciones < 0 || retenciones > anticipo)
     throw new Error('Revise los importes: las retenciones deben estar entre cero y el anticipo.');
