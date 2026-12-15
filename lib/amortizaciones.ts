@@ -23,6 +23,7 @@ function findCol(h:string[], terms:string[], excludes:string[]=[]){ return h.fin
 function money(row:any[], idx:number){ return idx>=0?n(row[idx]):0; }
 function classify(ref:string, fuente:string){ const s=norm(ref+' '+fuente); if(/COMISION/.test(s)&&/CESTATICKET|\bBEE\b|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(s)) return 'GASTO'; if(/\bBEE\b|BONIFICACION ESPECIAL/.test(s)) return 'BEE (BONIFICACION ESPECIAL)'; if(/MOVILIDAD|NOMINA/.test(s)) return 'NOMINA'; if(/CESTATICKET|ALIMENTACION/.test(s)) return 'BENEFICIO ALIMENTACION'; if(/ORIANDES|VIGILANCIA|PRISMA|RECUPERACION GASTOS/.test(s)) return 'TRANSITO'; if(/ACTIVO|MAQUINARIA|VEHICULO|MOBILIARIO|EQUIPO|TABLET|LAPTOP|IMPRESORA/.test(s)) return 'ACTIVO FIJO'; return 'GASTO'; }
 function accountFor(tipo:string){ return NOMINA[tipo] || '7.1.3.XX.X.XXX'; }
+function ccFor(tipo:string, _ref:string){ return (tipo in NOMINA || SIN.has(tipo)) ? CC_NEUTRO : 'DISTRIBUCION_GENERAL'; }
 
 function parseAuxiliarWorkbook(wb: ExcelJS.Workbook, mayorDesde: string) {
   const meta: Record<string, any> = {};
@@ -88,7 +89,7 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
   const savedData=saved?.datos||{}; const savedPart=savedData.partidas||{};
   const partidas:any[]=[]; const propuestas:any[]=[]; const lineas:any[]=[];
   for(const g of grouped.values()){
-    const prior=savedPart[g.clave]||auxMeta[g.clave]||{}; const tipo=prior.tipo||classify(g.ref,g.fuente); const viaPrep=!!NOMINA[tipo]; const inicio=prior.inicio||addMonths(periodo(g.fecha),1); const meses=Math.max(1,Number(prior.meses)||inferMonths(g.ref)); const cuenta=prior.cuenta||accountFor(tipo,g.ref); const cc=prior.cc||ccFor(tipo,g.ref); const viaPrepFinal=viaPrep||(/COMISION/.test(norm(g.ref))&&/CESTATICKET|BEE|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(norm(g.ref))); const contra=SIN.has(tipo)?AMORT: (viaPrepFinal?PREP:AMORT);
+    const prior=savedPart[g.clave]||auxMeta[g.clave]||{}; const tipo=prior.tipo||classify(g.ref,g.fuente); const viaPrep=!!NOMINA[tipo]; const inicio=prior.inicio||addMonths(periodo(g.fecha),1); const meses=Math.max(1,Number(prior.meses)||inferMonths(g.ref)); const cuenta=prior.cuenta||accountFor(tipo); const cc=prior.cc||ccFor(tipo,g.ref); const viaPrepFinal=viaPrep||(/COMISION/.test(norm(g.ref))&&/CESTATICKET|BEE|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(norm(g.ref))); const contra=SIN.has(tipo)?AMORT: (viaPrepFinal?PREP:AMORT);
     const cargoBs=viaPrepFinal?g.cargosBs:g.cargosBs-g.abonosBs, cargoUsd=viaPrepFinal?g.cargosUsd:g.cargosUsd-g.abonosUsd;
     const histBs=auxHistory[g.clave]?.[viaPrepFinal?'ABONO':'AMORT']?.BS||0, histUsd=auxHistory[g.clave]?.[viaPrepFinal?'ABONO':'AMORT']?.USD||0;
     const serieBs=viaPrepFinal?g.abonoBsByPeriod:g.amortBsByPeriod, serieUsd=viaPrepFinal?g.abonoUsdByPeriod:g.amortUsdByPeriod;
