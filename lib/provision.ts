@@ -394,3 +394,32 @@ export async function guardarAuxiliarCompromiso(q: Q, empresaId: number, a: Acce
   await bitacora(q,empresaId,a.email,'AUXILIAR COMPROMISO',`${concepto}|${periodo}|${redondear(monto,2)}|${moneda}|${frecuencia}|${momento}|${facturado}`);
   return { concepto, periodo, monto: redondear(monto,2), moneda, facturado };
 }
+
+
+/** Auxiliar de utilidades: acumulación mensual en USD por centro de costo. */
+export async function leerAuxiliarUtilidades(q: Q, empresaId: number, a: Acceso, codigo: string) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  const cod = String(codigo || '').trim();
+  if (!/UTILIDAD/i.test(cod)) throw new Error('El auxiliar solo aplica a apartados de utilidades.');
+  return q(`SELECT periodo, cc, monto_usd, facturado, observaciones
+    FROM utilidades_auxiliar WHERE empresa_id=$1 AND codigo=$2 ORDER BY periodo, cc`, [empresaId,cod]);
+}
+export async function guardarAuxiliarUtilidades(q: Q, empresaId: number, a: Acceso, dato: any) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  const codigo=String(dato.codigo||'').trim(), cc=String(dato.cc||'').trim();
+  const raw=String(dato.periodo||'').trim(), m=raw.match(/^(\\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\\d{1,2})?$/);
+  const periodo=m?`${m[1]}-${m[2]}`:'', monto=Number(dato.monto);
+  if(!/UTILIDAD/i.test(codigo)||!cc||!periodo) throw new Error('Indique concepto de utilidades, centro de costo y mes.');
+  if(!Number.isFinite(monto)||monto<0) throw new Error('Indique un importe válido en USD.');
+  await q(`INSERT INTO utilidades_auxiliar
+    (empresa_id,codigo,periodo,cc,monto_usd,facturado,observaciones,actualizado_por,actualizado_en)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())
+    ON CONFLICT(empresa_id,codigo,periodo,cc) DO UPDATE SET
+      monto_usd=EXCLUDED.monto_usd,facturado=EXCLUDED.facturado,observaciones=EXCLUDED.observaciones,
+      actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,
+    [empresaId,codigo,periodo,cc,redondear(monto,2),!!dato.facturado,String(dato.observaciones||''),a.email]);
+  await bitacora(q,empresaId,a.email,'AUXILIAR UTILIDADES',`${codigo}|${periodo}|${cc}|${redondear(monto,2)}|${!!dato.facturado}`);
+  return {codigo,periodo,cc,monto: redondear(monto,2),facturado:!!dato.facturado};
+}

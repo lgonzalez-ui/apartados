@@ -433,3 +433,21 @@ CREATE TABLE IF NOT EXISTS auxiliares_compromisos (
 );
 CREATE INDEX IF NOT EXISTS auxiliares_compromisos_empresa_periodo
   ON auxiliares_compromisos (empresa_id, periodo, facturado);
+
+
+-- V58.29: Auxiliar acumulativo de utilidades por centro de costo y mes.
+CREATE TABLE IF NOT EXISTS utilidades_auxiliar (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  codigo text NOT NULL,
+  periodo text NOT NULL,
+  cc text NOT NULL,
+  monto_usd numeric(18,2) NOT NULL DEFAULT 0,
+  facturado boolean NOT NULL DEFAULT false,
+  observaciones text NOT NULL DEFAULT '',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, codigo, periodo, cc)
+);
+CREATE INDEX IF NOT EXISTS utilidades_auxiliar_empresa_periodo
+  ON utilidades_auxiliar (empresa_id, periodo, codigo);
