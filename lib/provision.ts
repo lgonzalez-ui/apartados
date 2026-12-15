@@ -110,6 +110,9 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
   (await q('SELECT codigo, SUM(total_usd) u, SUM(total_ves) v FROM apartados WHERE empresa_id = $1 AND periodo = $2 GROUP BY codigo', [empresaId, ctx.perAnt])).forEach(r => { base[r.codigo] = { u: num(r.u), v: num(r.v) }; });
   const reg = await q(`SELECT p.*, s.anulado_en, s.anulado_por, s.anulacion_ref FROM provisiones_semanales p LEFT JOIN asientos s ON s.id = p.asiento_id
     WHERE p.empresa_id = $1 AND p.periodo = $2 ORDER BY p.semana, p.codigo`, [empresaId, ctx.per]);
+  const hcmGuardadas = await q("SELECT detalle, fecha FROM bitacora WHERE empresa_id=$1 AND accion='PROVISION HCM ESTIMACION' AND detalle LIKE $2 ORDER BY fecha DESC", [empresaId, ctx.per + '|%']);
+  const hcmPorCodigo: Record<string, number> = {};
+  for (const x of hcmGuardadas) { const p = String(x.detalle || '').split('|'); if (p.length >= 3 && p[0] === ctx.per && hcmPorCodigo[p[1]] === undefined) hcmPorCodigo[p[1]] = num(p[2]); }
   const filas = [];
   for (const cod of Object.keys(ctx.cat).sort()) {
     const it = ctx.cat[cod];
@@ -126,7 +129,7 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
       codigo: cod, moneda: mon, area, grupo, cuenta: String(it['Cuenta gasto/ingreso'] || ''), contra: String(it['Cuenta contrapartida'] || ''), base: redondear(b, 2),
       sugerido: redondear(b * PCT_SEMANA * semana, 2), registrado: deEsta ? montoDe(deEsta) : null,
       acumulado: redondear(mias.filter(r => !r.anulado_en && !r.reversada).reduce((s, r) => s + montoDe(r), 0), 2), semanas: mias.map(r => r.semana),
-      hcm: esSeguroHcm(cod, it), hcmBase: esSeguroHcm(cod, it) ? await baseHcm(q, ctx, cod, it) : null,
+      hcm: esSeguroHcm(cod, it), hcmBase: esSeguroHcm(cod, it) ? (hcmPorCodigo[cod] !== undefined ? hcmPorCodigo[cod] : (mias.filter(r => r.hcm_mensual != null).sort((a,b) => new Date(b.registrada_en).getTime()-new Date(a.registrada_en).getTime())[0]?.hcm_mensual != null ? num(mias.filter(r => r.hcm_mensual != null).sort((a,b) => new Date(b.registrada_en).getTime()-new Date(a.registrada_en).getTime())[0].hcm_mensual) : await baseHcm(q, ctx, cod, it))) : null,
       sinBase: !b
     });
   }
@@ -141,6 +144,19 @@ export async function provisionSemanal(q: Q, empresaId: number, a: Acceso, seman
     return { semana: n, registrada: rs.length > 0, asiento: rs[0]?.asiento_sfl || '', asientoId: rs[0]?.asiento_id ?? null, anulado: !!rs[0]?.anulado_en, anuladoEn: rs[0]?.anulado_en ? String(rs[0].anulado_en) : "", confirmado: !!rs[0]?.confirmado_en, tasaCorp: rs[0]?.tasa_corp, tasaBcv: rs[0]?.tasa_bcv, anuladoPor: rs[0]?.anulado_por || '', anulacionRef: rs[0]?.anulacion_ref || '', por: rs[0]?.registrada_por || '', total: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalUSD: redondear(rs.reduce((s, r) => s + num(r.monto_usd), 0), 2), totalVES: redondear(rs.reduce((s, r) => s + num(r.monto_ves), 0), 2), reversada: rs.length > 0 && rs.every(r => r.reversada) };
   });
   return { per: ctx.per, perAnt: ctx.perAnt, semana, pct: PCT_SEMANA * semana, tasaCorp: ctx.tasaCorp, tasaBcv: ctx.tasaBcv, asiento: ctx.cfg.SFL_ASIENTO, conReverso: esSi(ctx.cfg.PROV_SEM_REVERSO || 'NO'), filas, semanas, lotes, reversoPendiente: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_usd), 0), 2), reversoPendienteVES: redondear(reg.filter(r => !r.reversada && !r.anulado_en).reduce((s, r) => s + num(r.monto_ves), 0), 2) };
+}
+
+/** Guarda la estimación HCM del período inmediatamente, sin esperar a generar la provisión. */
+export async function guardarEstimacionHcm(q: Q, empresaId: number, a: Acceso, codigo: string, monto: number) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  codigo = String(codigo || '').trim();
+  const it = ctx.cat[codigo];
+  if (!it || !esSeguroHcm(codigo, it)) throw new Error('El rubro no corresponde a Seguros Caracas.');
+  monto = Number(monto);
+  if (!Number.isFinite(monto) || monto < 0) throw new Error('Indique un monto HCM válido, igual o mayor que cero.');
+  await bitacora(q, empresaId, a.email, 'PROVISION HCM ESTIMACION', `${ctx.per}|${codigo}|${redondear(monto,2)}`);
+  return { periodo: ctx.per, codigo, monto: redondear(monto,2), mensaje: 'Estimación HCM guardada para ' + ctx.per + '.' };
 }
 
 /** Líneas para transcribir en SFL con los montos indicados (sin guardar). */
@@ -191,8 +207,8 @@ export async function registrarSemana(q: Q, empresaId: number, a: Acceso, semana
     msg = `Cargador ${asientoSfl} generado (${c.asientos.reduce((s, x) => s + x.lineas, 0)} líneas, ${textoTotal(l.totalUSD, l.totalVES)}). Descárguelo y súbalo a SFL.`;
   }
   for (const x of l.items) {
-    await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id, tasa_corp, tasa_bcv) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-      [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId, tasas?.tasaCorp ?? ctx.tasaCorp, tasas?.tasaBcv ?? ctx.tasaBcv]);
+    await q(`INSERT INTO provisiones_semanales (empresa_id, periodo, semana, codigo, monto_usd, monto_ves, moneda, lineas, asiento_sfl, registrada_por, asiento_id, tasa_corp, tasa_bcv, hcm_mensual) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      [empresaId, ctx.per, semana, x.codigo, x.usd, x.ves, x.moneda, JSON.stringify(x.lineas), asientoSfl, a.email, asientoId, tasas?.tasaCorp ?? ctx.tasaCorp, tasas?.tasaBcv ?? ctx.tasaBcv, montos[x.codigo] && typeof montos[x.codigo] === 'object' && 'hcmMensual' in (montos[x.codigo] as any) ? Number((montos[x.codigo] as any).hcmMensual) : null]);
   }
   for (const x of l.items) {
     if (!esSeguroHcm(x.codigo, ctx.cat[x.codigo])) continue;
@@ -295,4 +311,142 @@ export async function confirmarSemana(q: Q, empresaId: number, a: Acceso, semana
   if (!rs.length) throw new Error('No hay cargador pendiente de confirmar.');
   await bitacora(q,empresaId,a.email,'PROVISION SEMANAL',`Contabilizado en SFL: S${semana} ${ctx.per}`);
   return provisionSemanal(q,empresaId,a,semana);
+}
+
+
+/** Auxiliar mensual de Seguros Caracas: importes originales en USD y estado de facturación. */
+export async function leerAuxiliarSegurosCaracas(q: Q, empresaId: number, a: Acceso) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  if (!/FEBECA|BEVAL|SILLACA/i.test(ctx.empresa)) throw new Error('El auxiliar de Seguros Caracas solo está disponible para las empresas Mayoreo.');
+  return await q(`SELECT periodo, anticipo_usd, retenciones_hcm_usd,
+      (anticipo_usd-retenciones_hcm_usd) AS gasto_neto_usd, tasa_cierre, facturado,
+      observaciones, actualizado_por, actualizado_en
+    FROM seguros_caracas_auxiliar WHERE empresa_id=$1 ORDER BY periodo`, [empresaId]);
+}
+
+export async function guardarAuxiliarSegurosCaracas(q: Q, empresaId: number, a: Acceso, dato: {
+  periodo: string; anticipo: number; retenciones: number; tasa?: number | null;
+  facturado?: boolean; observaciones?: string;
+}) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  if (!/FEBECA|BEVAL|SILLACA/i.test(ctx.empresa)) throw new Error('El auxiliar de Seguros Caracas solo está disponible para las empresas Mayoreo.');
+  const periodoEntrada = String(dato.periodo || '').trim();
+  // Acepta YYYY-MM, YYYY-MM-DD y formatos YYYY/MM enviados por algunos controles regionales.
+  const periodoMatch = periodoEntrada.match(/^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  const periodo = periodoMatch ? `${periodoMatch[1]}-${periodoMatch[2]}` : '';
+  if (!periodo) throw new Error('Seleccione un período válido (mes y año).');
+  const anticipo = Number(dato.anticipo), retenciones = Number(dato.retenciones);
+  if (!Number.isFinite(anticipo) || anticipo < 0 || !Number.isFinite(retenciones) || retenciones < 0 || retenciones > anticipo)
+    throw new Error('Revise los importes: las retenciones deben estar entre cero y el anticipo.');
+  const tasa = dato.tasa == null || dato.tasa === 0 ? null : Number(dato.tasa);
+  if (tasa !== null && (!Number.isFinite(tasa) || tasa <= 0)) throw new Error('La tasa de cierre debe ser positiva.');
+  await q(`INSERT INTO seguros_caracas_auxiliar
+      (empresa_id,periodo,anticipo_usd,retenciones_hcm_usd,tasa_cierre,facturado,observaciones,actualizado_por,actualizado_en)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,now())
+    ON CONFLICT (empresa_id,periodo) DO UPDATE SET
+      anticipo_usd=EXCLUDED.anticipo_usd, retenciones_hcm_usd=EXCLUDED.retenciones_hcm_usd,
+      tasa_cierre=EXCLUDED.tasa_cierre, facturado=EXCLUDED.facturado,
+      observaciones=EXCLUDED.observaciones, actualizado_por=EXCLUDED.actualizado_por, actualizado_en=now()`,
+    [empresaId,periodo,redondear(anticipo,2),redondear(retenciones,2),tasa,!!dato.facturado,String(dato.observaciones||''),a.email]);
+  await bitacora(q,empresaId,a.email,'SEGUROS CARACAS AUXILIAR',`${periodo}|${redondear(anticipo,2)}|${redondear(retenciones,2)}|${!!dato.facturado}`);
+  return { periodo, anticipo, retenciones, gastoNeto:redondear(anticipo-retenciones,2), facturado:!!dato.facturado };
+}
+
+
+/** Auxiliar genérico de compromisos: una fila por concepto y mes de reconocimiento. */
+export async function leerAuxiliaresCompromisos(q: Q, empresaId: number, a: Acceso) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  return q(`SELECT id, concepto, proveedor, periodo, monto_mensual, moneda,
+      frecuencia_facturacion, momento_facturacion, facturado, observaciones
+    FROM auxiliares_compromisos WHERE empresa_id=$1 ORDER BY periodo, concepto`, [empresaId]);
+}
+
+export async function guardarAuxiliarCompromiso(q: Q, empresaId: number, a: Acceso, dato: any) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  const concepto = String(dato.concepto || '').trim();
+  const proveedor = String(dato.proveedor || '').trim();
+  const rawPeriodo = String(dato.periodo || '').trim();
+  const m = rawPeriodo.match(/^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  const periodo = m ? `${m[1]}-${m[2]}` : '';
+  const monto = Number(dato.monto);
+  const moneda = String(dato.moneda || 'USD').toUpperCase();
+  const frecuencia = String(dato.frecuencia || 'MENSUAL').toUpperCase();
+  const momento = String(dato.momento || 'VENCIDA').toUpperCase();
+  if (!concepto || !periodo) throw new Error('Indique concepto y mes de reconocimiento.');
+  if (!Number.isFinite(monto) || monto < 0) throw new Error('Indique un importe mensual válido.');
+  if (!['USD','VES'].includes(moneda)) throw new Error('Moneda no válida.');
+  if (!['MENSUAL','TRIMESTRAL','SEMESTRAL','ANUAL'].includes(frecuencia)) throw new Error('Frecuencia de facturación no válida.');
+  if (!['VENCIDA','ANTICIPADA'].includes(momento)) throw new Error('Momento de facturación no válido.');
+  const facturado = !!dato.facturado;
+  await q(`INSERT INTO auxiliares_compromisos
+    (empresa_id,concepto,proveedor,periodo,monto_mensual,moneda,frecuencia_facturacion,momento_facturacion,facturado,observaciones,actualizado_por,actualizado_en)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+    ON CONFLICT (empresa_id,concepto,periodo) DO UPDATE SET
+      proveedor=EXCLUDED.proveedor,monto_mensual=EXCLUDED.monto_mensual,moneda=EXCLUDED.moneda,
+      frecuencia_facturacion=EXCLUDED.frecuencia_facturacion,momento_facturacion=EXCLUDED.momento_facturacion,
+      facturado=EXCLUDED.facturado,observaciones=EXCLUDED.observaciones,
+      actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,
+    [empresaId,concepto,proveedor,periodo,redondear(monto,2),moneda,frecuencia,momento,facturado,String(dato.observaciones||''),a.email]);
+  await bitacora(q,empresaId,a.email,'AUXILIAR COMPROMISO',`${concepto}|${periodo}|${redondear(monto,2)}|${moneda}|${frecuencia}|${momento}|${facturado}`);
+  return { concepto, periodo, monto: redondear(monto,2), moneda, facturado };
+}
+
+
+/** Auxiliar de utilidades: acumulación mensual en USD por centro de costo. */
+export async function leerAuxiliarUtilidades(q: Q, empresaId: number, a: Acceso, codigo: string) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  const cod = String(codigo || '').trim();
+  if (!/UTILIDAD/i.test(cod)) throw new Error('El auxiliar solo aplica a apartados de utilidades.');
+  return q(`SELECT periodo, cc, monto_usd, facturado, observaciones
+    FROM utilidades_auxiliar WHERE empresa_id=$1 AND codigo=$2 ORDER BY periodo, cc`, [empresaId,cod]);
+}
+export async function guardarAuxiliarUtilidades(q: Q, empresaId: number, a: Acceso, dato: any) {
+  exigirConta(a);
+  const ctx = await contexto(q, empresaId);
+  const cc = String(dato.cc || '').trim();
+  const raw = String(dato.periodo || '').trim();
+  const m = raw.match(/^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  const periodo = m ? `${m[1]}-${m[2]}` : '';
+  const monto = Number(dato.monto);
+  // Resolver el concepto desde el catálogo de PERSONAL; no depender del texto que envía el navegador.
+  const solicitado = String(dato.codigo || '').trim();
+  const codigo = (solicitado && ctx.cat[solicitado] && /UTILIDAD/i.test(solicitado))
+    ? solicitado
+    : Object.keys(ctx.cat).find(k => /UTILIDAD/i.test(k));
+  if (!codigo) throw new Error('No se encontró UTILIDADES CONVENCIONALES activo en el catálogo de Personal.');
+  if (!cc) throw new Error('Seleccione un centro de costo.');
+  if (!periodo) throw new Error('Seleccione el mes de reconocimiento.');
+  if (!Number.isFinite(monto) || monto < 0) throw new Error('Indique un importe válido en USD.');
+  if (!ctx.ccValido[cc]) throw new Error('El centro de costo ' + cc + ' no está activo en la empresa.');
+  await q(`INSERT INTO utilidades_auxiliar
+    (empresa_id,codigo,periodo,cc,monto_usd,facturado,observaciones,actualizado_por,actualizado_en)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())
+    ON CONFLICT(empresa_id,codigo,periodo,cc) DO UPDATE SET
+      monto_usd=EXCLUDED.monto_usd,facturado=EXCLUDED.facturado,observaciones=EXCLUDED.observaciones,
+      actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,
+    [empresaId,codigo,periodo,cc,redondear(monto,2),!!dato.facturado,String(dato.observaciones||''),a.email]);
+  await bitacora(q,empresaId,a.email,'AUXILIAR UTILIDADES',`${codigo}|${periodo}|${cc}|${redondear(monto,2)}|${!!dato.facturado}`);
+  return {codigo,periodo,cc,monto:redondear(monto,2),facturado:!!dato.facturado};
+}
+
+/** Guarda en una sola operación la distribución mensual completa de utilidades por centro de costo. */
+export async function guardarAuxiliarUtilidadesLote(q: Q, empresaId: number, a: Acceso, datos: any[]) {
+  exigirConta(a);
+  if (!Array.isArray(datos)) throw new Error('Formato de distribución inválido.');
+  const conMonto = datos.filter(d => String(d?.monto ?? '').trim() !== '');
+  if (!conMonto.length) throw new Error('Introduce al menos un importe; los centros en blanco se ignoran.');
+  const vistos = new Set<string>();
+  const resultados = [];
+  for (const dato of conMonto) {
+    const cc = String(dato.cc || '').trim();
+    if (!cc || vistos.has(cc)) throw new Error('Hay un centro de costo vacío o repetido entre los importes capturados.');
+    vistos.add(cc);
+    resultados.push(await guardarAuxiliarUtilidades(q, empresaId, a, dato));
+  }
+  return { guardados: resultados.length, resultados };
 }

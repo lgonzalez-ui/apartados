@@ -1447,7 +1447,7 @@ function pintarProv() {
   if (!grupos.some(g => g.id === PV.grupo && d.filas.some(f => f.grupo === g.id))) PV.grupo = grupos.find(g => d.filas.some(f => f.grupo === g.id))?.id || 'FIJO';
   const filasGrupo = d.filas.filter(f => f.grupo === PV.grupo);
   const pendientes = () => filasGrupo.filter(f => f.registrado === null && PV.seleccion.has(f.codigo));
-  const montosElegidos = () => Object.fromEntries(pendientes().map(f => [f.codigo, f.hcm ? {monto: PV.montos[f.codigo], hcmMensual: PV.hcm[f.codigo] == null ? -1 : PV.hcm[f.codigo]} : PV.montos[f.codigo]]));
+  const montosElegidos = () => Object.fromEntries(pendientes().map(f => { const el = v.querySelector(`[data-pv-hcm=\"${CSS.escape(f.codigo)}\"]`); const raw = el ? String(el.value).trim() : ''; const hcm = raw === '' ? -1 : parseNum(raw); PV.hcm[f.codigo] = hcm < 0 ? null : hcm; return [f.codigo, f.hcm ? {monto: PV.montos[f.codigo], hcmMensual: hcm} : PV.montos[f.codigo]]; }));
   const tot = totProv(pendientes(), f => Number(PV.montos[f.codigo]) || 0);
   const montoGrupo = () => totProv(pendientes(), f => Number(PV.montos[f.codigo]) || 0);
   v.innerHTML = `<div class="sec"><h2>${tag(PV.casa)} Provisión semanal · ${esc(d.per)}</h2>
@@ -1458,7 +1458,7 @@ function pintarProv() {
     <div class="row tabs-area">${grupos.map(g => `<button class="${g.id === PV.grupo ? 'on' : ''}" data-pv-grupo="${g.id}">${g.nombre} <span class="muted">(${d.filas.filter(f => f.grupo === g.id).length})</span></button>`).join('')}</div>
     ${reg ? `<div class="msg ok">Semana ${d.semana} ${sem.asientoId ? 'generada con el cargador ' + descarga({ id: sem.asientoId, numero: sem.asiento }) : 'registrada en SFL · asiento ' + esc(sem.asiento)} · ${montoMon(sem.totalUSD, sem.totalVES)} · por ${esc(sem.por)}${sem.anulado ? ' · <b>anulado en SFL</b>' + (sem.anulacionRef ? ' (' + esc(sem.anulacionRef) + ')' : '') + ' por ' + esc(sem.anuladoPor) : sem.asientoId ? ' · <b>pendiente por anular en SFL</b>' : ''}</div>` : ''}
     ${d.conReverso && (d.reversoPendiente || d.reversoPendienteVES) ? `<div class="msg info">Pendiente por reversar en el apartado de ${esc(d.per)}: ${montoMon(d.reversoPendiente, d.reversoPendienteVES)}</div>` : ''}
-    ${filasGrupo.filter(f=>f.hcm && f.registrado===null).map(f=>`<div class="card"><b>${esc(f.codigo)} · Retenciones HCM</b><p class="muted">Base ${esc(d.perAnt)}: ${f.hcmBase == null ? 'Sin dato histórico; indique el monto mensual' : fmt(f.hcmBase)} ${f.moneda}. Se descuenta del gasto bruto.</p><label>Estimación mensual (${f.moneda}) <input inputmode="decimal" data-pv-hcm="${esc(f.codigo)}" value="${PV.hcm[f.codigo] == null ? '' : fmt(PV.hcm[f.codigo])}"></label><p>Retención acumulada (${Math.round(d.pct*100)}%): <b data-hcm-total="${esc(f.codigo)}">${PV.hcm[f.codigo] == null ? 'Pendiente' : fmt(PV.hcm[f.codigo]*d.pct)}</b></p></div>`).join('')}
+    ${filasGrupo.filter(f=>f.hcm).map(f=>`<div class="card"><b>${esc(f.codigo)} · Control de retenciones HCM</b><p class="muted">Referencia anterior / última estimación guardada: ${f.hcmBase == null ? 'Sin dato histórico; indique el monto mensual' : fmt(f.hcmBase)} ${f.moneda}. El importe se descuenta del anticipo bruto y queda guardado con cada provisión.</p><label>Estimación mensual informada por Nómina (${f.moneda}) <input class="pv-hcm-input" type="text" inputmode="decimal" autocomplete="off" data-pv-hcm="${esc(f.codigo)}" value="${PV.hcm[f.codigo] == null ? '' : Number(PV.hcm[f.codigo]).toFixed(2)}" placeholder="Ingrese el monto mensual" aria-label="Estimación mensual de retenciones HCM para ${esc(f.codigo)}"></label> <button class="btn sm" type="button" data-pv-hcm-save="${esc(f.codigo)}">Guardar estimación</button><p>Retención acumulada de semana ${d.semana} (${Math.round(d.pct*100)}%): <b data-hcm-total="${esc(f.codigo)}">${PV.hcm[f.codigo] == null ? 'Pendiente' : fmt(PV.hcm[f.codigo]*d.pct)}</b></p>${reg ? '<p class="muted">Para aplicar un cambio a esta semana: anule el cargador en SFL, márquelo como anulado aquí, deshaga el registro y genere nuevamente la semana. La estimación quedará conservada.</p>' : ''}</div>`).join('')}
     <div class="tw"><table><thead><tr><th>Rubro</th><th>Cuenta de gasto</th><th>Moneda</th><th class="num">Apartado ${esc(d.perAnt)}</th><th class="num">Semana ${d.semana}</th><th class="num">Saldo vigente registrado</th><th>Semanas</th></tr></thead><tbody>
     ${filasGrupo.map(f => `<tr><td>${f.registrado === null ? `<input type="checkbox" data-pv-sel="${esc(f.codigo)}" ${PV.seleccion.has(f.codigo) ? 'checked' : ''}>` : ''}<b>${esc(f.codigo)}</b>${f.sinBase ? '<br><span class="muted">Sin apartado el mes anterior: escriba el monto</span>' : ''}</td><td>${esc(f.cuenta)}</td><td>${f.moneda === 'VES' ? 'Bs' : '$'}</td><td class="num">${fmt(f.base)}</td>
       <td class="num">${f.registrado !== null ? fmt(f.registrado) + ' · Generado' : `<input class="monto" inputmode="decimal" data-pv="${esc(f.codigo)}" value="${fmt(PV.montos[f.codigo] || 0, 2)}">`}</td>
@@ -1472,7 +1472,27 @@ function pintarProv() {
       <span style="flex:1"></span><button class="btn" id="bPvMail" title="Envía ahora a Contabilidad el correo de la semana (el robot lo envía solo los lunes)">Enviar correo de la semana</button></div></div>`;
   v.querySelectorAll('[data-sem]').forEach(b => b.onclick = () => { PV.semana = +b.dataset.sem; verProv().catch(fallo); });
   v.querySelectorAll('[data-pv-grupo]').forEach(b => b.onclick = () => { PV.grupo = b.dataset.pvGrupo; pintarProv(); });
-  v.querySelectorAll('[data-pv-hcm]').forEach(i => i.onchange = () => { const cod=i.dataset.pvHcm; PV.hcm[cod]=i.value.trim()==='' ? null : parseNum(i.value); const t=Array.from(v.querySelectorAll('[data-hcm-total]')).find(e=>e.dataset.hcmTotal===cod); if(t)t.textContent=PV.hcm[cod]==null?'Pendiente':fmt(PV.hcm[cod]*d.pct); });
+  v.querySelectorAll('[data-pv-hcm]').forEach(i => {
+    const actualizarHcm = () => {
+      const cod = i.dataset.pvHcm;
+      const raw = String(i.value ?? '').trim();
+      const valor = raw === '' ? null : parseNum(raw);
+      PV.hcm[cod] = valor;
+      const t = Array.from(v.querySelectorAll('[data-hcm-total]')).find(e => e.dataset.hcmTotal === cod);
+      if (t) t.textContent = valor == null || !Number.isFinite(valor) ? 'Pendiente' : fmt(valor * d.pct);
+    };
+    i.addEventListener('input', actualizarHcm);
+    i.addEventListener('change', actualizarHcm);
+  });
+  v.querySelectorAll('[data-pv-hcm-save]').forEach(b => b.onclick = async () => {
+    const cod = b.dataset.pvHcmSave;
+    const i = v.querySelector(`[data-pv-hcm=\"${CSS.escape(cod)}\"]`);
+    const valor = i ? parseNum(String(i.value || '').trim()) : NaN;
+    if (!Number.isFinite(valor) || valor < 0) return msg('Ingrese un monto HCM válido, igual o mayor que cero.', 'err');
+    b.disabled = true; b.textContent = 'Guardando…';
+    try { await call(PV.casa, 'guardarEstimacionHcm', cod, valor); PV.hcm[cod] = valor; msg('Estimación HCM guardada. Ya puede generar la provisión con este importe.'); await verProv(); }
+    catch(e) { fallo(e); b.disabled = false; b.textContent = 'Guardar estimación'; }
+  });
   v.querySelectorAll('[data-pv]').forEach(i => i.onchange = () => { PV.montos[i.dataset.pv] = parseNum(i.value); i.value = fmt(PV.montos[i.dataset.pv] || 0, 2); $('#pvTot').textContent = montoGrupo(); });
   if ($('#pvCorp')) { $('#pvCorp').oninput = e => PV.tasas.tasaCorp = parseNum(e.target.value); $('#pvBcv').oninput = e => PV.tasas.tasaBcv = parseNum(e.target.value); $('#pvAsiento').oninput = e => PV.asiento = e.target.value; }
   if ($('#bPvConf')) $('#bPvConf').onclick = async () => { if (!confirm('¿Confirma que el asiento fue contabilizado en SFL?')) return; try { PV.datos = await call(PV.casa, 'confirmarProvision', d.semana); pintarProv(); } catch(x) { fallo(x); } };

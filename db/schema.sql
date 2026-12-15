@@ -394,3 +394,60 @@ ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_corp numeric;
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS tasa_bcv numeric;
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_en timestamptz;
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS confirmado_por text;
+
+
+-- V58.20/V58.22: Auxiliar mensual de anticipos y retenciones de Seguros Caracas.
+CREATE TABLE IF NOT EXISTS seguros_caracas_auxiliar (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo text NOT NULL,
+  anticipo_usd numeric(18,2) NOT NULL DEFAULT 0,
+  retenciones_hcm_usd numeric(18,2) NOT NULL DEFAULT 0,
+  tasa_cierre numeric(18,6),
+  facturado boolean NOT NULL DEFAULT false,
+  observaciones text NOT NULL DEFAULT '',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, periodo)
+);
+CREATE INDEX IF NOT EXISTS seguros_caracas_auxiliar_empresa_periodo
+  ON seguros_caracas_auxiliar (empresa_id, periodo);
+
+
+-- V58.26: Auxiliares genéricos de compromisos acumulativos por mes.
+CREATE TABLE IF NOT EXISTS auxiliares_compromisos (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  concepto text NOT NULL,
+  proveedor text NOT NULL DEFAULT '',
+  periodo text NOT NULL,
+  monto_mensual numeric(18,2) NOT NULL DEFAULT 0,
+  moneda text NOT NULL DEFAULT 'USD',
+  frecuencia_facturacion text NOT NULL DEFAULT 'MENSUAL',
+  momento_facturacion text NOT NULL DEFAULT 'VENCIDA',
+  facturado boolean NOT NULL DEFAULT false,
+  observaciones text NOT NULL DEFAULT '',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, concepto, periodo)
+);
+CREATE INDEX IF NOT EXISTS auxiliares_compromisos_empresa_periodo
+  ON auxiliares_compromisos (empresa_id, periodo, facturado);
+
+
+-- V58.29: Auxiliar acumulativo de utilidades por centro de costo y mes.
+CREATE TABLE IF NOT EXISTS utilidades_auxiliar (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  codigo text NOT NULL,
+  periodo text NOT NULL,
+  cc text NOT NULL,
+  monto_usd numeric(18,2) NOT NULL DEFAULT 0,
+  facturado boolean NOT NULL DEFAULT false,
+  observaciones text NOT NULL DEFAULT '',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, codigo, periodo, cc)
+);
+CREATE INDEX IF NOT EXISTS utilidades_auxiliar_empresa_periodo
+  ON utilidades_auxiliar (empresa_id, periodo, codigo);
