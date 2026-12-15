@@ -412,3 +412,24 @@ CREATE TABLE IF NOT EXISTS seguros_caracas_auxiliar (
 );
 CREATE INDEX IF NOT EXISTS seguros_caracas_auxiliar_empresa_periodo
   ON seguros_caracas_auxiliar (empresa_id, periodo);
+
+
+-- V58.26: Auxiliares genéricos de compromisos acumulativos por mes.
+CREATE TABLE IF NOT EXISTS auxiliares_compromisos (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  concepto text NOT NULL,
+  proveedor text NOT NULL DEFAULT '',
+  periodo text NOT NULL,
+  monto_mensual numeric(18,2) NOT NULL DEFAULT 0,
+  moneda text NOT NULL DEFAULT 'USD',
+  frecuencia_facturacion text NOT NULL DEFAULT 'MENSUAL',
+  momento_facturacion text NOT NULL DEFAULT 'VENCIDA',
+  facturado boolean NOT NULL DEFAULT false,
+  observaciones text NOT NULL DEFAULT '',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, concepto, periodo)
+);
+CREATE INDEX IF NOT EXISTS auxiliares_compromisos_empresa_periodo
+  ON auxiliares_compromisos (empresa_id, periodo, facturado);

@@ -353,3 +353,44 @@ export async function guardarAuxiliarSegurosCaracas(q: Q, empresaId: number, a: 
   await bitacora(q,empresaId,a.email,'SEGUROS CARACAS AUXILIAR',`${periodo}|${redondear(anticipo,2)}|${redondear(retenciones,2)}|${!!dato.facturado}`);
   return { periodo, anticipo, retenciones, gastoNeto:redondear(anticipo-retenciones,2), facturado:!!dato.facturado };
 }
+
+
+/** Auxiliar genérico de compromisos: una fila por concepto y mes de reconocimiento. */
+export async function leerAuxiliaresCompromisos(q: Q, empresaId: number, a: Acceso) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  return q(`SELECT id, concepto, proveedor, periodo, monto_mensual, moneda,
+      frecuencia_facturacion, momento_facturacion, facturado, observaciones
+    FROM auxiliares_compromisos WHERE empresa_id=$1 ORDER BY periodo, concepto`, [empresaId]);
+}
+
+export async function guardarAuxiliarCompromiso(q: Q, empresaId: number, a: Acceso, dato: any) {
+  exigirConta(a);
+  await contexto(q, empresaId);
+  const concepto = String(dato.concepto || '').trim();
+  const proveedor = String(dato.proveedor || '').trim();
+  const rawPeriodo = String(dato.periodo || '').trim();
+  const m = rawPeriodo.match(/^(\d{4})[-/](0[1-9]|1[0-2])(?:[-/]\d{1,2})?$/);
+  const periodo = m ? `${m[1]}-${m[2]}` : '';
+  const monto = Number(dato.monto);
+  const moneda = String(dato.moneda || 'USD').toUpperCase();
+  const frecuencia = String(dato.frecuencia || 'MENSUAL').toUpperCase();
+  const momento = String(dato.momento || 'VENCIDA').toUpperCase();
+  if (!concepto || !periodo) throw new Error('Indique concepto y mes de reconocimiento.');
+  if (!Number.isFinite(monto) || monto < 0) throw new Error('Indique un importe mensual válido.');
+  if (!['USD','VES'].includes(moneda)) throw new Error('Moneda no válida.');
+  if (!['MENSUAL','TRIMESTRAL','SEMESTRAL','ANUAL'].includes(frecuencia)) throw new Error('Frecuencia de facturación no válida.');
+  if (!['VENCIDA','ANTICIPADA'].includes(momento)) throw new Error('Momento de facturación no válido.');
+  const facturado = !!dato.facturado;
+  await q(`INSERT INTO auxiliares_compromisos
+    (empresa_id,concepto,proveedor,periodo,monto_mensual,moneda,frecuencia_facturacion,momento_facturacion,facturado,observaciones,actualizado_por,actualizado_en)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now())
+    ON CONFLICT (empresa_id,concepto,periodo) DO UPDATE SET
+      proveedor=EXCLUDED.proveedor,monto_mensual=EXCLUDED.monto_mensual,moneda=EXCLUDED.moneda,
+      frecuencia_facturacion=EXCLUDED.frecuencia_facturacion,momento_facturacion=EXCLUDED.momento_facturacion,
+      facturado=EXCLUDED.facturado,observaciones=EXCLUDED.observaciones,
+      actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,
+    [empresaId,concepto,proveedor,periodo,redondear(monto,2),moneda,frecuencia,momento,facturado,String(dato.observaciones||''),a.email]);
+  await bitacora(q,empresaId,a.email,'AUXILIAR COMPROMISO',`${concepto}|${periodo}|${redondear(monto,2)}|${moneda}|${frecuencia}|${momento}|${facturado}`);
+  return { concepto, periodo, monto: redondear(monto,2), moneda, facturado };
+}
