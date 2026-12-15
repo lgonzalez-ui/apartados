@@ -190,7 +190,7 @@ export async function carga(q: Q, empresaId: number, a: Acceso, area: string) {
   const refAnt = (cod: string, cc: string) => { const x = ant[cod]; if (!x) return null; return cc && Object.keys(x.cc).length ? enMon(cod, x.cc[cc] || { usd: 0, ves: 0 }) : enMon(cod, x); };
   opciones.forEach(o => { o.ant = enMon(o.cod, ant[o.cod]); o.vigente = enMon(o.cod, vig[o.cod]); });
   return {
-    area, porCC: false, nit: tab.nit, conta: a.conta, opciones, perAnt,
+    area, porCC: tab.porCC, nit: tab.nit, conta: a.conta, opciones, perAnt,
     filas: filas.map(f => ({ id: f.id, codigo: f.codigo, cc: f.cc, r4: !!ctx.cat[f.codigo] && reglaDe(ctx.cat[f.codigo]) === 4,
       ant: refAnt(f.codigo, f.cc), antTotal: enMon(f.codigo, ant[f.codigo]), vigente: enMon(f.codigo, vig[f.codigo]), acum: esSi(ctx.cat[f.codigo]?.['Acumula en el ejercicio']), nit: f.nit, monto: f.monto === null ? '' : num(f.monto), monto_ves: f.monto_ves === null ? '' : num(f.monto_ves), monto_usd: f.monto_usd === null ? '' : num(f.monto_usd), ref_manual: f.ref_manual,
       cuenta_manual: f.cuenta_manual, observaciones: f.observaciones, monto_adicional: f.monto_adicional === null ? '' : num(f.monto_adicional), sugerenciaFijo: f.sugerencia_fijo === null ? null : num(f.sugerencia_fijo), estado: f.estado, obligatorio: obligatorioEnMes(ctx.cat[f.codigo], fechaTrabajo) })),
