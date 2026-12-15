@@ -1,0 +1,155 @@
+import ExcelJS from 'exceljs';
+import type { Q } from './db';
+import type { Acceso } from './servicio';
+
+const PREP = '1.2.1.01.1.006';
+const AMORT = '1.2.1.01.2.006';
+const CC_NEUTRO = '00.00.000.00';
+const NOMINA: Record<string,string> = { NOMINA:'2.1.2.09.1.006', 'BENEFICIO ALIMENTACION':'2.1.2.09.1.014', 'BEE (BONIFICACION ESPECIAL)':'2.1.2.09.1.020' };
+const SIN = new Set(['TRANSITO','ACTIVO FIJO']);
+const norm = (v:any) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').trim().toUpperCase();
+const n = (v:any) => { if(typeof v==='number') return v; let s=String(v??'').trim().replace(/\s/g,''); if(!s) return 0; if(s.includes(',')&&s.includes('.')) s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,''); else if(s.includes(',')) s=s.replace(',','.'); const x=Number(s); return Number.isFinite(x)?x:0; };
+const str=(v:any)=>String(v??'').trim();
+function excelDate(v:any): Date|null { if(v instanceof Date) return v; if(typeof v==='number'){ const d=new Date(Date.UTC(1899,11,30)+v*86400000); return Number.isNaN(d.getTime())?null:d; } const d=new Date(String(v??'')); return Number.isNaN(d.getTime())?null:d; }
+function periodo(d:Date){ return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,'0')}`; }
+function addMonths(p:string,k:number){ const [y,m]=p.split('-').map(Number); const d=new Date(Date.UTC(y,m-1+k,1)); return periodo(d); }
+function diffMonths(a:string,b:string){ const [y1,m1]=a.split('-').map(Number),[y2,m2]=b.split('-').map(Number); return (y1-y2)*12+m1-m2; }
+function parseHeader(rows:any[][]){
+  const normRow=(r:any[])=>r.map(x=>norm(x));
+  for(let i=0;i<Math.min(rows.length,25);i++){ const r=normRow(rows[i]||[]); const joined=r.join('|'); if(joined.includes('FECHA')&&joined.includes('FUENTE')&&joined.includes('NIT')&&(joined.includes('DEBIT')||joined.includes('DEBE'))) return i; }
+  return -1;
+}
+function findCol(h:string[], terms:string[], excludes:string[]=[]){ return h.findIndex(x=>terms.every(t=>x.includes(t))&&!excludes.some(t=>x.includes(t))); }
+function money(row:any[], idx:number){ return idx>=0?n(row[idx]):0; }
+function classify(ref:string, fuente:string){ const s=norm(ref+' '+fuente); if(/COMISION/.test(s)&&/CESTATICKET|\bBEE\b|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(s)) return 'GASTO'; if(/\bBEE\b|BONIFICACION ESPECIAL/.test(s)) return 'BEE (BONIFICACION ESPECIAL)'; if(/MOVILIDAD|NOMINA/.test(s)) return 'NOMINA'; if(/CESTATICKET|ALIMENTACION/.test(s)) return 'BENEFICIO ALIMENTACION'; if(/ORIANDES|VIGILANCIA|PRISMA|RECUPERACION GASTOS/.test(s)) return 'TRANSITO'; if(/ACTIVO|MAQUINARIA|VEHICULO|MOBILIARIO|EQUIPO|TABLET|LAPTOP|IMPRESORA/.test(s)) return 'ACTIVO FIJO'; return 'GASTO'; }
+function accountFor(tipo:string){ return NOMINA[tipo] || '7.1.3.XX.X.XXX'; }
+
+function parseAuxiliarWorkbook(wb: ExcelJS.Workbook, mayorDesde: string) {
+  const meta: Record<string, any> = {};
+  const history: Record<string, { AMORT: { BS:number; USD:number }; ABONO: { BS:number; USD:number } }> = {};
+  const wsMeta = wb.getWorksheet('_PARTIDAS');
+  if (wsMeta) {
+    const rows: any[][] = [];
+    wsMeta.eachRow({ includeEmpty: false }, r => rows.push(r.values.slice(1) as any[]));
+    if (rows.length) {
+      const h = (rows[0] || []).map(norm);
+      const ix = (name: string) => h.indexOf(norm(name));
+      for (const row of rows.slice(1)) {
+        const key = str(row[ix('CLAVE')]); if (!key) continue;
+        meta[key] = { tipo: str(row[ix('TIPO')]), cuenta: str(row[ix('CUENTA DESTINO')]), cc: str(row[ix('CENTRO DE COSTOS')]), inicio: str(row[ix('INICIO')]), meses: n(row[ix('MESES A AMORTIZAR')]) };
+      }
+    }
+  }
+  const wsHist = wb.getWorksheet('_HISTORIAL');
+  if (wsHist) {
+    const rows: any[][] = [];
+    wsHist.eachRow({ includeEmpty: false }, r => rows.push(r.values.slice(1) as any[]));
+    if (rows.length) {
+      const h = (rows[0] || []).map(norm); const ix = (name: string) => h.indexOf(norm(name));
+      for (const row of rows.slice(1)) {
+        const key = str(row[ix('CLAVE')]), mon = norm(row[ix('MONEDA')]), per = str(row[ix('PERIODO')]).slice(0,7), concepto = norm(row[ix('CONCEPTO')]);
+        if (!key || per >= mayorDesde || !['AMORT','ABONO'].includes(concepto) || !['BS','USD'].includes(mon)) continue;
+        const obj = history[key] || (history[key] = { AMORT:{BS:0,USD:0}, ABONO:{BS:0,USD:0} }); obj[concepto as 'AMORT'|'ABONO'][mon as 'BS'|'USD'] += n(row[ix('MONTO')]);
+      }
+    }
+  }
+  return { meta, history, completo: !!wsMeta && !!wsHist };
+}
+
+export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso, input:any){
+  if(!acceso.conta) throw new Error('El módulo de amortizaciones es exclusivo de Contabilidad.');
+  const per=str(input.periodo); if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(per)) throw new Error('Seleccione un período válido.');
+  const asiento=str(input.asiento||'');
+  const mayorB64=str(input.mayor||''); if(!mayorB64) throw new Error('Cargue el mayor contable.');
+  const auxB64=str(input.auxiliar||'');
+  const wb=new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(mayorB64,'base64'));
+  const movs:any[]=[]; const warnings:string[]=[];
+  for(const ws of wb.worksheets){
+    const rows:any[][]=[]; ws.eachRow({includeEmpty:false},r=>rows.push(r.values.slice(1).map((x:any)=>x?.result??x?.text??x)));
+    if(!rows.length) continue;
+    const hi=parseHeader(rows); if(hi<0){warnings.push(`Hoja ${ws.name}: no se reconoció el encabezado.`);continue;}
+    const h=(rows[hi]||[]).map(norm);
+    const idx={fecha:findCol(h,['FECHA']),fuente:findCol(h,['FUENTE']),nit:findCol(h,['NIT'],['DESCRIP']),ref:findCol(h,['REFERENCIA']),cuenta:findCol(h,['CUENTA'],['DESCRIP','CENTRO']),debBs:findCol(h,['DEBIT'],['DOL','USD']),creBs:findCol(h,['CREDIT'],['DOL','USD']),debUsd:findCol(h,['DEBIT'],['BS']),creUsd:findCol(h,['CREDIT'],['BS'])};
+    const sheetAcct=norm(ws.name).includes(PREP)?'PREP':norm(ws.name).includes(AMORT)?'AMORT':'';
+    for(const row of rows.slice(hi+1)){
+      const date=excelDate(row[idx.fecha]); if(!date) continue;
+      const acct=sheetAcct || (str(row[idx.cuenta]).replace(/[^0-9.]/g,'')===PREP?'PREP':str(row[idx.cuenta]).replace(/[^0-9.]/g,'')===AMORT?'AMORT':'');
+      if(!acct) continue;
+      movs.push({periodo:periodo(date),cuenta:acct,fecha:date,fuente:str(row[idx.fuente]),nit:str(row[idx.nit])||'ND',ref:str(row[idx.ref]),debBs:money(row,idx.debBs),creBs:money(row,idx.creBs),debUsd:money(row,idx.debUsd),creUsd:money(row,idx.creUsd)});
+    }
+  }
+  if(!movs.length) throw new Error(`No se encontraron movimientos de ${PREP} / ${AMORT}. Verifique los encabezados y las cuentas.`);
+  const mayorDesde=movs.map(x=>x.periodo).sort()[0];
+  let auxMeta: Record<string,any> = {}, auxHistory: Record<string,{BS:number;USD:number}> = {}, auxCompleto=false;
+  if(auxB64){ const auxWb=new ExcelJS.Workbook(); await auxWb.xlsx.load(Buffer.from(auxB64,'base64')); const parsed=parseAuxiliarWorkbook(auxWb,mayorDesde); auxMeta=parsed.meta; auxHistory=parsed.history; auxCompleto=parsed.completo; }
+  const grouped=new Map<string,any>();
+  for(const m of movs){ const doc=m.fuente.replace(/[^A-Z0-9]/gi,'').replace(/^(FACVAL|FACA|FACB|FAC|OC)(?=\d)/i,''); const key=doc?`${doc}|${m.nit}`:`REF|${norm(m.ref).replace(/[^A-Z0-9]/g,'').slice(0,40)}|${m.nit}`; let g=grouped.get(key); if(!g){g={clave:key,fecha:m.fecha,fuente:m.fuente,nit:m.nit,ref:m.ref,cargosBs:0,cargosUsd:0,abonosBs:0,abonosUsd:0,amortBs:0,amortUsd:0,amortBsByPeriod:{},amortUsdByPeriod:{},abonoBsByPeriod:{},abonoUsdByPeriod:{}};grouped.set(key,g);} if(m.cuenta==='PREP'){g.cargosBs+=m.debBs;g.cargosUsd+=m.debUsd;g.abonosBs+=m.creBs;g.abonosUsd+=m.creUsd;g.abonoBsByPeriod[m.periodo]=(g.abonoBsByPeriod[m.periodo]||0)+m.creBs;g.abonoUsdByPeriod[m.periodo]=(g.abonoUsdByPeriod[m.periodo]||0)+m.creUsd;} else {const ab=m.creBs-m.debBs, au=m.creUsd-m.debUsd;g.amortBs+=ab;g.amortUsd+=au;g.amortBsByPeriod[m.periodo]=(g.amortBsByPeriod[m.periodo]||0)+ab;g.amortUsdByPeriod[m.periodo]=(g.amortUsdByPeriod[m.periodo]||0)+au;} }
+  const [saved]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[empresaId,per]);
+  const savedData=saved?.datos||{}; const savedPart=savedData.partidas||{};
+  const partidas:any[]=[]; const propuestas:any[]=[]; const lineas:any[]=[];
+  for(const g of grouped.values()){
+    const prior=savedPart[g.clave]||auxMeta[g.clave]||{}; const tipo=prior.tipo||classify(g.ref,g.fuente); const viaPrep=!!NOMINA[tipo]; const inicio=prior.inicio||addMonths(periodo(g.fecha),1); const meses=Math.max(1,Number(prior.meses)||inferMonths(g.ref)); const cuenta=prior.cuenta||accountFor(tipo,g.ref); const cc=prior.cc||ccFor(tipo,g.ref); const viaPrepFinal=viaPrep||(/COMISION/.test(norm(g.ref))&&/CESTATICKET|BEE|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(norm(g.ref))); const contra=SIN.has(tipo)?AMORT: (viaPrepFinal?PREP:AMORT);
+    const cargoBs=viaPrepFinal?g.cargosBs:g.cargosBs-g.abonosBs, cargoUsd=viaPrepFinal?g.cargosUsd:g.cargosUsd-g.abonosUsd;
+    const histBs=auxHistory[g.clave]?.[viaPrepFinal?'ABONO':'AMORT']?.BS||0, histUsd=auxHistory[g.clave]?.[viaPrepFinal?'ABONO':'AMORT']?.USD||0;
+    const serieBs=viaPrepFinal?g.abonoBsByPeriod:g.amortBsByPeriod, serieUsd=viaPrepFinal?g.abonoUsdByPeriod:g.amortUsdByPeriod;
+    const amortPrevBs=histBs+Object.entries(serieBs).filter(([k])=>k<per).reduce((a,[,v])=>a+Number(v),0);
+    const amortPrevUsd=histUsd+Object.entries(serieUsd).filter(([k])=>k<per).reduce((a,[,v])=>a+Number(v),0);
+    const amortMesBs=Number(serieBs[per]||0), amortMesUsd=Number(serieUsd[per]||0);
+    const amortPostBs=Object.entries(serieBs).filter(([k])=>k>per).reduce((a,[,v])=>a+Number(v),0);
+    const amortPostUsd=Object.entries(serieUsd).filter(([k])=>k>per).reduce((a,[,v])=>a+Number(v),0);
+    const contabilizadoMes=Math.abs(amortMesBs)>0.01||Math.abs(amortMesUsd)>0.01;
+    const elapsed=Math.max(0,diffMonths(per,inicio)+1);
+    const cuota=(cargo:number,amortPrev:number,amortMes:number,amortPost:number)=>{
+      if(SIN.has(tipo)||per<inicio||contabilizadoMes||cargo-amortPrev-amortMes-amortPost<=0.01)return 0;
+      const objetivo=cargo*Math.min(elapsed,meses)/meses;
+      let v=Math.max(0,Math.min(cargo-amortPrev-amortMes-amortPost,Math.round((objetivo-amortPrev)*100)/100));
+      if(cargo-amortPrev-amortMes-amortPost-v<=0.01)v=Math.round((cargo-amortPrev-amortMes-amortPost)*100)/100;
+      return v;
+    };
+    const propBs=cuota(cargoBs,amortPrevBs,amortMesBs,amortPostBs), propUsd=cuota(cargoUsd,amortPrevUsd,amortMesUsd,amortPostUsd);
+    const estado=SIN.has(tipo)?'NO AMORTIZA':(contabilizadoMes?'CONTABILIZADO':(per<inicio?`INICIA ${inicio}`:(propBs||propUsd?'PROPUESTO':(cargoBs-amortPrevBs<=0.01&&cargoUsd-amortPrevUsd<=0.01?'AMORTIZADO':'SIN CUOTA'))));
+    const p={clave:g.clave,fecha:g.fecha.toISOString().slice(0,10),fuente:g.fuente,nit:g.nit,referencia:g.ref,tipo,cuenta,cc,contrapartida:contra,inicio,meses,cargosBs:g.cargosBs,cargosUsd:g.cargosUsd,ajustesBs:g.abonosBs,ajustesUsd:g.abonosUsd,amortizadoBs:amortPrevBs+amortMesBs,amortizadoUsd:amortPrevUsd+amortMesUsd,amortizadoMesBs:amortMesBs,amortizadoMesUsd:amortMesUsd,saldoBs:cargoBs-amortPrevBs-amortMesBs-amortPostBs-propBs,saldoUsd:cargoUsd-amortPrevUsd-amortMesUsd-amortPostUsd-propUsd,propuestoBs:propBs,propuestoUsd:propUsd,estado}; partidas.push(p);
+    if(propBs||propUsd){ propuestas.push({clave:g.clave,bs:propBs,usd:propUsd}); lineas.push({cuenta,cc,nit:g.nit,fuente:g.fuente,referencia:g.ref,debeBs:propBs,debeUsd:propUsd,haberBs:0,haberUsd:0}); lineas.push({cuenta:contra,cc:CC_NEUTRO,nit:g.nit,fuente:g.fuente,referencia:g.ref,debeBs:0,debeUsd:0,haberBs:propBs,haberUsd:propUsd}); }
+  }
+  if(auxB64 && !auxCompleto) warnings.push('El auxiliar fue leído, pero no contiene las hojas internas _PARTIDAS / _HISTORIAL de la versión V2. Se conservará la clasificación guardada en Neon y no se incorporarán saldos históricos desde ese archivo.');
+  if(movs.some(x=>x.cuenta==='AMORT'&&x.periodo>per)) warnings.push('El mayor contiene amortizaciones posteriores al período seleccionado; revise el corte del archivo.');
+  if(mayorDesde>addMonths(per,-11)) warnings.push(`El mayor inicia en ${mayorDesde}; los movimientos anteriores a esa fecha no están disponibles para conciliar.`);
+  const totals={cargosBs:sum(partidas,'cargosBs'),cargosUsd:sum(partidas,'cargosUsd'),amortBs:sum(partidas,'amortizadoBs'),amortUsd:sum(partidas,'amortizadoUsd'),propuestoBs:sum(partidas,'propuestoBs'),propuestoUsd:sum(partidas,'propuestoUsd'),saldoBs:sum(partidas,'saldoBs'),saldoUsd:sum(partidas,'saldoUsd')};
+  const datos={partidas:Object.fromEntries(partidas.map(p=>[p.clave,{tipo:p.tipo,cuenta:p.cuenta,cc:p.cc,inicio:p.inicio,meses:p.meses}])),resultados:partidas,mayorDesde,asiento,fecha:str(input.fecha||`${per}-01`),auxiliarRecibido:!!auxB64, auxiliarCompleto:auxCompleto};
+  await q(`INSERT INTO amortizaciones_procesos(empresa_id,periodo,datos,actualizado_por,actualizado_en) VALUES($1,$2,$3::jsonb,$4,now()) ON CONFLICT(empresa_id,periodo) DO UPDATE SET datos=EXCLUDED.datos,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,[empresaId,per,JSON.stringify(datos),acceso.email]);
+  return {periodo:per,mayorDesde,partidas,propuestas,lineas,totals,warnings,asiento,auxiliarRecibido:!!auxB64, auxiliarCompleto:auxCompleto};
+}
+function inferMonths(ref:string){ const s=norm(ref); const m=s.match(/(\d{1,2})\s*MESES?/); return m?Math.min(60,Math.max(1,Number(m[1]))):1; }
+function sum(rows:any[],k:string){return rows.reduce((a,r)=>a+Number(r[k]||0),0);}
+
+export async function guardarClasificacionAmortizacion(q:Q, empresaId:number, acceso:Acceso, periodo:string, filas:any[]){
+  if(!acceso.conta) throw new Error('Solo Contabilidad puede modificar clasificaciones.');
+  const [row]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[empresaId,periodo]); if(!row) throw new Error('Procese primero el mayor.');
+  const data=row.datos||{}; const map=data.partidas||{};
+  for(const f of filas||[]){ if(!map[f.clave]) continue; const tipo=str(f.tipo), cuenta=str(f.cuenta), cc=str(f.cc), inicio=str(f.inicio), meses=Math.max(1,Number(f.meses)||1); map[f.clave]={tipo,cuenta,cc,inicio,meses};
+    const r=(data.resultados||[]).find((x:any)=>x.clave===f.clave); if(r){ r.tipo=tipo; r.cuenta=cuenta; r.cc=cc; r.inicio=inicio; r.meses=meses; const viaPrep=NOMINA[tipo]||(/COMISION/.test(norm(r.referencia))&&/CESTATICKET|BEE|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(norm(r.referencia))); r.contrapartida=SIN.has(tipo)?AMORT:(viaPrep?PREP:AMORT); if(SIN.has(tipo)){r.propuestoBs=0;r.propuestoUsd=0;r.estado='NO AMORTIZA';} }
+  }
+  data.partidas=map; await q('UPDATE amortizaciones_procesos SET datos=$3::jsonb,actualizado_por=$4,actualizado_en=now() WHERE empresa_id=$1 AND periodo=$2',[empresaId,periodo,JSON.stringify(data),acceso.email]);
+  return {actualizadas:(filas||[]).length};
+}
+export async function leerHistorialAmortizacion(q:Q,empresaId:number,acceso:Acceso){ if(!acceso.conta) throw new Error('Solo Contabilidad.'); return q('SELECT periodo,actualizado_por,actualizado_en FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[empresaId]); }
+
+export async function exportarCargadorAmortizacion(q:Q,empresaId:number,acceso:Acceso,periodo:string){
+  if(!acceso.conta) throw new Error('Solo Contabilidad puede descargar el cargador.');
+  const [row]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[empresaId,periodo]);
+  if(!row) throw new Error('No existe un proceso para ese período.');
+  const datos=row.datos||{}; const partidas=datos.resultados||[];
+  const wb=new ExcelJS.Workbook(); wb.creator='Apartados Global';
+  const cab=wb.addWorksheet('Asiento'); cab.addRow(['Asiento','Paquete','Tipo Asiento','Fecha','Contabilidad']); cab.addRow([datos.asiento||'','CG','CG',new Date(`${datos.fecha||periodo+'-01'}T00:00:00`),'A']);
+  const ws=wb.addWorksheet('ND');
+  ws.addRow(['Asiento','Consecutivo','Nit','Centro De Costo','Cuenta Contable','Fuente','Referencia','Débito Local','Débito Dólar','Crédito Local','Crédito Dólar']);
+  let c=1;
+  for(const p of partidas){ if(Number(p.propuestoBs)>0||Number(p.propuestoUsd)>0){
+    ws.addRow([datos.asiento||'',c++,p.nit,p.cc,p.cuenta,p.fuente,p.referencia,p.propuestoBs||null,p.propuestoUsd||null,null,null]);
+    ws.addRow([datos.asiento||'',c++,p.nit,CC_NEUTRO,p.contrapartida,p.fuente,p.referencia,null,null,p.propuestoBs||null,p.propuestoUsd||null]);
+  }}
+  const aux=wb.addWorksheet('Auxiliar'); aux.addRow(['CLAVE','FECHA','FUENTE','NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES','CARGOS BS','CARGOS USD','AMORTIZADO BS','AMORTIZADO USD','PROPUESTO BS','PROPUESTO USD','SALDO BS','SALDO USD','ESTADO']);
+  for(const p of partidas) aux.addRow([p.clave,p.fecha,p.fuente,p.nit,p.referencia,p.tipo,p.cuenta,p.cc,p.contrapartida,p.inicio,p.meses,p.cargosBs,p.cargosUsd,p.amortizadoBs,p.amortizadoUsd,p.propuestoBs,p.propuestoUsd,p.saldoBs,p.saldoUsd,p.estado]);
+  for(const sh of [ws,aux]){ sh.views=[{state:'frozen',ySplit:1}]; sh.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}}; sh.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF009EE3'}}; sh.columns.forEach(col=>col.width=Math.min(38,Math.max(14,...(col.values||[]).slice(1,12).map(v=>String(v??'').length+2)))); }
+  const buf=await wb.xlsx.writeBuffer(); return {nombre:`AMORTIZACION_SOFTLAND_${periodo.replace('-','')}.xlsx`,base64:Buffer.from(buf).toString('base64')};
+}
