@@ -13,6 +13,7 @@ import * as P from '@/lib/provision';
 import * as R from '@/lib/recuperacion';
 import * as X from '@/lib/reexpresar';
 import * as M from '@/lib/modificar';
+import * as AM from '@/lib/amortizaciones';
 import { exigirAdminUnidad, guardarAcceso } from '@/lib/unidades';
 
 type Resp = { ok: true; r: any } | { ok: false; error: string };
@@ -80,6 +81,10 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   montoAplicar: { tx: true, fn: (q, id, a, [idr, nuevo, adicional, modo, motivo]) => M.aplicar(q, id, a, String(idr), Number(nuevo), Number(adicional || 0), String(modo), String(motivo || '')) },
   cierrePrevia: { fn: (q, id, a) => X.previa(q, id, a) },
   cierreAplicar: { tx: true, fn: (q, id, a) => X.aplicar(q, id, a) },
+  amortizarProcesar: { tx: true, fn: (q, id, a, [datos]) => AM.procesarAmortizacion(q, id, a, datos || {}) },
+  amortizarGuardarClasificacion: { tx: true, fn: (q, id, a, [periodo, filas]) => AM.guardarClasificacionAmortizacion(q, id, a, String(periodo), filas || []) },
+  amortizarHistorial: { fn: (q, id, a) => AM.leerHistorialAmortizacion(q, id, a) },
+  amortizarExportar: { fn: (q, id, a, [periodo]) => AM.exportarCargadorAmortizacion(q, id, a, String(periodo)) },
   crearSimple: { tx: true, fn: (q, id, a, [datos]) => C.crearSimple(q, id, a, datos) },
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
@@ -106,7 +111,7 @@ export async function rpc(empresa: string, op: string, args: any[] = []): Promis
         'distribuciones','guardarDistribucion','eliminarDistribucion','guardarCentrosCosto',
         'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
         'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
-        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision'
+        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision','amortizarProcesar','amortizarGuardarClasificacion','amortizarHistorial','amortizarExportar'
       ].includes(op)) throw new Error('Unidad en parametrización: operación contable o automática aún no habilitada.');
       if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);

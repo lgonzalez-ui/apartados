@@ -32,6 +32,7 @@ export default async function Inicio() {
           <button data-v="conta" id="navConta" style={{ display: 'none' }} title="Contabilidad" aria-label="Contabilidad"><img className="nav-icon" src="/icons/icon-51.png" alt="" aria-hidden="true" /><span className="nav-label">Contabilidad</span></button>
           <button data-v="correos" id="navCorreos" style={{ display: 'none' }} title="Correos enviados" aria-label="Correos enviados"><img className="nav-icon" src="/icons/icon-34.png" alt="" aria-hidden="true" /><span className="nav-label">Correos enviados</span></button>
           <button data-v="prov" id="navProv" style={{ display: 'none' }} title="Provisión semanal" aria-label="Provisión semanal"><img className="nav-icon" src="/icons/icon-54.png" alt="" aria-hidden="true" /><span className="nav-label">Provisión semanal</span></button>
+          <button data-v="amort" id="navAmort" title="Amortización de cargos diferidos" aria-label="Amortización de cargos diferidos"><img className="nav-icon" src="/icons/icon-76.png" alt="" aria-hidden="true" /><span className="nav-label">Amortización de cargos diferidos</span></button>
           <button data-v="recup" id="navRecup" style={{ display: 'none' }} title="Recuperación PRISMA" aria-label="Recuperación PRISMA"><img className="nav-icon" src="/icons/icon-65.png" alt="" aria-hidden="true" /><span className="nav-label">Recuperación PRISMA</span></button>
           <button data-v="carg" title="Cargadores SFL" aria-label="Cargadores SFL"><img className="nav-icon" src="/icons/icon-123.png" alt="" aria-hidden="true" /><span className="nav-label">Cargadores SFL</span></button>
           <button data-v="reservas" id="navReservas" style={{ display: 'none' }} title="Reservas e impuestos semanales" aria-label="Reservas e impuestos semanales"><img className="nav-icon" src="/icons/icon-76.png" alt="" aria-hidden="true" /><span className="nav-label">Reservas e impuestos semanales</span></button>
@@ -63,6 +64,7 @@ export default async function Inicio() {
           <section id="v-correos" hidden></section>
           <section id="v-prov" hidden></section>
           <section id="v-recup" hidden></section>
+          <section id="v-amort" hidden></section>
           <section id="v-bit" hidden></section>
           <section id="v-carg" hidden></section>
           <section id="v-reservas" hidden></section>
@@ -76,6 +78,6 @@ export default async function Inicio() {
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
-    <Script src="/portal-v5838.js?v=5838" strategy="afterInteractive" />
+    <Script src="/portal-v5840.js?v=5840" strategy="afterInteractive" />
   </>);
 }

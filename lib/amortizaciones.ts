@@ -30,7 +30,7 @@ function parseAuxiliarWorkbook(wb: ExcelJS.Workbook, mayorDesde: string) {
   const wsMeta = wb.getWorksheet('_PARTIDAS');
   if (wsMeta) {
     const rows: any[][] = [];
-    wsMeta.eachRow({ includeEmpty: false }, r => rows.push(r.values.slice(1) as any[]));
+    wsMeta.eachRow({ includeEmpty: false }, r => { const values = r.values; rows.push(Array.isArray(values) ? values.slice(1) as any[] : []); });
     if (rows.length) {
       const h = (rows[0] || []).map(norm);
       const ix = (name: string) => h.indexOf(norm(name));
@@ -43,7 +43,7 @@ function parseAuxiliarWorkbook(wb: ExcelJS.Workbook, mayorDesde: string) {
   const wsHist = wb.getWorksheet('_HISTORIAL');
   if (wsHist) {
     const rows: any[][] = [];
-    wsHist.eachRow({ includeEmpty: false }, r => rows.push(r.values.slice(1) as any[]));
+    wsHist.eachRow({ includeEmpty: false }, r => { const values = r.values; rows.push(Array.isArray(values) ? values.slice(1) as any[] : []); });
     if (rows.length) {
       const h = (rows[0] || []).map(norm); const ix = (name: string) => h.indexOf(norm(name));
       for (const row of rows.slice(1)) {
@@ -65,7 +65,7 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
   const wb=new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(mayorB64,'base64'));
   const movs:any[]=[]; const warnings:string[]=[];
   for(const ws of wb.worksheets){
-    const rows:any[][]=[]; ws.eachRow({includeEmpty:false},r=>rows.push(r.values.slice(1).map((x:any)=>x?.result??x?.text??x)));
+    const rows:any[][]=[]; ws.eachRow({includeEmpty:false},r=>{ const values=r.values; rows.push((Array.isArray(values)?values.slice(1):[]).map((x:any)=>x?.result??x?.text??x)); });
     if(!rows.length) continue;
     const hi=parseHeader(rows); if(hi<0){warnings.push(`Hoja ${ws.name}: no se reconoció el encabezado.`);continue;}
     const h=(rows[hi]||[]).map(norm);
