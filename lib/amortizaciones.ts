@@ -20,6 +20,17 @@ function parseHeader(rows:any[][]){
   return -1;
 }
 function findCol(h:string[], terms:string[], excludes:string[]=[]){ return h.findIndex(x=>terms.every(t=>x.includes(t))&&!excludes.some(t=>x.includes(t))); }
+function findCurrencyCol(h:string[], operation:'DEBIT'|'CREDIT', currency:'BS'|'USD'){
+  const op = operation === 'DEBIT' ? ['DEBIT','DEBE','CARGO'] : ['CREDIT','HABER','ABONO'];
+  const isBs = (x:string) => /(^|[^A-Z])(BS|VES)([^A-Z]|$)/.test(x)
+    || /\bBOLIVAR(ES)?\b/.test(x) || /\bBOLIVARIAN(OS|AS)?\b/.test(x)
+    || /\bLOCAL\b/.test(x) || /\bMONEDA LOCAL\b/.test(x);
+  const isUsd = (x:string) => /(^|[^A-Z])USD([^A-Z]|$)/.test(x)
+    || /\bDOLAR(ES)?\b/.test(x) || /(^|[^A-Z])DOL([^A-Z]|$)/.test(x)
+    || /US\\$/.test(x) || /\bDIVISA\b/.test(x);
+  return h.findIndex(x => op.some(term => x.includes(term)) && (currency === 'BS' ? isBs(x) : isUsd(x)));
+}
+
 function money(row:any[], idx:number){ return idx>=0?n(row[idx]):0; }
 function classify(ref:string, fuente:string){ const s=norm(ref+' '+fuente); if(/COMISION/.test(s)&&/CESTATICKET|\bBEE\b|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(s)) return 'GASTO'; if(/\bBEE\b|BONIFICACION ESPECIAL/.test(s)) return 'BEE (BONIFICACION ESPECIAL)'; if(/MOVILIDAD|NOMINA/.test(s)) return 'NOMINA'; if(/CESTATICKET|ALIMENTACION/.test(s)) return 'BENEFICIO ALIMENTACION'; if(/ORIANDES|VIGILANCIA|PRISMA|RECUPERACION GASTOS/.test(s)) return 'TRANSITO'; if(/ACTIVO|MAQUINARIA|VEHICULO|MOBILIARIO|EQUIPO|TABLET|LAPTOP|IMPRESORA/.test(s)) return 'ACTIVO FIJO'; return 'GASTO'; }
 function accountFor(tipo:string){ return NOMINA[tipo] || '7.1.3.XX.X.XXX'; }
@@ -70,7 +81,10 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
     if(!rows.length) continue;
     const hi=parseHeader(rows); if(hi<0){warnings.push(`Hoja ${ws.name}: no se reconoció el encabezado.`);continue;}
     const h=(rows[hi]||[]).map(norm);
-    const idx={fecha:findCol(h,['FECHA']),fuente:findCol(h,['FUENTE']),nit:findCol(h,['NIT'],['DESCRIP']),ref:findCol(h,['REFERENCIA']),cuenta:findCol(h,['CUENTA'],['DESCRIP','CENTRO']),debBs:findCol(h,['DEBIT'],['DOL','USD']),creBs:findCol(h,['CREDIT'],['DOL','USD']),debUsd:findCol(h,['DEBIT'],['BS']),creUsd:findCol(h,['CREDIT'],['BS'])};
+    const idx={fecha:findCol(h,['FECHA']),fuente:findCol(h,['FUENTE']),nit:findCol(h,['NIT'],['DESCRIP']),ref:findCol(h,['REFERENCIA']),cuenta:findCol(h,['CUENTA'],['DESCRIP','CENTRO']),debBs:findCurrencyCol(h,'DEBIT','BS'),creBs:findCurrencyCol(h,'CREDIT','BS'),debUsd:findCurrencyCol(h,'DEBIT','USD'),creUsd:findCurrencyCol(h,'CREDIT','USD')};
+    const moneyCols=[idx.debBs,idx.creBs,idx.debUsd,idx.creUsd];
+    if(moneyCols.some(i=>i<0)) throw new Error(`Hoja ${ws.name}: no se identificaron las cuatro columnas de importes. Se requieren Débito/Crédito en moneda local (Bs, bolívares, VES o local) y en dólares (USD o dólar). Encabezados: ${h.join(' | ')}`);
+    if(new Set(moneyCols).size!==4) throw new Error(`Hoja ${ws.name}: una columna de importe fue asignada a más de una moneda. Revise los encabezados del mayor.`);
     const sheetAcct=norm(ws.name).includes(PREP)?'PREP':norm(ws.name).includes(AMORT)?'AMORT':'';
     for(const row of rows.slice(hi+1)){
       const date=excelDate(row[idx.fecha]); if(!date) continue;
