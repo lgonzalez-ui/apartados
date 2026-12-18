@@ -36,36 +36,69 @@ function classify(ref:string, fuente:string){ const s=norm(ref+' '+fuente); if(/
 function accountFor(tipo:string){ return NOMINA[tipo] || '7.1.3.XX.X.XXX'; }
 function ccFor(tipo:string, _ref:string){ return (tipo in NOMINA || SIN.has(tipo)) ? CC_NEUTRO : 'DISTRIBUCION_GENERAL'; }
 
+function readSheetRows(ws: ExcelJS.Worksheet | undefined): any[][] {
+  if (!ws) return [];
+  const rows: any[][] = [];
+  ws.eachRow({ includeEmpty: false }, r => {
+    const values = r.values;
+    rows.push(Array.isArray(values) ? values.slice(1).map((x:any) => x?.result ?? x?.text ?? x) : []);
+  });
+  return rows;
+}
+
 function parseAuxiliarWorkbook(wb: ExcelJS.Workbook, mayorDesde: string) {
   const meta: Record<string, any> = {};
   const history: Record<string, { AMORT: { BS:number; USD:number }; ABONO: { BS:number; USD:number } }> = {};
-  const wsMeta = wb.getWorksheet('_PARTIDAS');
-  if (wsMeta) {
-    const rows: any[][] = [];
-    wsMeta.eachRow({ includeEmpty: false }, r => { const values = r.values; rows.push(Array.isArray(values) ? values.slice(1) as any[] : []); });
-    if (rows.length) {
-      const h = (rows[0] || []).map(norm);
-      const ix = (name: string) => h.indexOf(norm(name));
-      for (const row of rows.slice(1)) {
-        const key = str(row[ix('CLAVE')]); if (!key) continue;
-        meta[key] = { tipo: str(row[ix('TIPO')]), cuenta: str(row[ix('CUENTA DESTINO')]), cc: str(row[ix('CENTRO DE COSTOS')]), inicio: str(row[ix('INICIO')]), meses: n(row[ix('MESES A AMORTIZAR')]) };
+
+  // Fuente maestra: hoja AMORTIZACION BS revisada por Contabilidad.
+  // Sus NIT, cuentas y centros prevalecen sobre _PARTIDAS y sobre cualquier inferencia.
+  const wsBs = wb.getWorksheet('AMORTIZACION BS');
+  const bsRows = readSheetRows(wsBs);
+  let bsCount = 0;
+  if (bsRows.length) {
+    let headerIndex = -1;
+    for (let i=0; i<Math.min(bsRows.length,15); i++) {
+      const h=(bsRows[i]||[]).map(norm);
+      if (h.includes('CLAVE') && h.includes('NIT') && h.includes('TIPO') && h.some(x=>x.includes('CUENTA DESTINO')) && h.some(x=>x.includes('CENTRO DE COSTOS'))) { headerIndex=i; break; }
+    }
+    if (headerIndex >= 0) {
+      const h=(bsRows[headerIndex]||[]).map(norm);
+      const ix=(...names:string[])=>h.findIndex(x=>names.some(name=>x===norm(name)));
+      const keyIx=ix('CLAVE'), tipoIx=ix('TIPO'), cuentaIx=ix('CUENTA DESTINO'), ccIx=ix('CENTRO DE COSTOS');
+      const inicioIx=ix('INICIO'), mesesIx=ix('MESES A AMORTIZAR'), nitIx=ix('NIT'), proveedorIx=ix('NOMBRE DE NIT');
+      for (const row of bsRows.slice(headerIndex+1)) {
+        const key=str(row[keyIx]); if (!key) continue;
+        const ccRaw=str(row[ccIx]);
+        const ccProfile=/INTELIX/i.test(ccRaw) ? 'DISTRIBUCION_INTELIX' : ccRaw;
+        meta[key]={tipo:str(row[tipoIx]),cuenta:str(row[cuentaIx]),cc:ccProfile,inicio:str(row[inicioIx]),meses:n(row[mesesIx]),nit:str(row[nitIx]),proveedor:str(row[proveedorIx]),fuenteClasificacion:'AMORTIZACION BS'};
+        bsCount++;
       }
     }
   }
-  const wsHist = wb.getWorksheet('_HISTORIAL');
-  if (wsHist) {
-    const rows: any[][] = [];
-    wsHist.eachRow({ includeEmpty: false }, r => { const values = r.values; rows.push(Array.isArray(values) ? values.slice(1) as any[] : []); });
-    if (rows.length) {
-      const h = (rows[0] || []).map(norm); const ix = (name: string) => h.indexOf(norm(name));
-      for (const row of rows.slice(1)) {
-        const key = str(row[ix('CLAVE')]), mon = norm(row[ix('MONEDA')]), per = str(row[ix('PERIODO')]).slice(0,7), concepto = norm(row[ix('CONCEPTO')]);
-        if (!key || per >= mayorDesde || !['AMORT','ABONO'].includes(concepto) || !['BS','USD'].includes(mon)) continue;
-        const obj = history[key] || (history[key] = { AMORT:{BS:0,USD:0}, ABONO:{BS:0,USD:0} }); obj[concepto as 'AMORT'|'ABONO'][mon as 'BS'|'USD'] += n(row[ix('MONTO')]);
-      }
+
+  // Compatibilidad hacia atrás: _PARTIDAS solo completa claves que no existan en AMORTIZACION BS.
+  const wsMeta=wb.getWorksheet('_PARTIDAS');
+  const rowsMeta=readSheetRows(wsMeta);
+  if (rowsMeta.length) {
+    const h=(rowsMeta[0]||[]).map(norm); const ix=(name:string)=>h.indexOf(norm(name));
+    for (const row of rowsMeta.slice(1)) {
+      const key=str(row[ix('CLAVE')]); if (!key || meta[key]) continue;
+      meta[key]={tipo:str(row[ix('TIPO')]),cuenta:str(row[ix('CUENTA DESTINO')]),cc:str(row[ix('CENTRO DE COSTOS')]),inicio:str(row[ix('INICIO')]),meses:n(row[ix('MESES A AMORTIZAR')]),fuenteClasificacion:'_PARTIDAS (respaldo)'};
     }
   }
-  return { meta, history, completo: !!wsMeta && !!wsHist };
+
+  const wsHist=wb.getWorksheet('_HISTORIAL');
+  const rowsHist=readSheetRows(wsHist);
+  if (rowsHist.length) {
+    const h=(rowsHist[0]||[]).map(norm); const ix=(name:string)=>h.indexOf(norm(name));
+    for (const row of rowsHist.slice(1)) {
+      const key=str(row[ix('CLAVE')]), mon=norm(row[ix('MONEDA')]), per=str(row[ix('PERIODO')]).slice(0,7), concepto=norm(row[ix('CONCEPTO')]);
+      if (!key || per>=mayorDesde || !['AMORT','ABONO'].includes(concepto) || !['BS','USD'].includes(mon)) continue;
+      const obj=history[key] || (history[key]={AMORT:{BS:0,USD:0},ABONO:{BS:0,USD:0}});
+      obj[concepto as 'AMORT'|'ABONO'][mon as 'BS'|'USD'] += n(row[ix('MONTO')]);
+    }
+  }
+  return {meta,history,completo:!!wsHist && (bsCount>0 || !!wsMeta),clasificacionDesde:bsCount?'AMORTIZACION BS':'_PARTIDAS',partidasMaestras:bsCount};
 }
 
 export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso, input:any){
@@ -103,7 +136,7 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
   const savedData=saved?.datos||{}; const savedPart=savedData.partidas||{};
   const partidas:any[]=[]; const propuestas:any[]=[]; const lineas:any[]=[];
   for(const g of grouped.values()){
-    const prior=savedPart[g.clave]||auxMeta[g.clave]||{}; const tipo=prior.tipo||classify(g.ref,g.fuente); const viaPrep=!!NOMINA[tipo]; const inicio=prior.inicio||addMonths(periodo(g.fecha),1); const meses=Math.max(1,Number(prior.meses)||inferMonths(g.ref)); const cuenta=prior.cuenta||accountFor(tipo); const cc=prior.cc||ccFor(tipo,g.ref); const viaPrepFinal=viaPrep||(/COMISION/.test(norm(g.ref))&&/CESTATICKET|BEE|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(norm(g.ref))); const contra=SIN.has(tipo)?AMORT: (viaPrepFinal?PREP:AMORT);
+    const prior=auxMeta[g.clave]||savedPart[g.clave]||{}; const tipo=prior.tipo||classify(g.ref,g.fuente); const viaPrep=!!NOMINA[tipo]; const inicio=prior.inicio||addMonths(periodo(g.fecha),1); const meses=Math.max(1,Number(prior.meses)||inferMonths(g.ref)); const cuenta=prior.cuenta||accountFor(tipo); const cc=prior.cc||ccFor(tipo,g.ref); const viaPrepFinal=viaPrep||(/COMISION/.test(norm(g.ref))&&/CESTATICKET|BEE|ALIMENTACION|MOVILIDAD|BONIFICACION/.test(norm(g.ref))); const contra=SIN.has(tipo)?AMORT: (viaPrepFinal?PREP:AMORT);
     const cargoBs=viaPrepFinal?g.cargosBs:g.cargosBs-g.abonosBs, cargoUsd=viaPrepFinal?g.cargosUsd:g.cargosUsd-g.abonosUsd;
     const histBs=auxHistory[g.clave]?.[viaPrepFinal?'ABONO':'AMORT']?.BS||0, histUsd=auxHistory[g.clave]?.[viaPrepFinal?'ABONO':'AMORT']?.USD||0;
     const serieBs=viaPrepFinal?g.abonoBsByPeriod:g.amortBsByPeriod, serieUsd=viaPrepFinal?g.abonoUsdByPeriod:g.amortUsdByPeriod;
@@ -127,10 +160,11 @@ export async function procesarAmortizacion(q:Q, empresaId:number, acceso:Acceso,
     if(propBs||propUsd){ propuestas.push({clave:g.clave,bs:propBs,usd:propUsd}); lineas.push({cuenta,cc,nit:g.nit,fuente:g.fuente,referencia:g.ref,debeBs:propBs,debeUsd:propUsd,haberBs:0,haberUsd:0}); lineas.push({cuenta:contra,cc:CC_NEUTRO,nit:g.nit,fuente:g.fuente,referencia:g.ref,debeBs:0,debeUsd:0,haberBs:propBs,haberUsd:propUsd}); }
   }
   if(auxB64 && !auxCompleto) warnings.push('El auxiliar fue leído, pero no contiene las hojas internas _PARTIDAS / _HISTORIAL de la versión V2. Se conservará la clasificación guardada en Neon y no se incorporarán saldos históricos desde ese archivo.');
+  if (partidas.some(p => p.cc === 'DISTRIBUCION_INTELIX')) warnings.push('Se identificó la distribución de Intelix desde AMORTIZACION BS. Configure sus porcentajes por centro de costo en el perfil DISTRIBUCION_INTELIX antes de generar el cargador; no se asignarán porcentajes automáticamente.');
   if(movs.some(x=>x.cuenta==='AMORT'&&x.periodo>per)) warnings.push('El mayor contiene amortizaciones posteriores al período seleccionado; revise el corte del archivo.');
   if(mayorDesde>addMonths(per,-11)) warnings.push(`El mayor inicia en ${mayorDesde}; los movimientos anteriores a esa fecha no están disponibles para conciliar.`);
   const totals={cargosBs:sum(partidas,'cargosBs'),cargosUsd:sum(partidas,'cargosUsd'),amortBs:sum(partidas,'amortizadoBs'),amortUsd:sum(partidas,'amortizadoUsd'),propuestoBs:sum(partidas,'propuestoBs'),propuestoUsd:sum(partidas,'propuestoUsd'),saldoBs:sum(partidas,'saldoBs'),saldoUsd:sum(partidas,'saldoUsd')};
-  const datos={partidas:Object.fromEntries(partidas.map(p=>[p.clave,{tipo:p.tipo,cuenta:p.cuenta,cc:p.cc,inicio:p.inicio,meses:p.meses}])),resultados:partidas,mayorDesde,asiento,fecha:str(input.fecha||`${per}-01`),auxiliarRecibido:!!auxB64, auxiliarCompleto:auxCompleto};
+  const datos={partidas:Object.fromEntries(partidas.map(p=>[p.clave,{tipo:p.tipo,cuenta:p.cuenta,cc:p.cc,inicio:p.inicio,meses:p.meses}])),resultados:partidas,mayorDesde,asiento,fecha:str(input.fecha||`${per}-01`),auxiliarRecibido:!!auxB64, auxiliarCompleto:auxCompleto, clasificacionDesde: auxB64 ? (auxCompleto ? 'AMORTIZACION BS / historial' : 'Auxiliar parcial') : 'Sin auxiliar', partidasMaestras: Object.keys(auxMeta).length};
   await q(`INSERT INTO amortizaciones_procesos(empresa_id,periodo,datos,actualizado_por,actualizado_en) VALUES($1,$2,$3::jsonb,$4,now()) ON CONFLICT(empresa_id,periodo) DO UPDATE SET datos=EXCLUDED.datos,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,[empresaId,per,JSON.stringify(datos),acceso.email]);
   return {periodo:per,mayorDesde,partidas,propuestas,lineas,totals,warnings,asiento,auxiliarRecibido:!!auxB64, auxiliarCompleto:auxCompleto};
 }
