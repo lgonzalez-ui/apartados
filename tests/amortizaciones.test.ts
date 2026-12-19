@@ -105,7 +105,7 @@ async function main(){
   assert.ok(res.pendientes>0);
   await assert.rejects(AM.exportarCargadorAmortizacion(q,id,a,'2026-11'),/pendientes/);
   const aux=await AM.exportarCargadorAmortizacion(q,id,a,'2026-11',true);
-  const out=new ExcelJS.Workbook();await out.xlsx.load(Buffer.from(aux.base64,'base64') as any);assert.equal(out.worksheets.length,3);assert.equal(out.getWorksheet('Cuadre contable')!.getCell('F5').value,0);assert.equal(out.getWorksheet('Cruces')!.rowCount,12);assert.equal(out.getWorksheet('Auxiliar')!.rowCount,res.partidas.length+1);
+  const out=new ExcelJS.Workbook();await out.xlsx.load(Buffer.from(aux.base64,'base64') as any);assert.deepEqual(out.worksheets.slice(0,4).map(s=>s.name),['Resumen','Auxiliar Bs','Auxiliar USD','Por revisar']);assert.equal(out.getWorksheet('Cuadre contable')!.getCell('F5').value,0);assert.equal(out.getWorksheet('Cruces')!.rowCount,12);assert.equal(out.getWorksheet('Auxiliar')!.rowCount,res.partidas.length+1);
   const confirmada=await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[ccEdit]));
   assert.equal(confirmada.partidas.find(p=>p.clave===linked.clave)?.pendiente,false);
   await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));

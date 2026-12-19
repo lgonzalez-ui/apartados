@@ -443,7 +443,7 @@ export function semanaAmortizacion(date:string){
 }
 type Semanal={semana:number;origen:string;alcance?:"ejercicio"|"mes";historialVerificado?:boolean;baseMayorVerificada?:boolean};
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
-type Partida=Clasif&{fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
+type Partida=Clasif&{saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
 export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[]},ds:Clasif[],m:Maestro){
   ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
@@ -451,6 +451,20 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   // Las confirmaciones se aplican DESPUÉS de clasificar/cruzar los movimientos.
   // No se suman si la misma partida/asiento ya consta en el mayor.
   const perdidos:string[]=[], confirmacionesAgregadas:Movimiento[]=[];
+  // Si el asiento/cuenta ya está en el mayor, debe poder identificarse cada
+  // partida y cuadrar el total. Un crédito con fuente o NIT alterado no se
+  // puede sumar una segunda vez como si el asiento estuviera ausente.
+  const claveAsiento=(v:Movimiento)=>[v.periodo,norm(v.asiento),v.cuenta].join('|');
+  const entradasConfirmadas=new Map<string,RegistroAmort[]>();
+  for(const h of qdata.registros||[]){const k=claveAsiento(h),ls=entradasConfirmadas.get(k)||[];ls.push(h);entradasConfirmadas.set(k,ls);}
+  const visibles=new Set<string>();
+  for(const [k,confirmados] of entradasConfirmadas){
+    const reales=qdata.movs.filter(v=>claveAsiento(v)===k);if(!reales.length)continue;
+    visibles.add(k);
+    const neto=(ms:Movimiento[],mon:'Bs'|'Usd')=>red(ms.reduce((s,v)=>s+(mon==='Bs'?v.creBs-v.debBs:v.creUsd-v.debUsd),0));
+    if(Math.abs(neto(reales,'Bs')-neto(confirmados,'Bs'))>.01||Math.abs(neto(reales,'Usd')-neto(confirmados,'Usd'))>.01)
+      throw new Error('El mayor no coincide con el asiento confirmado '+confirmados[0].asiento+' / '+confirmados[0].cuenta+'. Verifique que estén todas las partidas y no existan líneas duplicadas.');
+  }
   for(const h of qdata.registros||[]){
     const g=grupos.find(x=>x.clave===h.clave);
     const criterio=m.empresa==='FEBECA'?reglaNomina(h.nit,h.ref):null;
@@ -458,7 +472,10 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const existentes=g.movs.filter(v=>norm(v.asiento)===norm(h.asiento)&&v.cuenta===h.cuenta&&v.periodo===h.periodo);
     const b=red(existentes.reduce((sum,v)=>sum+v.creBs-v.debBs,0)),u=red(existentes.reduce((sum,v)=>sum+v.creUsd-v.debUsd,0));
     if(existentes.length&&(Math.abs(b-h.creBs)>.01||Math.abs(u-h.creUsd)>.01))throw new Error('El mayor no coincide con el asiento confirmado '+h.asiento+' / '+h.clave+'. Revise antes de continuar.');
-    if(!existentes.length){g.movs.push(h);confirmacionesAgregadas.push(h);}
+    if(!existentes.length){
+      if(visibles.has(claveAsiento(h)))throw new Error('El mayor no coincide con el asiento confirmado '+h.asiento+' / '+h.clave+'. El asiento está en el mayor pero no se identifica la partida: revise fuente, NIT y referencia.');
+      g.movs.push(h);confirmacionesAgregadas.push(h);
+    }
   }
   if(perdidos.length)throw new Error('Faltan documentos del historial confirmado: '+[...new Set(perdidos)].join(', ')+'. Revise el auxiliar de apertura o mayor.');
   for(const g of grupos){
@@ -539,7 +556,9 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     // El saldo contable viene de los movimientos, no de la cuota teórica ni
     // de componentes redondeados a centavos. Las propuestas son una proyección.
     const netoReal=netoGrupo(g);
-    const p:Partida={...clasif,mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:espera?'Esperando respuesta de Mercadeo: no amortizar hasta contar con autorización':errs.join('; '),clasificado,pendiente,esperaMercadeo:espera,origen:espera?'Regla Contabilidad · espera Mercadeo':c?'Catálogo aprobado':auto?.origen||'Sin clasificación',cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
+    const prevReal=netoGrupo({...g,movs:g.movs.filter(v=>v.periodo<per)});
+    const movMes=g.movs.filter(v=>v.periodo===per);
+    const p:Partida={...clasif,saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:espera?'Esperando respuesta de Mercadeo: no amortizar hasta contar con autorización':errs.join('; '),clasificado,pendiente,esperaMercadeo:espera,origen:espera?'Regla Contabilidad · espera Mercadeo':c?'Catálogo aprobado':auto?.origen||'Sin clasificación',cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
     partidas.push(p);
     if((propuestoBs||propuestoUsd)&&distribución){
       const b=distribuir(propuestoBs,distribución),u=distribuir(propuestoUsd,distribución),base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)};
@@ -548,7 +567,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     }
   }
   partidas.sort((a,b)=>Number(b.pendiente)-Number(a.pendiente)||a.fecha.localeCompare(b.fecha)||a.clave.localeCompare(b.clave));
-  const totals=Object.fromEntries(['cargosBs','cargosUsd','amortizadoBs','amortizadoUsd','propuestoBs','propuestoUsd','saldoBs','saldoUsd','saldoContableBs','saldoContableUsd','saldoProyectadoBs','saldoProyectadoUsd'].map(k=>[k,red(partidas.reduce((s,p)=>s+Number(p[k as keyof Partida]||0),0))]));
+  const totals=Object.fromEntries(['saldoAnteriorBs','saldoAnteriorUsd','debitosMesBs','debitosMesUsd','creditosMesBs','creditosMesUsd','amortizadoMesBs','amortizadoMesUsd','cargosBs','cargosUsd','amortizadoBs','amortizadoUsd','propuestoBs','propuestoUsd','saldoBs','saldoUsd','saldoContableBs','saldoContableUsd','saldoProyectadoBs','saldoProyectadoUsd'].map(k=>[k,red(partidas.reduce((s,p)=>s+Number(p[k as keyof Partida]||0),0))]));
   // Cuadre independiente con las cuentas originales, sin reasignarlas a la
   // contrapartida de la cuota propuesta. Confirmaciones no duplicadas aparte.
   const cuentasCuadre=[PREP,AMORT].map(cuenta=>{
@@ -566,7 +585,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
   if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
-  return {reglaInicioVersion:6003,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  return {reglaInicioVersion:6003,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
@@ -597,11 +616,11 @@ export function leerAuxiliarApertura(wb:ExcelJS.Workbook,per:string,empresa:stri
   return {movs:[...movs.values()],propuestas};
 }
 async function bloquearSemana(q:Q,id:number){await q('SELECT id FROM empresas WHERE id=$1 FOR UPDATE',[id]);}
-async function registrosSemana(q:Q,id:number,per:string,desde:string):Promise<RegistroAmort[]>{
-  return (await q("SELECT datos FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo<=$2 AND periodo>=$3 ORDER BY id",[id,per,desde])).flatMap(r=>r.datos.registros||[]);
+async function registrosSemana(q:Q,id:number,per:string,desde:string,corte:string):Promise<RegistroAmort[]>{
+  return (await q("SELECT datos FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo<=$2 AND periodo>=$3 AND fecha<=$4::date ORDER BY id",[id,per,desde,corte])).flatMap(r=>r.datos.registros||[]);
 }
 async function calcularGuardado(q:Q,id:number,entrada:Entrada,ds:Clasif[],m:Maestro){
-  return calcularAmortizacion({...entrada,registros:entrada.semanal?await registrosSemana(q,id,entrada.periodo,entrada.desde):undefined},ds,m);
+  return calcularAmortizacion({...entrada,registros:entrada.semanal?await registrosSemana(q,id,entrada.periodo,entrada.desde,entrada.fecha):undefined},ds,m);
 }
 async function estadoEnvios(q:Q,id:number,per:string){
   return q(`SELECT e.id,e.periodo,e.fecha::text,e.asiento,e.semana,e.estado,e.creado_por,e.confirmado_por,e.confirmado_en,e.correo_id,c.enviado_en,c.error AS correo_error,e.datos->'totals' AS totals FROM amortizaciones_envios e LEFT JOIN correos_salida c ON c.id=e.correo_id WHERE e.empresa_id=$1 AND (e.periodo=$2 OR e.estado='GENERADO') ORDER BY e.id DESC`,[id,per]);
@@ -710,6 +729,72 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
   const result=await calcularGuardado(q,id,d.entrada,[...prev.values()],m);await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 export async function leerHistorialAmortizacion(q:Q,id:number,a:Acceso){exigir(a);return q('SELECT periodo,actualizado_por,actualizado_en,datos->>\'version\' AS version FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[id]);}
+// V60.4: las hojas de trabajo separan monedas y distinguen lo registrado de la propuesta.
+// Son vistas del mismo resultado, no un segundo motor de amortización.
+function crearVistasAuxiliar(wb:ExcelJS.Workbook,r:ReturnType<typeof calcularAmortizacion>,empresa:string){
+  const accent=({'FEBECA':'FF009EE3','COFERSA':'FF009EE3','SILLACA':'FFE5007D','BEVAL':'FFCCDB2A','MUNDIAL DE PARTES':'FFCCDB2A','PRISMA':'FFC6C6C6'} as Record<string,string>)[empresa]||'FF344854';
+  const onAccent=['BEVAL','MUNDIAL DE PARTES','PRISMA'].includes(empresa)?'FF000000':'FFFFFFFF';
+  const dark='FF233A49', pale='FFEAF5FA', line='FFD9E2E7', gray='FFF5F7F8';
+  const money='#,##0.00;[Red](#,##0.00);"-"';
+  const fill=(argb:string):ExcelJS.Fill=>({type:'pattern',pattern:'solid',fgColor:{argb}});
+  const borders:Partial<ExcelJS.Borders>={top:{style:'thin',color:{argb:line}},left:{style:'thin',color:{argb:line}},bottom:{style:'thin',color:{argb:line}},right:{style:'thin',color:{argb:line}}};
+  const header=(row:ExcelJS.Row)=>{row.height=34;row.eachCell({includeEmpty:true},c=>{c.fill=fill(dark);c.font={name:'Calibri',size:11,bold:true,color:{argb:'FFFFFFFF'}};c.alignment={vertical:'middle',wrapText:true};c.border=borders;});};
+  const body=(row:ExcelJS.Row,alt=false)=>{row.eachCell({includeEmpty:true},c=>{c.font={name:'Calibri',size:11,color:{argb:'FF172B36'}};c.fill=fill(alt?gray:'FFFFFFFF');c.alignment={vertical:'middle'};c.border=borders;});};
+  const widths=(sh:ExcelJS.Worksheet,w:number[])=>{w.forEach((v,i)=>sh.getColumn(i+1).width=v);sh.properties.defaultRowHeight=19;sh.properties.tabColor={argb:accent};};
+  const banner=(sh:ExcelJS.Worksheet,n:number,title:string,sub:string)=>{
+    sh.mergeCells(1,1,1,n);const a=sh.getCell('A1');a.value=title;a.font={name:'Calibri',size:17,bold:true,color:{argb:onAccent}};a.fill=fill(accent);a.alignment={vertical:'middle',indent:1};sh.getRow(1).height=32;
+    sh.mergeCells(2,1,2,n);const b=sh.getCell('A2');b.value=sub;b.font={name:'Calibri',size:11,color:{argb:dark}};b.alignment={vertical:'middle',wrapText:true,indent:1};b.fill=fill(pale);sh.getRow(2).height=28;
+  };
+  const corte=empresa+'  |  '+r.periodo+'  |  Corte: '+r.fecha+(r.semanal?'  |  Semana '+r.semanal.semana+' · '+r.semanal.semana*25+'% acumulado de gastos':'  |  Cierre mensual');
+  const resumen=wb.addWorksheet('Resumen');widths(resumen,[52,24,24,75]);banner(resumen,4,'Amortización de cargos diferidos',corte);
+  resumen.addRow(['Concepto','Bolívares (Bs.)','Dólares (USD)','Cómo leerlo']);header(resumen.getRow(3));
+  const conceptos:[string,string,string][]=[
+    ['Saldo del mes anterior','saldoAnterior','Apertura según el histórico al cierre anterior.'],
+    ['+ Débitos del mes','debitosMes','Todos los cargos contabilizados en ambas cuentas.'],
+    ['− Créditos del mes','creditosMes','Aplicaciones, amortizaciones y demás abonos registrados.'],
+    ['= Saldo contable al corte','saldoContable','Saldo anterior + débitos − créditos; incluye confirmaciones internas.'],
+    ['Amortización / aplicación reconocida este mes','amortizadoMes','Ya incluida en los créditos: no se vuelve a restar.'],
+    ['Diferencia pendiente por registrar','propuesto','Cuota del período/semana menos lo ya registrado. No es un asiento.'],
+    ['Saldo proyectado luego de registrar','saldoProyectado','Saldo contable al corte menos la diferencia propuesta.']
+  ];
+  conceptos.forEach(([et,k,n],i)=>{const row=resumen.addRow([et,r.totals[k+'Bs'],r.totals[k+'Usd'],n]);body(row,i%2===0);row.height=30;row.getCell(4).alignment={wrapText:true,vertical:'middle'};for(const j of [2,3])row.getCell(j).numFmt=money;if(i===3||i===5||i===6){row.eachCell(c=>{c.fill=fill(pale);c.font={bold:true,color:{argb:dark},size:11};});}});
+  const sep=resumen.addRow(['Validaciones','Bs.','USD','Detalle']);header(sep);
+  for(const [label,bs,usd,info] of [
+    ['Diferencia partidas vs. base',r.cuadre.diferenciaBs,r.cuadre.diferenciaUsd,'Debe ser cero en ambas monedas.'],
+    ['Confirmaciones aún no visibles en el mayor',-r.cuadre.total.confirmadosBs,-r.cuadre.total.confirmadosUsd,'Ya incluidas en saldo y créditos; confirmar contra SFL.'],
+    ['Partidas por revisar',r.pendientes,'','Revisar hoja Por revisar. Bloquean el cargador.'],
+    ['En espera de Mercadeo',r.enEspera,'','No generan cuota hasta autorización.'],
+    ['Partidas con propuesta',r.partidas.filter(p=>p.propuestoBs||p.propuestoUsd).length,'','Ver detalle por moneda.'],
+  ] as [string,number,number|string,string][]){const row=resumen.addRow([label,bs,usd,info]);body(row);row.height=30;row.getCell(4).alignment={wrapText:true,vertical:'middle'};if(typeof usd==='number'){row.getCell(2).numFmt=money;row.getCell(3).numFmt=money;}if(label==='Diferencia partidas vs. base'){for(const j of [2,3]){row.getCell(j).numFmt='#,##0.00;[Red](#,##0.00);0.00';row.getCell(j).fill=fill(bs===0&&usd===0?'FFE4F5E9':'FFFFEBCB');}}}
+  const nota=(titulo:string,descripcion:string)=>{const row=resumen.addRow([titulo,descripcion]);resumen.mergeCells(row.number,2,row.number,4);body(row);row.height=Math.max(30,Math.min(125,15*Math.ceil(descripcion.length/95)+8));row.getCell(2).alignment={wrapText:true,vertical:'middle'};row.getCell(1).font={bold:true,color:{argb:dark}};};
+  nota('Estado del cálculo',r.semanal?.historialVerificado===false?'PRELIMINAR · No contabilizar. Falta verificar el historial.':r.pendientes?'PENDIENTE DE REVISIÓN · El cargador permanece bloqueado.':'Revisado según la base disponible. Verificar el asiento en SFL antes de confirmar.');
+  nota('Base utilizada',r.semanal?.origen||'Mayor del ejercicio');
+  nota('Cómo usar el archivo','Auxiliar Bs y Auxiliar USD: detalle por documento y saldo. Por revisar: incidencias y espera Mercadeo. Cuadre contable: comparación independiente de ambas cuentas. Auxiliar: detalle técnico histórico.');
+  const redondeo=(mon:'Bs'|'Usd')=>red(r.totals['saldoContable'+mon]-r.totals['saldoAnterior'+mon]-r.totals['debitosMes'+mon]+r.totals['creditosMes'+mon]);
+  const rb=redondeo('Bs'),ru=redondeo('Usd');
+  nota('Precisión','Los saldos conservan la precisión del mayor; los totales se redondean una sola vez. Las cuotas propuestas nunca se suman a los registros reales.'+(rb||ru?' Diferencia únicamente por redondeo de presentación: Bs. '+rb.toFixed(2)+' / USD '+ru.toFixed(2)+'. No constituye un asiento.':''));
+  if(r.warnings.length)nota('Avisos',r.warnings.join(' | '));
+  resumen.views=[{state:'frozen',ySplit:3,showGridLines:false}];
+  const cols=['Documento / NIT','Referencia del documento','Origen','Inicio','Meses','Saldo anterior','Débitos del mes','Créditos del mes','Saldo contable','Ya amortizado mes¹','Por registrar','Saldo proyectado','Estado','Cuenta destino','Centro / perfil','Contrapartida','Observación'];
+  const orden=[...r.partidas].sort((a,b)=>(Number(b.pendiente)-Number(a.pendiente))||(Number(b.esperaMercadeo)-Number(a.esperaMercadeo))||(Number(!!(b.propuestoBs||b.propuestoUsd))-Number(!!(a.propuestoBs||a.propuestoUsd)))||(Number(!!(b.saldoContableBs||b.saldoContableUsd))-Number(!!(a.saldoContableBs||a.saldoContableUsd)))||a.clave.localeCompare(b.clave));
+  const keys=['saldoAnterior','debitosMes','creditosMes','saldoContable','amortizadoMes','propuesto','saldoProyectado'] as const;
+  for(const mon of ['Bs','Usd'] as const){
+    const sh=wb.addWorksheet(mon==='Bs'?'Auxiliar Bs':'Auxiliar USD');widths(sh,[25,58,14,14,8,20,20,20,20,20,20,20,24,21,25,21,60]);banner(sh,cols.length,'Detalle de amortización · '+(mon==='Bs'?'Bolívares (Bs.)':'Dólares (USD)'),corte+'  |  ¹ Ya amortizado está incluido en créditos. Filtre por estado.');
+    const total=sh.addRow(['TOTAL DEL PERÍODO','','','','',...keys.map(k=>r.totals[k+mon]),'','','','','']);body(total);total.height=25;total.eachCell({includeEmpty:true},c=>{c.fill=fill(pale);c.font={name:'Calibri',bold:true,color:{argb:dark}};});
+    header(sh.addRow(cols));
+    orden.forEach((p,i)=>{const row=sh.addRow([p.clave,p.referencia,p.mesOrigen||p.fecha.slice(0,7),p.inicio,p.meses,...keys.map(k=>p[(k+mon) as keyof Partida]),p.estado,p.cuenta,p.cc,p.contrapartida,p.motivo]);body(row,i%2===1);row.height=Math.min(90,Math.max(22,15*Math.ceil(Math.max(p.referencia.length/55,p.motivo.length/57))+6));for(const j of [1,2,13,15,17])row.getCell(j).alignment={vertical:'middle',wrapText:true};
+      if(p.pendiente||p.esperaMercadeo)row.getCell(13).fill=fill('FFFFEBCB');else if(p.propuestoBs||p.propuestoUsd)row.getCell(11).fill=fill('FFE4F5E9');
+    });
+    for(let i=6;i<=12;i++)sh.getColumn(i).numFmt=money;
+    sh.autoFilter={from:{row:4,column:1},to:{row:sh.rowCount,column:cols.length}};sh.views=[{state:'frozen',xSplit:2,ySplit:4,showGridLines:false}];
+  }
+  const rev=wb.addWorksheet('Por revisar');widths(rev,[26,58,22,20,20,70,14,14,20,25]);banner(rev,10,'Partidas que requieren atención',corte+'  |  Estas partidas no generan cuota hasta resolver su estado.');
+  header(rev.addRow(['Documento / NIT','Referencia','Estado','Saldo Bs.','Saldo USD','Motivo / acción requerida','Inicio catálogo','Inicio sugerido','Cuenta destino','Centro / perfil']));
+  const pendientes=orden.filter(p=>p.pendiente||p.esperaMercadeo);pendientes.forEach((p,i)=>{const row=rev.addRow([p.clave,p.referencia,p.estado,p.saldoContableBs,p.saldoContableUsd,p.motivo,p.inicio,p.inicioSugerido||'',p.cuenta,p.cc]);body(row,i%2===1);row.height=Math.min(100,Math.max(30,15*Math.ceil(Math.max(p.referencia.length/55,p.motivo.length/67))+10));for(const j of [1,2,3,6,10])row.getCell(j).alignment={wrapText:true,vertical:'middle'};row.getCell(3).fill=fill('FFFFEBCB');});
+  if(!pendientes.length)rev.addRow(['Sin partidas pendientes ni en espera.']);
+  rev.getColumn(4).numFmt=money;rev.getColumn(5).numFmt=money;rev.autoFilter={from:{row:3,column:1},to:{row:rev.rowCount,column:10}};rev.views=[{state:'frozen',xSplit:2,ySplit:3,showGridLines:false}];
+}
+
 export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:string,soloAuxiliar=false){
   exigir(a);const d=await proceso(q,id,per);if(![5917,6000].includes(d?.version))throw new Error('Procese nuevamente el período.');
   const result:ReturnType<typeof calcularAmortizacion>=soloAuxiliar?d.result:await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));
@@ -728,7 +813,10 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
     const buffer=await cargadorXlsx({numero:result.asiento,fecha:result.fecha,paquete:'CG',tipo_asiento:'CG',contabilidad:'A'},result.lineas.map((l,i)=>({consecutivo:i+1,nit:l.nit,cc:l.cc,cuenta:l.cuenta,fuente:l.fuente,referencia:l.referencia,d_ves:l.debeBs,d_usd:l.debeUsd,c_ves:l.haberBs,c_usd:l.haberUsd})));
     return {nombre:'AMORTIZACION_SOFTLAND_'+per.replace('-','')+'.xlsx',base64:buffer.toString('base64')};
   }
+  if(result.formatoAuxiliar!==6004)throw new Error('Pulse Recalcular para actualizar los datos del nuevo auxiliar.');
   const wb=new ExcelJS.Workbook();wb.creator='Apartados Global';
+  const empresa=(await maestros(q,id)).empresa;
+  crearVistasAuxiliar(wb,result,empresa);
   const aux=wb.addWorksheet('Auxiliar');aux.addRow(['CLAVE','FECHA','FUENTE','NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES','CARGOS BS','CARGOS USD','AJUSTES BS','AJUSTES USD','AMORTIZADO BS','AMORTIZADO USD','PROPUESTO BS','PROPUESTO USD','SALDO CONTABLE BS','SALDO CONTABLE USD','SALDO PROYECTADO BS','SALDO PROYECTADO USD','ESTADO','MOTIVO','ORIGEN','MES ORIGEN CARGO','INICIO SUGERIDO']);
   result.partidas.forEach(p=>aux.addRow([p.clave,p.fecha,p.fuente,p.nit,p.referencia,p.tipo,p.cuenta,p.cc,p.contrapartida,p.inicio,p.meses,p.cargosBs,p.cargosUsd,p.ajustesBs,p.ajustesUsd,p.amortizadoBs,p.amortizadoUsd,p.propuestoBs,p.propuestoUsd,p.saldoContableBs,p.saldoContableUsd,p.saldoProyectadoBs,p.saldoProyectadoUsd,p.estado,p.motivo,p.origen,p.mesOrigen||'',p.inicioSugerido||'']));
   for(let i=12;i<=19;i++)aux.getColumn(i).numFmt='#,##0.00';
@@ -765,7 +853,7 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
     for(let i=8;i<8+meses.length*2;i++)plan.getColumn(i).numFmt='#,##0.00';
     const control=wb.addWorksheet('Control');control.addRows([['PERIODO',result.periodo],['INICIO DEL EJERCICIO',result.desde],['ORIGEN',result.semanal.origen],['ESTADO',result.semanal.historialVerificado===false?'PRELIMINAR / NO CONTABILIZAR':'Revisado según datos disponibles'],['OBSERVACIONES',result.warnings.join(' | ')],['PLAN DEL EJERCICIO','Cuotas mensuales teóricas al 100%, recalculadas con el neto conocido al corte. No son asientos contabilizados ni sustituyen el mayor. Partidas pendientes, tránsito, activo fijo y espera Mercadeo se omiten del plan numérico.']]);
   }
-  for(const sh of wb.worksheets){sh.views=[{state:'frozen',ySplit:1}];sh.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sh.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF323232'}};sh.columns.forEach(col=>col.width=Math.min(45,Math.max(14,...(col.values||[]).slice(1,20).map(v=>String(v??'').length+2))));}
+  for(const sh of wb.worksheets.filter(s=>!['Resumen','Auxiliar Bs','Auxiliar USD','Por revisar'].includes(s.name))){sh.views=[{state:'frozen',ySplit:1}];sh.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sh.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF323232'}};sh.columns.forEach(col=>col.width=Math.min(45,Math.max(14,...(col.values||[]).slice(1,20).map(v=>String(v??'').length+2))));}
   const buffer=await wb.xlsx.writeBuffer();return {nombre:(soloAuxiliar?'AUXILIAR_AMORTIZACION_':'AMORTIZACION_SOFTLAND_')+per.replace('-','')+'.xlsx',base64:Buffer.from(buffer).toString('base64')};
 }
 

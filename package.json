@@ -11,7 +11,8 @@
     "test:provision": "tsx tests/provision.test.ts",
     "test:unidades": "tsx tests/unidades.test.ts",
     "test:amortizaciones": "node --import tsx tests/amortizaciones.test.ts",
-    "test:amortizaciones-semanales": "node --import tsx tests/amortizaciones-semanales.test.ts"
+    "test:amortizaciones-semanales": "node --import tsx tests/amortizaciones-semanales.test.ts",
+    "test:amortizaciones-diciembre": "node --import tsx tests/amortizaciones-diciembre.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",
