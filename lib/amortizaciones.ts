@@ -441,7 +441,7 @@ export function semanaAmortizacion(date:string){
   if(d.getUTCDay()!==1)throw new Error('Seleccione un lunes o el último día del mes para el cierre.');
   return Math.min(4,Math.ceil(d.getUTCDate()/7));
 }
-type Semanal={semana:number;origen:string};
+type Semanal={semana:number;origen:string;alcance?:"ejercicio"|"mes";historialVerificado?:boolean;baseMayorVerificada?:boolean};
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
 type Partida=Clasif&{fecha:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
@@ -531,10 +531,10 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   }
   partidas.sort((a,b)=>Number(b.pendiente)-Number(a.pendiente)||a.fecha.localeCompare(b.fecha)||a.clave.localeCompare(b.clave));
   const totals=Object.fromEntries(['cargosBs','cargosUsd','amortizadoBs','amortizadoUsd','propuestoBs','propuestoUsd','saldoBs','saldoUsd'].map(k=>[k,red(partidas.reduce((s,p)=>s+Number(p[k as keyof Partida]||0),0))]));
-  const warnings:string[]=[];if(qdata.semanal?.origen.startsWith('Auxiliar '))warnings.push('Base de apertura importada: confirme que incluya todos los anticipos y amortizaciones efectivamente registrados al cierre anterior. Las propuestas no marcadas como registradas no se suman al histórico.');if(qdata.posteriores)warnings.push(qdata.posteriores+' movimientos posteriores al corte fueron excluidos.');
+  const warnings:string[]=[];if(qdata.semanal?.historialVerificado===false)warnings.push('Reconstrucción preliminar: puede incluir cuotas de meses anteriores ya contabilizadas fuera de la aplicación. Revise el histórico real de amortización antes de generar un cargador. Puede calcular y descargar el auxiliar sin cargar otro archivo.');if(qdata.semanal?.origen.startsWith('Auxiliar '))warnings.push('Base de apertura importada: confirme que incluya todos los anticipos y amortizaciones efectivamente registrados al cierre anterior. Las propuestas no marcadas como registradas no se suman al histórico.');if(qdata.posteriores)warnings.push(qdata.posteriores+' movimientos posteriores al corte fueron excluidos.');
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
-  if(mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Revise que el mayor incluya todo el ejercicio y los saldos iniciales.');
+  if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
   return {semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
@@ -566,11 +566,11 @@ export function leerAuxiliarApertura(wb:ExcelJS.Workbook,per:string,empresa:stri
   return {movs:[...movs.values()],propuestas};
 }
 async function bloquearSemana(q:Q,id:number){await q('SELECT id FROM empresas WHERE id=$1 FOR UPDATE',[id]);}
-async function registrosSemana(q:Q,id:number,per:string):Promise<RegistroAmort[]>{
-  return (await q("SELECT datos FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo<=$2 ORDER BY id",[id,per])).flatMap(r=>r.datos.registros||[]);
+async function registrosSemana(q:Q,id:number,per:string,desde:string):Promise<RegistroAmort[]>{
+  return (await q("SELECT datos FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo<=$2 AND periodo>=$3 ORDER BY id",[id,per,desde])).flatMap(r=>r.datos.registros||[]);
 }
 async function calcularGuardado(q:Q,id:number,entrada:Entrada,ds:Clasif[],m:Maestro){
-  return calcularAmortizacion({...entrada,registros:entrada.semanal?await registrosSemana(q,id,entrada.periodo):undefined},ds,m);
+  return calcularAmortizacion({...entrada,registros:entrada.semanal?await registrosSemana(q,id,entrada.periodo,entrada.desde):undefined},ds,m);
 }
 async function estadoEnvios(q:Q,id:number,per:string){
   return q(`SELECT e.id,e.periodo,e.fecha::text,e.asiento,e.semana,e.estado,e.creado_por,e.confirmado_por,e.confirmado_en,e.correo_id,c.enviado_en,c.error AS correo_error,e.datos->'totals' AS totals FROM amortizaciones_envios e LEFT JOIN correos_salida c ON c.id=e.correo_id WHERE e.empresa_id=$1 AND (e.periodo=$2 OR e.estado='GENERADO') ORDER BY e.id DESC`,[id,per]);
@@ -579,7 +579,7 @@ async function sinAbierto(q:Q,id:number){const [r]=await q("SELECT asiento FROM 
 export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
   exigir(a);const per=str(input.periodo);if(!periodoValido(per))throw new Error('Seleccione un período válido.');
   const date=str(input.fecha),asiento=str(input.asiento);if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!fecha(date)||fecha(date)!.toISOString().slice(0,10)!==date||date.slice(0,7)!==per)throw new Error('La fecha del asiento debe pertenecer al período.');
-  const ds=await docs(q,id);if(!ds.length)throw new Error('Importe primero el catálogo revisado AMORTIZACION BS (V59.13).');
+  const ds=await docs(q,id);if(!ds.length&&input.semanal!==true)throw new Error('Importe primero el catálogo revisado AMORTIZACION BS (V59.13).');
   const [y,m]=per.split('-').map(Number);const desde=(m<7?y-1:y)+'-07';
   await bloquearSemana(q,id);await sinAbierto(q,id);
   const wb=await libro(str(input.mayor));
@@ -588,28 +588,53 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
     const [futuro]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo>$2 LIMIT 1",[id,per]);if(futuro)throw new Error('Hay registros confirmados en períodos posteriores; no se puede cambiar el histórico.');
     const [masReciente]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,date]);if(masReciente)throw new Error('La fecha es anterior a una amortización confirmada.');
     const semana=semanaAmortizacion(date),prev=addMonths(per,-1),actual=await proceso(q,id,per),anterior=await proceso(q,id,prev);
-    let base:Movimiento[],origen:string;
-    if(actual?.entrada?.semanal){base=actual.entrada.movs.filter((v:Movimiento)=>v.periodo<per);origen=actual.entrada.semanal.origen;}
-    else if(anterior?.entrada?.movs?.length&&(!input.auxiliar||anterior.entrada.semanal)){if(anterior.entrada.semanal&&(anterior.entrada.semanal.semana!==4||anterior.result.lineas.length))throw new Error('Complete y confirme la diferencia de cierre al 100% del mes anterior antes de avanzar.');base=anterior.entrada.movs.filter((v:Movimiento)=>v.periodo<per);origen='Historial interno '+prev;}
-    else {
-      const [previo]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo<$2 LIMIT 1",[id,per]);if(previo)throw new Error('Falta el período anterior en el historial interno. Complete los meses consecutivos antes de importar otra apertura.');
-      if(!input.auxiliar||input.aperturaConfirmada!==true)throw new Error('Para iniciar, cargue y confirme el auxiliar cerrado del mes anterior (una sola vez).');
-      const empresa=(await maestros(q,id)).empresa;
-      const a=leerAuxiliarApertura(await libro(str(input.auxiliar)),prev,empresa,input.propuestasRegistradas===true);
-      base=a.movs;origen='Auxiliar '+prev+' · '+a.propuestas+' líneas propuestas '+(input.propuestasRegistradas===true?'confirmadas por usuario':'excluidas');
-    }
-    const {movs,posteriores}=leerMayor(wb,per,per,true);
-    // Una nueva carga de anticipos no elimina amortizaciones externas previamente importadas.
-    if(actual?.entrada?.semanal&&!movs.some(v=>v.cuenta===AMORT))movs.push(...actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per&&v.cuenta===AMORT));
-    // El mayor debe ser acumulativo: si desaparecen movimientos originales, bloquear para revisión.
-    if(actual?.entrada?.semanal){
-      const firma=(v:Movimiento)=>JSON.stringify([v.asiento,v.fecha,v.cuenta,v.fuente,v.nit,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd]);
-      const cuentaMovs=new Map<string,number>();for(const v of movs){const k=firma(v);cuentaMovs.set(k,(cuentaMovs.get(k)||0)+1);}
-      for(const v of actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per)){const k=firma(v),n=cuentaMovs.get(k)||0;if(!n)throw new Error('Faltan movimientos de la última carga acumulada: '+v.asiento+' / '+v.fuente+'. Revise el mayor actualizado antes de continuar.');cuentaMovs.set(k,n-1);}
+    if(input.alcanceMayor!==undefined&&!['ejercicio','mes'].includes(input.alcanceMayor))throw new Error('Seleccione el alcance del mayor.');
+    // La apertura fiscal es cero en julio. El mayor completo sustituye cualquier
+    // auxiliar anterior, pero NUNCA modifica/elimina los asientos confirmados.
+    const mismoEjercicio=(p:any)=>p?.entrada?.desde===desde;
+    const alcance:'ejercicio'|'mes'=input.alcanceMayor||(per===desde||(!actual?.entrada?.semanal&&!mismoEjercicio(anterior)&&!input.auxiliar)?'ejercicio':'mes');
+    let base:Movimiento[]=[],origen:string,verificado:boolean|undefined,baseMayorVerificada:boolean|undefined;
+    let {movs,posteriores}=leerMayor(wb,per,alcance==='ejercicio'?desde:per,true);
+    if(alcance==='ejercicio'||per===desde){
+      origen='Ejercicio '+desde+' a '+per+' · apertura cero en julio';
+      // Si solo se carga PREP, conservar únicamente datos del mayor real
+      // reconstruido previamente (jamás movimientos de un auxiliar de apertura).
+      const incluyeAmort=movs.some(v=>v.cuenta===AMORT);
+      const [previoMayor]=await q("SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo BETWEEN $2 AND $3 AND datos->'entrada'->'semanal'->>'baseMayorVerificada'='true' ORDER BY periodo DESC LIMIT 1",[id,desde,per]);
+      if(!incluyeAmort&&previoMayor){
+        movs.push(...(previoMayor.datos.entrada.movs as Movimiento[]).filter(v=>v.cuenta===AMORT&&v.fecha<=date&&v.periodo>=desde));
+      }
+      // La presencia de movimientos AMORT en el archivo completo constituye
+      // una fuente real; si se omite esa cuenta, la revisión es preliminar hasta
+      // confirmar que todos los asientos externos están incluidos en la base.
+      verificado=incluyeAmort||input.historialConfirmado===true;
+      baseMayorVerificada=true;
+    }else{
+      if(actual?.entrada?.semanal&&mismoEjercicio(actual)){base=actual.entrada.movs.filter((v:Movimiento)=>v.periodo>=desde&&v.periodo<per);origen=actual.entrada.semanal.origen;verificado=actual.entrada.semanal.historialVerificado;baseMayorVerificada=actual.entrada.semanal.baseMayorVerificada;}
+      else if(mismoEjercicio(anterior)&&anterior?.entrada?.movs&&(!input.auxiliar||anterior.entrada.semanal)){
+        if(anterior.entrada.semanal&&(anterior.entrada.semanal.semana!==4||anterior.result.lineas.length))throw new Error('Complete y confirme el cierre del mes anterior o seleccione Ejercicio completo.');
+        base=anterior.entrada.movs.filter((v:Movimiento)=>v.periodo>=desde&&v.periodo<per);origen='Historial interno '+prev;verificado=anterior.entrada.semanal?.historialVerificado;baseMayorVerificada=anterior.entrada.semanal?.baseMayorVerificada;
+      }else{
+        if(!input.auxiliar||input.aperturaConfirmada!==true)throw new Error('No existe base del mes anterior. Seleccione Ejercicio completo y cargue el mayor desde julio, sin auxiliar.');
+        const [previo]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo>=$3 AND periodo<$2 LIMIT 1",[id,per,desde]);if(previo)throw new Error('Hay asientos confirmados sin base anterior. Seleccione Ejercicio completo para reconstruir sin duplicarlos.');
+        const empresa=(await maestros(q,id)).empresa;
+        const apertura=leerAuxiliarApertura(await libro(str(input.auxiliar)),prev,empresa,input.propuestasRegistradas===true);
+        base=apertura.movs.filter(v=>v.periodo>=desde);origen='Auxiliar '+prev+' · '+apertura.propuestas+' líneas propuestas '+(input.propuestasRegistradas===true?'confirmadas por usuario':'excluidas');
+      }
+      // En modo mensual el archivo debe preservar los movimientos ya cargados.
+      if(actual?.entrada?.semanal&&mismoEjercicio(actual)&&!movs.some(v=>v.cuenta===AMORT))movs.push(...actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per&&v.cuenta===AMORT));
+      if(actual?.entrada?.semanal&&mismoEjercicio(actual)){
+        const firma=(v:Movimiento)=>JSON.stringify([v.asiento,v.fecha,v.cuenta,v.fuente,v.nit,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd]);
+        const cuentaMovs=new Map<string,number>();for(const v of movs){const k=firma(v);cuentaMovs.set(k,(cuentaMovs.get(k)||0)+1);}
+        for(const v of actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per)){const k=firma(v),n=cuentaMovs.get(k)||0;if(!n)throw new Error('Faltan movimientos de la última carga acumulada: '+v.asiento+' / '+v.fuente+'. Revise el mayor actualizado antes de continuar.');cuentaMovs.set(k,n-1);}
+      }
+      // Una carga mensual no puede certificar un histórico preliminar incompleto.
+      // Para resolverlo, reconstruir el ejercicio o confirmarlo explícitamente.
+      if(verificado===false&&input.historialConfirmado===true)verificado=true;
     }
     if(movs.some(v=>!v.asiento))throw new Error('Hay movimientos sin número de asiento en el mayor semanal.');
     if(movs.some(v=>v.fecha>date))throw new Error('El mayor contiene movimientos posteriores a la fecha del asiento semanal.');
-    entrada={movs:[...base,...movs],periodo:per,desde,asiento,fecha:date,posteriores,semanal:{semana,origen}};
+    entrada={movs:[...base,...movs],periodo:per,desde,asiento,fecha:date,posteriores,semanal:{semana,origen,alcance:per===desde?'ejercicio':alcance,historialVerificado:verificado,baseMayorVerificada}};
   }else{
     const [h]=await q('SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 LIMIT 1',[id]);if(h)throw new Error('Use el modo semanal, incluido el cierre al 100%, para conservar el historial.');
     const {movs,posteriores}=leerMayor(wb,per,desde);
@@ -668,6 +693,22 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
   result.partidas.forEach(p=>aux.addRow([p.clave,p.fecha,p.fuente,p.nit,p.referencia,p.tipo,p.cuenta,p.cc,p.contrapartida,p.inicio,p.meses,p.cargosBs,p.cargosUsd,p.ajustesBs,p.ajustesUsd,p.amortizadoBs,p.amortizadoUsd,p.propuestoBs,p.propuestoUsd,p.saldoBs,p.saldoUsd,p.estado,p.motivo,p.origen]));
   for(let i=12;i<=21;i++)aux.getColumn(i).numFmt='#,##0.00';
   if(result.cruces.length){const sh=wb.addWorksheet('Cruces');sh.addRow(['ORIGEN','DESTINO','REGLA','NETO BS','NETO USD','ASIENTOS']);result.cruces.forEach(c=>sh.addRow([c.desde,c.hacia,c.regla,c.bs,c.usd,c.asientos.join(', ')]));sh.getColumn(4).numFmt='#,##0.00';sh.getColumn(5).numFmt='#,##0.00';}
+  if(result.semanal?.alcance){
+    // Plan mensual informativo, recalculado con los cargos/ajustes conocidos al
+    // corte. No supone que las cuotas históricas hayan sido registradas.
+    const meses=Array.from({length:diffMonths(result.periodo,result.desde)+1},(_,i)=>addMonths(result.desde,i));
+    const plan=wb.addWorksheet('Plan del ejercicio');plan.addRow(['CLAVE','NIT','REFERENCIA','CUENTA DESTINO','INICIO','MESES','ESTADO',...meses.flatMap(m=>[m+' PLAN BS',m+' PLAN USD'])]);
+    for(const p of result.partidas){
+      const valor=(m:string,neto:number)=>{
+        if(!p.clasificado||p.pendiente||p.esperaMercadeo||SIN.has(p.tipo)||!p.meses||neto<=0)return null;
+        const acum=(d:string)=>red(neto*Math.min(p.meses,Math.max(0,diffMonths(d,p.inicio)+1))/p.meses);
+        return red(acum(m)-acum(addMonths(m,-1)));
+      };
+      plan.addRow([p.clave,p.nit,p.referencia,p.cuenta,p.inicio,p.meses,p.estado,...meses.flatMap(m=>[valor(m,red(p.cargosBs-p.ajustesBs)),valor(m,red(p.cargosUsd-p.ajustesUsd))])]);
+    }
+    for(let i=8;i<8+meses.length*2;i++)plan.getColumn(i).numFmt='#,##0.00';
+    const control=wb.addWorksheet('Control');control.addRows([['PERIODO',result.periodo],['INICIO DEL EJERCICIO',result.desde],['ORIGEN',result.semanal.origen],['ESTADO',result.semanal.historialVerificado===false?'PRELIMINAR / NO CONTABILIZAR':'Revisado según datos disponibles'],['OBSERVACIONES',result.warnings.join(' | ')],['PLAN DEL EJERCICIO','Cuotas mensuales teóricas al 100%, recalculadas con el neto conocido al corte. No son asientos contabilizados ni sustituyen el mayor. Partidas pendientes, tránsito, activo fijo y espera Mercadeo se omiten del plan numérico.']]);
+  }
   for(const sh of wb.worksheets){sh.views=[{state:'frozen',ySplit:1}];sh.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sh.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF323232'}};sh.columns.forEach(col=>col.width=Math.min(45,Math.max(14,...(col.values||[]).slice(1,20).map(v=>String(v??'').length+2))));}
   const buffer=await wb.xlsx.writeBuffer();return {nombre:(soloAuxiliar?'AUXILIAR_AMORTIZACION_':'AMORTIZACION_SOFTLAND_')+per.replace('-','')+'.xlsx',base64:Buffer.from(buffer).toString('base64')};
 }
@@ -679,6 +720,7 @@ export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:strin
   if(!d?.entrada?.semanal)throw new Error('Prepare el período semanal.');
   const r=await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));
   const [posterior]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,r.fecha]);if(posterior)throw new Error('No genere asientos anteriores a la última confirmación.');
+  if(r.semanal?.historialVerificado===false)throw new Error('Historial de amortización pendiente de verificar. Revise los registros externos antes de emitir el cargador.');
   if(r.pendientes||!r.lineas.length||!r.asiento)throw new Error('Resuelva las incidencias, indique el asiento y verifique que exista diferencia para registrar.');
   if(!/^CG[0-9]+$/i.test(r.asiento))throw new Error('Indique un número de asiento CG válido.');
   const firma=(ls:Linea[])=>JSON.stringify(ls.map(l=>[l.clave,l.cuenta,l.cc,l.nit,l.fuente,l.referencia,l.debeBs,l.debeUsd,l.haberBs,l.haberUsd]));
