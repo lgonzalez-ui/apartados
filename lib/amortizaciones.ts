@@ -138,8 +138,12 @@ export async function importarCatalogoAmortizacion(q:Q, empresaId:number, acceso
       ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=CASE WHEN EXCLUDED.razon_social<>'' THEN EXCLUDED.razon_social ELSE terceros.razon_social END`,
       [empresaId,r.nit,r.proveedor]);
     tercerosActualizados++;
-    const [cuentaExiste]=await q('SELECT cuenta FROM plan_cuentas WHERE empresa_id=$1 AND cuenta=$2',[empresaId,r.cuenta]);
-    if(!cuentaExiste) cuentasNoEncontradas.add(r.cuenta);
+    const [cuentaExiste]=await q('SELECT cuenta,descripcion FROM plan_cuentas WHERE empresa_id=$1 AND cuenta=$2',[empresaId,r.cuenta]);
+    if(!cuentaExiste){
+      await q(`INSERT INTO plan_cuentas (empresa_id,cuenta,descripcion)
+        VALUES($1,$2,$3) ON CONFLICT(empresa_id,cuenta) DO NOTHING`,
+        [empresaId,r.cuenta,`Cuenta de gasto ${r.cuenta} - descripción pendiente de validar`]);
+    }
     if(!/^DISTRIBUCION_/i.test(r.cc) && r.cc!==CC_NEUTRO){
       const [ccExiste]=await q('SELECT cc FROM centros_costo WHERE empresa_id=$1 AND cc=$2',[empresaId,r.cc]);
       if(!ccExiste) centrosNoEncontrados.add(r.cc);
@@ -152,7 +156,7 @@ export async function importarCatalogoAmortizacion(q:Q, empresaId:number, acceso
       [empresaId,r.nit,r.proveedor,r.tipo,r.cuenta,r.cc,r.contra,r.patron,acceso.email]);
     importadas++;
   }
-  return {importadas,proveedores:new Set([...rules.values()].map(x=>x.nit)).size,tercerosActualizados,cuentas:new Set([...rules.values()].map(x=>x.cuenta)).size,centros:new Set([...rules.values()].map(x=>x.cc)).size,cuentasNoEncontradas:[...cuentasNoEncontradas],centrosNoEncontrados:[...centrosNoEncontrados]};
+  return {importadas,proveedores:new Set([...rules.values()].map(x=>x.nit)).size,tercerosActualizados,cuentas:new Set([...rules.values()].map(x=>x.cuenta)).size,centros:new Set([...rules.values()].map(x=>x.cc)).size,cuentasNoEncontradas:[...cuentasNoEncontradas],centrosNoEncontrados:[...centrosNoEncontrados],cuentasRegistradasEnPlan:true};
 }
 export async function leerCatalogoAmortizacion(q:Q,empresaId:number,acceso:Acceso){
   if(!acceso.conta) throw new Error('Solo Contabilidad.');
