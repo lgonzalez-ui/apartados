@@ -44,6 +44,7 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   // Distribuciones y centros de costo (Contabilidad de la casa o administradores)
   distribuciones: { fn: (q, id, a) => A.leerDistribuciones(q, id, a) },
   guardarDistribucion: { tx: true, fn: (q, id, a, [codigo, filas, anterior]) => A.guardarDistribucion(q, id, a, codigo, filas, anterior) },
+  guardarDistribucionMixta: { tx: true, fn: (q,id,a,[codigo,regla,nueva]) => A.guardarDistribucionMixta(q,id,a,codigo,regla,!!nueva) },
   eliminarDistribucion: { tx: true, fn: (q, id, a, [codigo]) => A.eliminarDistribucion(q, id, a, codigo) },
   catalogo: { fn: (q, id, a) => C.leerCatalogo(q, id, a) },
   simularItem: { fn: (q, id, a, [datos]) => C.simularItem(q, id, a, datos) },
@@ -113,7 +114,7 @@ export async function rpc(empresa: string, op: string, args: any[] = []): Promis
       // V58.2: navegación y maestros disponibles; operaciones contables y correos siguen bloqueados.
       if (a.preparada === false && ![
         'inicio','carga','vigentes','asientos','bitacora','bandeja','liberacionesAutomaticas',
-        'distribuciones','guardarDistribucion','eliminarDistribucion','guardarCentrosCosto',
+        'distribuciones','guardarDistribucion','guardarDistribucionMixta','eliminarDistribucion','guardarCentrosCosto',
         'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
         'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
         'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision','amortizarCatalogoLeer','amortizarCatalogoPrevia','amortizarLeerProceso','amortizarRecalcular','amortizarCatalogoImportar','amortizarProcesar','amortizarGuardarClasificacion','amortizarHistorial','amortizarExportar'

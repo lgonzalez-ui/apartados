@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
 import { createHash } from 'node:crypto';
 import type { Q } from './db';
-import type { Acceso } from './servicio';
+import { contexto, type Acceso } from './servicio';
+import { distribucion, reglasMixtas } from './motor';
 import { cargadorXlsx } from './sfl';
 
 const PREP = '1.2.1.01.1.006', AMORT = '1.2.1.01.2.006', NEUTRO = '00.00.000.00';
@@ -88,6 +89,10 @@ async function maestros(q:Q,id:number):Promise<Maestro>{
   const perfiles=new Map<string,{cc:string;pct:number}[]>();
   for(const r of await q('SELECT codigo,cc,pct FROM distribuciones WHERE empresa_id=$1 ORDER BY codigo,orden,cc',[id])){
     const arr=perfiles.get(r.codigo)||[];arr.push({cc:r.cc,pct:Number(r.pct)});perfiles.set(r.codigo,arr);
+  }
+  const ctx=await contexto(q,id,false,true);
+  for(const codigo of ['HC_TOTAL','HC_SIN_LOG',...Object.keys(reglasMixtas(ctx.cfg))]){
+    try{perfiles.set(codigo,distribucion(ctx,codigo).filter(x=>x.pct>0));}catch{perfiles.set(codigo,[]);}
   }
   const [empresa]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);
   return {empresa:empresa?.codigo||'',cuentas,centros,perfiles,terceros};
@@ -406,7 +411,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
   await q(`INSERT INTO amortizaciones_procesos(empresa_id,periodo,datos,actualizado_por,actualizado_en) VALUES($1,$2,$3::jsonb,$4,now())
-    ON CONFLICT(empresa_id,periodo) DO UPDATE SET datos=EXCLUDED.datos,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,[id,entrada.periodo,JSON.stringify({version:5914,entrada,result}),a.email]);
+    ON CONFLICT(empresa_id,periodo) DO UPDATE SET datos=EXCLUDED.datos,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,[id,entrada.periodo,JSON.stringify({version:5915,entrada,result}),a.email]);
 }
 export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
   exigir(a);const per=str(input.periodo);if(!periodoValido(per))throw new Error('Seleccione un período válido.');
@@ -419,14 +424,14 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
 }
 async function proceso(q:Q,id:number,per:string){const [r]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[id,per]);return r?.datos;}
 export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string){
-  exigir(a);const d=await proceso(q,id,per);if(![5912,5913,5914].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');
+  exigir(a);const d=await proceso(q,id,per);if(![5912,5913,5914,5915].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');
   await asegurarCuentasFebeca(q,id);
   const result=calcularAmortizacion(d.entrada,await docs(q,id),await maestros(q,id));
   await guardarProceso(q,id,a,d.entrada,result);return result;
 }
-export async function leerProcesoAmortizacion(q:Q,id:number,a:Acceso,per:string){exigir(a);const d=await proceso(q,id,per);return d?.version===5914?d.result:null;}
+export async function leerProcesoAmortizacion(q:Q,id:number,a:Acceso,per:string){exigir(a);const d=await proceso(q,id,per);return d?.version===5915?d.result:null;}
 export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,per:string,filas:any[]){
-  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5914)throw new Error('Procese el mayor nuevamente con esta versión.');
+  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5915)throw new Error('Procese el mayor nuevamente con esta versión.');
   const m=await maestros(q,id), ds=await docs(q,id), prev=new Map<string,Clasif>(ds.map(x=>[x.clave,x])), actuales=new Map<string,Partida>(d.result.partidas.map((p:Partida)=>[p.clave,p]));
   if(!Array.isArray(filas)||!filas.length)throw new Error('Seleccione una clasificación para guardar.');
   const cambios:Clasif[]=[];
@@ -446,7 +451,7 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
 }
 export async function leerHistorialAmortizacion(q:Q,id:number,a:Acceso){exigir(a);return q('SELECT periodo,actualizado_por,actualizado_en,datos->>\'version\' AS version FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[id]);}
 export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:string,soloAuxiliar=false){
-  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5914)throw new Error('Procese nuevamente el período con la versión 59.14.');
+  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5915)throw new Error('Procese nuevamente el período con la versión 59.15.');
   const result:ReturnType<typeof calcularAmortizacion>=soloAuxiliar?d.result:calcularAmortizacion(d.entrada,await docs(q,id),await maestros(q,id));
   if(!soloAuxiliar){
     if(result.pendientes)throw new Error('Hay '+result.pendientes+' partidas pendientes de revisión. Descargue el auxiliar y resuelva las incidencias antes de generar el cargador.');

@@ -4,7 +4,7 @@
  */
 import type { Q } from './db';
 import {
-  Ctx, Fila, Apartado, Linea, construirApartado, construirLiberacion, grupoArchivo, areaDe, reglaDe, resumen
+  Ctx, Fila, Apartado, Linea, construirApartado, construirLiberacion, grupoArchivo, areaDe, reglaDe, resumen, reglasMixtas, repartoMixto
 } from './motor';
 import {
   num, esSi, listaCorreos, etiquetaFecha, MESES, redondear, fechaISO, ahoraCaracas, iso, obligatorioEnMes, liberacionAutomatica,
@@ -69,6 +69,11 @@ export async function contexto(q: Q, empresaId: number, exigirTasas = false, sol
     ctx.ccs.push(o); ctx.ccValido[r.cc] = true; if (o.esLog) ctx.ccLogistica = r.cc;
   });
   dist.forEach(r => { (ctx.dist[r.codigo] = ctx.dist[r.codigo] || []).push({ cc: r.cc, pct: num(r.pct) }); });
+  for(const [codigo,regla] of Object.entries(reglasMixtas(cfg))){
+    // Una colisión con un perfil fijo importado se bloquea; jamás se cambia su reparto implícitamente.
+    try{ctx.dist[codigo]=Object.prototype.hasOwnProperty.call(ctx.dist,codigo)?[]:repartoMixto(ctx,regla);}catch{ctx.dist[codigo]=[];}
+  }
+
   return ctx;
 }
 

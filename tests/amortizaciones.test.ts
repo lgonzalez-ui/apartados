@@ -5,6 +5,8 @@ import { PGlite } from '@electric-sql/pglite';
 import type { Q } from '../lib/db';
 import * as AM from '../lib/amortizaciones';
 import * as AJ from '../lib/ajustes';
+import { contexto } from '../lib/servicio';
+import { pesosRegla } from '../lib/motor';
 const PREP='1.2.1.01.1.006', AMORT='1.2.1.01.2.006', GASTO='7.1.3.18.1.006';
 const a={conta:true,areas:[],email:'pruebas@example.test'};
 const b64=async(w:ExcelJS.Workbook)=>Buffer.from(await w.xlsx.writeBuffer()).toString('base64');
@@ -115,19 +117,44 @@ async function main(){
   const dec=await tx(t=>AM.procesarAmortizacion(t,id,a,{periodo:'2026-12',fecha:'2026-12-01',asiento:'CG00000002',mayor}));
   const intelix=dec.partidas.find(p=>p.clave==='34448|J000033870')!;
   assert.ok(intelix?.pendiente);assert.equal(intelix.propuestoBs,0);
-  await tx(t=>AJ.guardarDistribucion(t,id,a,'INTELIX',[{cc:'01.01.080.01',pct:40},{cc:'01.01.089.01',pct:60}]));
-  await q("UPDATE amortizaciones_procesos SET datos=jsonb_set(datos,'{version}','5913'::jsonb) WHERE empresa_id=$1 AND periodo='2026-12'",[id]);
+  // Centros/cantidades simulados exclusivamente en la base local de pruebas.
+  await q("UPDATE centros_costo SET colaboradores=CASE cc WHEN '01.01.080.01' THEN 99 WHEN '01.01.089.01' THEN 10 WHEN '01.01.082.01' THEN 30 ELSE 0 END WHERE empresa_id=$1",[id]);
+  await assert.rejects(tx(t=>AJ.guardarDistribucionMixta(t,id,a,'INTELIX',{cc:'00.00.000.00',pct:12},true)),/centro de costo fijo/);
+  const mixtas=await tx(t=>AJ.guardarDistribucionMixta(t,id,a,'INTELIX',{cc:'01.01.080.01',pct:12},true));
+  assert.deepEqual(mixtas.distribuciones.find(x=>x.codigo==='INTELIX')?.mixta,{cc:'01.01.080.01',pct:12});
+  await assert.rejects(tx(t=>AJ.guardarDistribucionMixta(t,id,a,'INTELIX',{cc:'01.01.080.01',pct:12},true)),/Código en uso/);
+  await assert.rejects(tx(t=>AJ.guardarDistribucion(t,id,a,'INTELIX',[{cc:'01.01.080.01',pct:100}])),/mixta/);
+  await assert.rejects(tx(t=>AJ.guardarDistribucionMixta(t,id,{...a,conta:false},'OTRO',{cc:'01.01.080.01',pct:12},true)),/Solo Contabilidad/);
+  const apart=pesosRegla(await contexto(q,id,false,true),{'Código distribución':'INTELIX'},2);
+  assert.equal(apart.length,3);assert.equal(apart[0].pct,0.12);
+  assert.equal((await AJ.leerDistribuciones(q,id2,a)).distribuciones.length,0);
+
+  await q("UPDATE amortizaciones_procesos SET datos=jsonb_set(datos,'{version}','5914'::jsonb) WHERE empresa_id=$1 AND periodo='2026-12'",[id]);
   const decNew=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));
   const intel=decNew.partidas.find(p=>p.clave===intelix.clave)!;
   assert.equal(intel.cc,'INTELIX');assert.equal(intel.pendiente,false);assert.ok(intel.propuestoBs>0&&intel.propuestoUsd>0);
-  assert.deepEqual(intel.distribucion,[{cc:'01.01.080.01',pct:40},{cc:'01.01.089.01',pct:60}]);
+  const pesos=new Map(intel.distribucion!.map(x=>[x.cc,Math.round(x.pct*100)/100]));
+  assert.equal(pesos.get('01.01.080.01'),12);assert.equal(pesos.get('01.01.089.01'),22);assert.equal(pesos.get('01.01.082.01'),66);
+  assert.deepEqual(new Map(apart.map(x=>[x.cc,Math.round(x.pct*10000)/100])),pesos);
+
   const intelLines=decNew.lineas.filter(l=>l.clave===intel.clave);
-  assert.equal(intelLines.length,3);
+  assert.equal(intelLines.length,4);
+  assert.equal(intelLines.find(x=>x.cc==='01.01.080.01')?.debeBs,Math.round(intel.propuestoBs*12)/100);
   for(const m of ['Bs','Usd'] as const)assert.ok(Math.abs(intelLines.reduce((s,l)=>s+l['debe'+m as 'debeBs'|'debeUsd']-l['haber'+m as 'haberBs'|'haberUsd'],0))<0.001);
   const intelEdit={clave:intel.clave,tipo:intel.tipo,cuenta:intel.cuenta,cc:'INTELIX',contrapartida:intel.contrapartida,inicio:intel.inicio,meses:intel.meses};
   const decSaved=await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-12',[intelEdit]));
   assert.equal(decSaved.partidas.find(p=>p.clave===intel.clave)?.cc,'INTELIX');
   assert.equal((await q('SELECT cc FROM amortizaciones_documentos WHERE empresa_id=$1 AND clave=$2',[id,intel.clave]))[0].cc,'INTELIX');
+  await q("UPDATE centros_costo SET colaboradores=30 WHERE empresa_id=$1 AND cc='01.01.089.01'",[id]);
+  const actual=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));
+  const actualizado=actual.partidas.find(p=>p.clave===intel.clave)!;
+  assert.ok(actualizado.distribucion!.some(x=>x.cc==='01.01.089.01'&&Math.abs(x.pct-44)<1e-8));assert.equal(actualizado.propuestoBs,intel.propuestoBs);
+  await q("UPDATE centros_costo SET participa=false WHERE empresa_id=$1 AND cc IN ('01.01.089.01','01.01.082.01')",[id]);
+  const bloqueado=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));
+  assert.ok(bloqueado.partidas.find(p=>p.clave===intel.clave)?.pendiente);
+  await q("UPDATE centros_costo SET participa=true WHERE empresa_id=$1",[id]);
+  await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));
+  await assert.rejects(tx(t=>AJ.eliminarDistribucion(t,id,a,'INTELIX')),/Amortización/);
   console.log('FEBECA DICIEMBRE F/34448: perfil INTELIX, cuota Bs/USD, reparto y persistencia correctos',intel.propuestoBs,intel.propuestoUsd);
   // Solo tras autorización explícita, y con plazo/CC válidos, puede pasar de espera a gasto.
   const libre=await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...edit,confirmarMercadeo:true}]));
@@ -215,6 +242,19 @@ async function main(){
  assert.equal(result.partidas.find(p=>p.clave==='102|J123')?.propuestoBs,50);
  assert.equal(result.pendientes,0);
  assert.equal((await AM.leerCatalogoAmortizacion(q,sid,a)).total,3);
+ await q("UPDATE centros_costo SET colaboradores=10 WHERE empresa_id=$1",[sid]);
+ await tx(t=>AJ.guardarDistribucionMixta(t,sid,a,'MIXTA',{cc:'01.01.080.01',pct:12},true));
+ result=await tx(t=>AM.guardarClasificacionAmortizacion(t,sid,a,'2026-09',[{...edit,clave:'102|J123',inicio:'2026-09',cc:'MIXTA',meses:2}]));
+ assert.deepEqual(result.lineas.filter(l=>l.clave==='102|J123'&&l.debeBs).map(l=>[l.cc,l.debeBs,l.debeUsd]),[['01.01.080.01',6,.6],['01.01.089.01',44,4.4]]);
+ const mixedSfl=await AM.exportarCargadorAmortizacion(q,sid,a,'2026-09');
+ const mixedBook=new ExcelJS.Workbook();await mixedBook.xlsx.load(Buffer.from(mixedSfl.base64,'base64') as any);assert.equal(mixedBook.worksheets.length,2);
+ await tx(t=>AJ.guardarDistribucionMixta(t,sid,a,'MIXTA',{cc:'01.01.080.01',pct:15},false));
+ await assert.rejects(AM.exportarCargadorAmortizacion(q,sid,a,'2026-09'),/distribución cambió/);
+ result=await tx(t=>AM.recalcularAmortizacion(t,sid,a,'2026-09'));
+ assert.equal(result.lineas.find(l=>l.clave==='102|J123'&&l.cc==='01.01.080.01')?.debeBs,7.5);
+ await AM.exportarCargadorAmortizacion(q,sid,a,'2026-09');
+ console.log('Perfil mixto: cargador SFL de ambas monedas, actualización del porcentaje y bloqueo de versión desactualizada correctos.');
+
  console.log('Pruebas sintéticas correctas: persistencia, bloqueo, corte, distribución, reconocimiento contabilizado, recálculo y exportación.');
  await pg.close();
 }

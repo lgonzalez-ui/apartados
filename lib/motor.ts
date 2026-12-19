@@ -154,6 +154,26 @@ export function distribucion(ctx: Ctx, codigo: string): { cc: string; pct: numbe
   return lista.map(p => ({ cc: p.cc, pct: p.pct / tot }));
 }
 
+// Perfiles reutilizables de porcentajes mixtos: porcentaje fijo a un CC,
+ // resto por colaboradores participantes, excluyendo siempre ese CC.
+export const PREFIJO_MIXTO='DIST_MIXTA:';
+export type ReglaMixta={cc:string;pct:number};
+export function reglasMixtas(cfg:Record<string,string>):Record<string,ReglaMixta>{
+  const out:Record<string,ReglaMixta>=Object.create(null);
+  for(const [k,v] of Object.entries(cfg))if(k.startsWith(PREFIJO_MIXTO)){
+    const codigo=k.slice(PREFIJO_MIXTO.length);
+    if(!/^[A-Z0-9_.-]+$/.test(codigo)||['HC_TOTAL','HC_SIN_LOG'].includes(codigo))continue;
+    try{const x=JSON.parse(v);out[codigo]={cc:String(x.cc||''),pct:Number(x.pct)};}catch{out[codigo]={cc:'',pct:0};}
+  }
+  return out;
+}
+export function repartoMixto(ctx:Ctx,r:ReglaMixta){
+  if(!ctx.ccs.some(c=>c.cc===r.cc)||r.cc==='00.00.000.00')throw new Error('Seleccione el centro de costo fijo (CD).');
+  if(!Number.isFinite(r.pct)||r.pct<=0||r.pct>=100)throw new Error('El porcentaje fijo debe estar entre 0 y 100.');
+  const ccs=ctx.ccs.filter(c=>c.cc!==r.cc&&c.cc!=='00.00.000.00');
+  const resto=distribucion({...ctx,ccs},'HC_TOTAL').filter(x=>x.pct>0);
+  return [{cc:r.cc,pct:r.pct/100},...resto.map(x=>({cc:x.cc,pct:x.pct*(1-r.pct/100)}))];
+}
 export function repartir(total: number, pesos: number[], dec: number): number[] {
   const sumaP = suma(pesos);
   if (!sumaP) return pesos.map(() => 0);
