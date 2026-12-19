@@ -6,7 +6,7 @@
 import type { Q } from './db';
 import { num, esSi } from './util';
 import { AREAS, bitacora, contexto, type Acceso } from './servicio';
-import { construirApartado, pesosRegla, reglaDe, type Ctx, type Fila } from './motor';
+import { construirApartado, pesosRegla, reglaDe, reglasMixtas, type Ctx, type Fila } from './motor';
 
 function exigirConta(a: Acceso) { if (!a.conta) throw new Error('Solo Contabilidad o los administradores pueden cambiar el catálogo.'); }
 
@@ -26,7 +26,7 @@ export function explicar(ctx: Ctx, it: Fila, nombres: Record<string, string>) {
   const cod = String(it['Código distribución'] || '').trim();
   let texto = '';
   if (regla === 1) texto = `Todo (100 %) al centro de costo ${String(it['CC único'] || '(sin definir)')}`;
-  else if (regla === 2) texto = `Porcentajes fijos de la distribución ${cod || '(sin definir)'}${HC[cod] ? ' = según ' + HC[cod] : ''}`;
+  else if (regla === 2) {const m=reglasMixtas(ctx.cfg)[cod];texto=m?`Distribución ${cod}: ${m.pct}% al centro ${m.cc} y el resto por colaboradores de los demás centros`:`Distribución ${cod || '(sin definir)'}${HC[cod] ? ' = según ' + HC[cod] : ''}`;}
   else if (regla === 3) { const p = logPct(it['% Logística']); texto = `${pctTxt(p)} a Logística y el ${pctTxt(1 - p)} restante según ${HC[cod || 'HC_SIN_LOG'] || 'la distribución ' + cod}`; }
   else if (regla === 4) texto = 'El área escribe el monto de cada centro de costo al cargar';
   else texto = 'Regla no definida';

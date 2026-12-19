@@ -451,3 +451,72 @@ CREATE TABLE IF NOT EXISTS utilidades_auxiliar (
 );
 CREATE INDEX IF NOT EXISTS utilidades_auxiliar_empresa_periodo
   ON utilidades_auxiliar (empresa_id, periodo, codigo);
+
+
+-- Módulo de amortización de cargos diferidos (pruebas iniciales).
+CREATE TABLE IF NOT EXISTS amortizaciones_procesos (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo text NOT NULL CHECK (periodo ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+  datos jsonb NOT NULL DEFAULT '{}'::jsonb,
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, periodo)
+);
+CREATE INDEX IF NOT EXISTS amortizaciones_procesos_empresa_periodo ON amortizaciones_procesos(empresa_id,periodo DESC);
+
+
+-- V59.8: catálogo maestro de clasificación de amortizaciones, alimentado desde AMORTIZACION BS revisada.
+CREATE TABLE IF NOT EXISTS amortizaciones_catalogo (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  nit text NOT NULL,
+  proveedor text NOT NULL DEFAULT '',
+  tipo text NOT NULL DEFAULT 'GASTO',
+  cuenta_gasto text NOT NULL DEFAULT '',
+  centro_costo text NOT NULL DEFAULT '',
+  contrapartida text NOT NULL DEFAULT '',
+  referencia_patron text NOT NULL DEFAULT '',
+  fuente text NOT NULL DEFAULT 'AMORTIZACION BS',
+  activo boolean NOT NULL DEFAULT true,
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, nit, cuenta_gasto, centro_costo, tipo, referencia_patron)
+);
+CREATE INDEX IF NOT EXISTS amortizaciones_catalogo_empresa_nit
+ ON amortizaciones_catalogo (empresa_id, nit);
+-- Migración aditiva: conserva el catálogo anterior como histórico.
+CREATE TABLE IF NOT EXISTS amortizaciones_documentos (
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  clave text NOT NULL,
+  nit text NOT NULL,
+  proveedor text NOT NULL DEFAULT '',
+  referencia text NOT NULL DEFAULT '',
+  tipo text NOT NULL,
+  cuenta text NOT NULL,
+  cc text NOT NULL,
+  contrapartida text NOT NULL,
+  inicio text NOT NULL CHECK (inicio ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+  meses integer NOT NULL CHECK (meses BETWEEN 1 AND 120),
+  fuente text NOT NULL DEFAULT 'AMORTIZACION BS',
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (empresa_id, clave)
+);
+CREATE INDEX IF NOT EXISTS amortizaciones_documentos_nit ON amortizaciones_documentos(empresa_id,nit);
+
+-- Compatibilidad con la provisión semanal HCM (columna ya utilizada por lib/provision.ts).
+ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS hcm_mensual numeric;
+
+-- V60: historial inmutable de cargadores semanales; no se considera registrado hasta confirmación SFL.
+CREATE TABLE IF NOT EXISTS amortizaciones_envios (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo text NOT NULL, fecha date NOT NULL, asiento text NOT NULL,
+  semana integer NOT NULL CHECK (semana BETWEEN 1 AND 4),
+  estado text NOT NULL DEFAULT 'GENERADO' CHECK (estado IN ('GENERADO','CONFIRMADO','ANULADO')),
+  datos jsonb NOT NULL, creado_por text NOT NULL, creado_en timestamptz NOT NULL DEFAULT now(),
+  confirmado_por text, confirmado_en timestamptz, correo_id int REFERENCES correos_salida(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS amortizaciones_envios_asiento ON amortizaciones_envios(empresa_id,asiento) WHERE estado <> 'ANULADO';
+CREATE UNIQUE INDEX IF NOT EXISTS amortizaciones_envios_abierto ON amortizaciones_envios(empresa_id) WHERE estado='GENERADO';

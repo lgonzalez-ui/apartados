@@ -5,7 +5,9 @@
  */
 import type { Q } from './db';
 import { listaCorreos, num, esSi } from './util';
-import { AREAS, bitacora, type Acceso } from './servicio';
+import { AREAS, bitacora, contexto, type Acceso } from './servicio';
+
+import { PREFIJO_MIXTO, reglasMixtas, repartoMixto, type ReglaMixta } from './motor';
 
 /* ================================================================ administradores */
 import { adminsFijos, esAdministrador } from './admins';
@@ -167,12 +169,14 @@ export async function leerDistribuciones(q: Q, empresaId: number, a: Acceso) {
   });
   const cods: Record<string, { cc: string; pct: number }[]> = {};
   filas.forEach(f => { (cods[f.codigo] = cods[f.codigo] || []).push({ cc: f.cc, pct: num(f.pct) }); });
-  const distribuciones = Object.keys(cods).sort().map(k => {
+  const ctx=await contexto(q,empresaId,false,true), mixtas=reglasMixtas(ctx.cfg);
+  const distribuciones = [...new Set([...Object.keys(cods),...Object.keys(mixtas)])].sort().map(k => {
+    if(mixtas[k]){const filas=ctx.dist[k]||[];return {codigo:k,filas:filas.map(x=>({cc:x.cc,pct:x.pct*100})),usos:usos[k]||[],mixta:mixtas[k],error:filas.length?'':Object.prototype.hasOwnProperty.call(cods,k)?'Existe un perfil fijo con el mismo código.':'Revise el centro fijo y los colaboradores participantes.'};}
     const tot = cods[k].reduce((s, x) => s + x.pct, 0);
     const escala = Math.abs(tot - 1) < 0.02 || tot < 1.5 ? 100 : 1;   // se guardan como fracción (0,25 = 25%)
     return { codigo: k, filas: cods[k].map(x => ({ cc: x.cc, pct: Math.round(x.pct * escala * 10000) / 10000 })), usos: usos[k] || [] };
   });
-  return { ccs, distribuciones, sinDefinir: Object.keys(usos).filter(k => !cods[k] && k !== 'HC_TOTAL' && k !== 'HC_SIN_LOG') };
+  return { ccs, distribuciones, sinDefinir: Object.keys(usos).filter(k => !cods[k] && !mixtas[k] && k !== 'HC_TOTAL' && k !== 'HC_SIN_LOG') };
 }
 
 export async function guardarDistribucion(q: Q, empresaId: number, a: Acceso, codigo: string, filas: { cc: string; pct: number | string }[], codigoAnterior?: string) {
@@ -193,6 +197,7 @@ export async function guardarDistribucion(q: Q, empresaId: number, a: Acceso, co
   const tot = limpias.reduce((s, f) => s + f.pct, 0);
   if (Math.abs(tot - 100) > 0.005) throw new Error('Los porcentajes suman ' + tot.toFixed(4) + '%. Deben sumar exactamente 100%.');
   const anterior = String(codigoAnterior || codigo).trim().toUpperCase();
+  if((await q('SELECT 1 FROM config WHERE empresa_id=$1 AND clave IN ($2,$3)',[empresaId,PREFIJO_MIXTO+codigo,PREFIJO_MIXTO+anterior])).length)throw new Error('El código pertenece a una distribución mixta; edítela como mixta.');
   if (anterior !== codigo && (await q('SELECT 1 FROM distribuciones WHERE empresa_id = $1 AND codigo = $2', [empresaId, codigo])).length)
     throw new Error('Ya existe una distribución llamada ' + codigo + '.');
   await q('DELETE FROM distribuciones WHERE empresa_id = $1 AND codigo = $2', [empresaId, anterior]);
@@ -211,13 +216,28 @@ export async function guardarDistribucion(q: Q, empresaId: number, a: Acceso, co
   return leerDistribuciones(q, empresaId, a);
 }
 
+export async function guardarDistribucionMixta(q:Q,empresaId:number,a:Acceso,codigo:string,regla:ReglaMixta,nueva:boolean){
+  exigirConta(a);
+  codigo=String(codigo||'').trim().toUpperCase().replace(/\s+/g,'_');
+  if(!/^[A-Z0-9_.-]{1,60}$/.test(codigo)||['HC_TOTAL','HC_SIN_LOG','__PROTO__','CONSTRUCTOR','PROTOTYPE'].includes(codigo))throw new Error('Código de distribución inválido.');
+  const ctx=await contexto(q,empresaId,false,true),mixtas=reglasMixtas(ctx.cfg);
+  if((nueva&&mixtas[codigo])||(!nueva&&!mixtas[codigo])||(await q('SELECT 1 FROM distribuciones WHERE empresa_id=$1 AND codigo=$2',[empresaId,codigo])).length||ctx.ccs.some(c=>c.cc===codigo))throw new Error('Código en uso o inexistente; elija un código nuevo o edite el perfil existente.');
+  const r={cc:String(regla?.cc||'').trim(),pct:Number(regla?.pct)};
+  repartoMixto(ctx,r);
+  await q('INSERT INTO config(empresa_id,clave,valor) VALUES($1,$2,$3) ON CONFLICT(empresa_id,clave) DO UPDATE SET valor=EXCLUDED.valor',[empresaId,PREFIJO_MIXTO+codigo,JSON.stringify(r)]);
+  await bitacora(q,empresaId,a.email,'DISTRIBUCION MIXTA',codigo+': '+r.pct+'% a '+r.cc+'; resto por colaboradores');
+  return leerDistribuciones(q,empresaId,a);
+}
+
 export async function eliminarDistribucion(q: Q, empresaId: number, a: Acceso, codigo: string) {
   exigirConta(a);
   const d = await leerDistribuciones(q, empresaId, a);
   const it = d.distribuciones.find(x => x.codigo === codigo);
   if (!it) throw new Error('No existe la distribución ' + codigo + '.');
   if (it.usos.length) throw new Error('No se puede eliminar: la usan ' + it.usos.join(', ') + '.');
-  await q('DELETE FROM distribuciones WHERE empresa_id = $1 AND codigo = $2', [empresaId, codigo]);
+  if((await q('SELECT 1 FROM amortizaciones_documentos WHERE empresa_id=$1 AND cc=$2 LIMIT 1',[empresaId,codigo])).length)throw new Error('No se puede eliminar: la usa Amortización.');
+  if('mixta' in it && it.mixta)await q('DELETE FROM config WHERE empresa_id=$1 AND clave=$2',[empresaId,PREFIJO_MIXTO+codigo]);
+  else await q('DELETE FROM distribuciones WHERE empresa_id = $1 AND codigo = $2', [empresaId, codigo]);
   await bitacora(q, empresaId, a.email, 'DISTRIBUCION', 'Eliminó ' + codigo);
   return leerDistribuciones(q, empresaId, a);
 }
