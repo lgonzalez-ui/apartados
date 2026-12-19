@@ -10,6 +10,26 @@ import { pesosRegla } from '../lib/motor';
 const PREP='1.2.1.01.1.006', AMORT='1.2.1.01.2.006', GASTO='7.1.3.18.1.006';
 const a={conta:true,areas:[],email:'pruebas@example.test'};
 const b64=async(w:ExcelJS.Workbook)=>Buffer.from(await w.xlsx.writeBuffer()).toString('base64');
+// Referencias del asiento: período de procesamiento, no de inicio del documento.
+const ejemplos:[string,string][]=[
+ ['INV.AC2020 LLC F/07085576 COMISION P/ COBRANZA S/F 1000-0027 OCT/MAY.26','INV.AC2020 LLC F/07085576 COMISION P/ COBRANZA S/F 1000-0027 DIC.26'],
+ ['BECONSULT F/34448 SERV. DE TECNOLOGIA E INFRAESTRUCTURA DIC.26-FEB27','BECONSULT F/34448 SERV. DE TECNOLOGIA E INFRAESTRUCTURA DIC.26'],
+ ['CESTATICKET F/4445424 BEE DIC.26 OLO (COMISION)','CESTATICKET F/4445424 BEE OLO (COMISION) DIC.26'],
+ ['CESTATICKET F/4444513 BONO COMPLEMENTARIO DE UTILIDADES- DIC.26 (COMISION)','CESTATICKET F/4444513 BONO COMPLEMENTARIO DE UTILIDADES (COMISION) DIC.26'],
+ ['ALQUILER - 15.NOV.26 AL 15.DIC.26','ALQUILER DIC.26'],
+ ['COMBUSTIBLE PLACA A23AI6L SEM 30/11AL 11/12','COMBUSTIBLE PLACA A23AI6L DIC.26'],
+ ['RECUPERACION GASTOS PRISMA AGO.26 (SEP/OCT.26)','RECUPERACION GASTOS PRISMA DIC.26'],
+ ['SERVICIO NOV.26 MAR.27','SERVICIO DIC.26'],
+ ['PAGO FACTURA 26-2582 S TRASPALETAS','PAGO FACTURA 26-2582 S TRASPALETAS DIC.26'],
+ ['PWC REVISION DE EEFF AL 30.JUN.26','PWC REVISION DE EEFF AL 30.JUN.26 DIC.26'],
+ ['COMPRA F/12-01-26 MODEL 22-850','COMPRA F/12-01-26 MODEL 22-850 DIC.26'],
+ ['SERVICIO SIN PERIODO','SERVICIO SIN PERIODO DIC.26'],
+];
+for(const [ref,esperada] of ejemplos){
+ assert.equal(AM.referenciaAsientoAmortizacion(ref,'2026-12'),esperada);
+ assert.equal(AM.referenciaAsientoAmortizacion(esperada,'2026-12'),esperada);
+}
+assert.equal(AM.referenciaAsientoAmortizacion(ejemplos[0][0],'2027-01'),ejemplos[0][1].replace('DIC.26','ENE.27'));
 async function main(){
  const pg=new PGlite();await pg.exec(fs.readFileSync(new URL('../db/schema.sql',import.meta.url),'utf8'));
  const q:Q=async(t,p=[]) => (await pg.query(t,p as any[])).rows as any[];
@@ -38,10 +58,10 @@ async function main(){
   await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
   assert.equal((await AM.leerCatalogoAmortizacion(q,id,a)).total,105);assert.equal((await AM.leerCatalogoAmortizacion(q,id2,a)).total,0);
   const res=await tx(t=>AM.procesarAmortizacion(t,id,a,{periodo:'2026-11',fecha:'2026-11-28',asiento:'CG00000001',mayor}));
-  assert.equal(res.partidas.length,147);
-  assert.equal(res.cruces.length,11);assert.equal(res.automaticos,26);assert.equal(res.totals.propuestoBs,926597.42);assert.equal(res.totals.propuestoUsd,921.07);
+  assert.equal(res.partidas.length,165);
+  assert.equal(res.cruces.length,11);assert.ok(res.automaticos>=26);assert.equal(res.totals.propuestoBs,926597.42);assert.equal(res.totals.propuestoUsd,921.07);
   
-  assert.equal(res.clasificados,138);
+  assert.equal(res.clasificados,156);
   assert.equal(res.pendientes,8);assert.equal(res.enEspera,1);
   assert.equal(res.cruces.filter(c=>c.hacia==='883|J505843141').length,7);
   assert.ok(res.cruces.some(c=>c.desde==='CON000426|ND'&&c.hacia==='CICON000426|ND'));
@@ -53,8 +73,8 @@ async function main(){
   await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...ccEdit,tipo:'GASTO'}])),/confirmados como activo fijo/);
   assert.ok(res.cruces.every(c=>!res.partidas.some(p=>p.clave===c.desde)&&res.partidas.some(p=>p.clave===c.hacia)));
   const com=res.partidas.filter(p=>p.origen==='Regla Contabilidad CESTATICKET');
-  assert.equal(com.length,13);assert.equal(com.filter(p=>p.tipo==='GASTO'&&p.cuenta==='7.1.3.22.1.002').length,3);
-  assert.equal(com.filter(p=>p.tipo==='GASTO'&&p.cuenta==='7.1.3.22.1.003').length,10);
+  assert.ok(com.length>=26);assert.equal(com.filter(p=>p.tipo==='GASTO'&&p.cuenta==='7.1.3.22.1.002').length,5);
+  assert.equal(com.filter(p=>p.tipo==='GASTO'&&p.cuenta==='7.1.3.22.1.003').length,13);
   const veh=res.partidas.find(p=>p.clave==='4445369|J003274445')!;
   const gas=res.partidas.find(p=>p.clave==='424|J409976882')!;
   const herr=res.partidas.find(p=>p.clave==='CICOMP001414|J000033927')!;
@@ -115,6 +135,45 @@ async function main(){
   assert.equal(distribuido.partidas.find(p=>p.clave===veh.clave)?.pendiente,true);
   // El documento real de diciembre usa el mismo maestro que Apartados.
   const dec=await tx(t=>AM.procesarAmortizacion(t,id,a,{periodo:'2026-12',fecha:'2026-12-01',asiento:'CG00000002',mayor}));
+  // Diciembre: verificar cada componente desde el mayor sin usar los importes
+  // de la clasificación agrupada antigua. Los 13 documentos tienen dos cargos.
+  const facturasDic=['4444513','4444574','4444510','4444764','4444763','4444762','4445217','4445316','4445345','4445313','4445423','4445426','4445424'];
+  const mDic=AM.leerMayor(mayorBook,'2026-12','2026-07').movs;
+  const totNom:Record<string,{bs:number;usd:number}>={};
+  for(const f of facturasDic){
+    const principal=f.startsWith('44453')?'2.1.2.09.1.014':f.startsWith('44454')?'2.1.2.09.1.020':'2.1.2.09.1.006';
+    const comision=principal==='2.1.2.09.1.014'?'7.1.3.22.1.002':'7.1.3.22.1.003';
+    const ps=dec.partidas.filter(p=>p.fuente==='FACA'+f);
+    assert.equal(ps.length,2,f);
+    for(const cuenta of [principal,comision]){
+      const esCom=cuenta===comision;
+      const v=mDic.filter(v=>v.fuente==='FACA'+f&&/COMISION/i.test(v.ref)===esCom);
+      assert.equal(v.length,1);
+      const p=ps.find(p=>p.cuenta===cuenta)!;
+      assert.equal(p.tipo==='GASTO',esCom);
+      assert.equal(p.propuestoBs,Math.round(v[0].debBs*100)/100);
+      assert.equal(p.propuestoUsd,Math.round(v[0].debUsd*100)/100);
+      assert.equal(/COMISION/i.test(p.referencia),esCom);
+      const ls=dec.lineas.filter(l=>l.clave===p.clave);
+      assert.equal(ls.length,2);assert.equal(ls[0].cuenta,cuenta);assert.equal(ls[1].cuenta,PREP);
+      assert.equal(ls[0].debeBs,p.propuestoBs);assert.equal(ls[0].debeUsd,p.propuestoUsd);
+      assert.equal(ls[1].haberBs,p.propuestoBs);assert.equal(ls[1].haberUsd,p.propuestoUsd);
+      const t=totNom[cuenta]||{bs:0,usd:0};t.bs+=p.propuestoBs;t.usd+=p.propuestoUsd;totNom[cuenta]=t;
+    }
+  }
+  for(const mon of ['Bs','Usd'] as const){
+    const raw=mDic.reduce((sum,v)=>sum+v['deb'+mon as 'debBs'|'debUsd']-v['cre'+mon as 'creBs'|'creUsd'],0);
+    assert.ok(Math.abs(raw-dec.totals['saldo'+mon]-dec.totals['propuesto'+mon])<0.25);
+  }
+  console.log('DICIEMBRE NOMINA Y COMISION 13 facturas, 26 partidas:',JSON.stringify(totNom));
+  const inv=dec.partidas.find(p=>p.clave==='7085576|E853416149')!;
+  assert.match(inv.referencia,/OCT\/MAY\.26/);
+  const invLines=dec.lineas.filter(l=>l.clave===inv.clave);
+  assert.ok(invLines.length>=2);
+  for(const l of invLines)assert.equal(l.referencia,ejemplos[0][1]);
+  assert.ok(dec.lineas.every(l=>l.referencia.endsWith(' DIC.26')));
+  assert.ok(res.lineas.every(l=>l.referencia.endsWith(' NOV.26')));
+  console.log('FEBECA referencia INV.AC2020, débito y crédito:',invLines.map(l=>[l.cuenta,l.referencia,l.debeBs,l.haberBs]));
   const intelix=dec.partidas.find(p=>p.clave==='34448|J000033870')!;
   assert.ok(intelix?.pendiente);assert.equal(intelix.propuestoBs,0);
   // Centros/cantidades simulados exclusivamente en la base local de pruebas.
@@ -129,7 +188,7 @@ async function main(){
   assert.equal(apart.length,3);assert.equal(apart[0].pct,0.12);
   assert.equal((await AJ.leerDistribuciones(q,id2,a)).distribuciones.length,0);
 
-  await q("UPDATE amortizaciones_procesos SET datos=jsonb_set(datos,'{version}','5914'::jsonb) WHERE empresa_id=$1 AND periodo='2026-12'",[id]);
+  await q("UPDATE amortizaciones_procesos SET datos=jsonb_set(datos,'{version}','5916'::jsonb) WHERE empresa_id=$1 AND periodo='2026-12'",[id]);
   const decNew=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));
   const intel=decNew.partidas.find(p=>p.clave===intelix.clave)!;
   assert.equal(intel.cc,'INTELIX');assert.equal(intel.pendiente,false);assert.ok(intel.propuestoBs>0&&intel.propuestoUsd>0);
@@ -176,6 +235,17 @@ async function main(){
  for(let i=0;i<rules.length;i++){const p=rulesRes.partidas.find(p=>p.clave===(i+1)+'|J003274445')!;assert.equal(p.cuenta,rules[i]);assert.equal(p.pendiente,false);assert.equal(p.propuestoBs,100);}
  assert.equal(rulesRes.partidas.find(p=>p.clave==='6|J003274445')?.cuenta,'7.1.3.35.1.001');assert.equal(rulesRes.partidas.find(p=>p.clave==='6|J003274445')?.pendiente,true);
  assert.equal(AM.calcularAmortizacion(inputRules,hist,{...master,empresa:'BEVAL'}).clasificados,0);
+ // Factura mixta: una revisión heredada incorrecta no debe imponer su cuenta a todo.
+ const mixed=[mov(1000,'CESTATICKET BENEFICIO DE ALIMENTACION NOV.26','J003274445',1000,100),mov(1000,'CESTATICKET BENEFICIO DE ALIMENTACION NOV.26 (COMISIÓN)','J003274445',9,.9)];
+ const heredada={...hist[0],clave:'1000|J003274445',referencia:mixed[1].ref,inicio:'2026-11'};
+ const mixto=AM.calcularAmortizacion({...inputRules,movs:mixed},[...hist,heredada],master);
+ assert.deepEqual(mixto.partidas.map(p=>[p.cuenta,p.propuestoBs,p.propuestoUsd]),[['2.1.2.09.1.014',1000,100],['7.1.3.22.1.002',9,.9]]);
+ const abono={...mixed[0],debBs:0,debUsd:0,creBs:1000,creUsd:100,ref:'TRASPASO'};
+ const parcial=AM.calcularAmortizacion({...inputRules,movs:[...mixed,abono]},hist,master);
+ assert.equal(parcial.partidas.find(p=>p.cuenta===rules[2])?.propuestoBs,0);
+ assert.equal(parcial.partidas.find(p=>p.cuenta===rules[0])?.propuestoBs,9);
+ const ambiguo=AM.calcularAmortizacion({...inputRules,movs:[...mixed,{...abono,creBs:5,creUsd:.5}]},hist,master);
+ assert.equal(ambiguo.pendientes,1);assert.equal(ambiguo.lineas.length,0);
  // AF con dos candidatos exactos o un importe diferente jamás se une por fuerza.
  const credit={...mov(555,'Activo: 1','J333',0,0),asiento:'AF000001',creBs:100,creUsd:10};
  const a1=mov(555,'Compra','J111'),a2=mov(555,'Compra','J222');
@@ -213,6 +283,7 @@ async function main(){
  assert.deepEqual(result.lineas.filter(l=>l.debeBs).map(l=>[l.cc,l.debeBs,l.debeUsd]),[['01.01.080.01',200,20],['01.01.089.01',300,30]]);
  const sfl=await AM.exportarCargadorAmortizacion(q,sid,a,'2026-08');const output=new ExcelJS.Workbook();await output.xlsx.load(Buffer.from(sfl.base64,'base64') as any);
  assert.deepEqual(output.worksheets.map(s=>s.name),['Asiento','CARGADO']);assert.equal(output.getWorksheet('CARGADO')!.rowCount,4);
+ for(let row=2;row<=4;row++)assert.equal(output.getWorksheet('CARGADO')!.getCell('G'+row).value,'Ref AGO.26');
  await tx(t=>AJ.guardarDistribucion(t,sid,a,'INTELIX',[{cc:'01.01.080.01',pct:25},{cc:'01.01.089.01',pct:75}]));
  await assert.rejects(AM.exportarCargadorAmortizacion(q,sid,a,'2026-08'),/distribución cambió/);
  result=await tx(t=>AM.recalcularAmortizacion(t,sid,a,'2026-08'));

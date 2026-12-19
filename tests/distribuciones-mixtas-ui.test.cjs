@@ -4,7 +4,7 @@ const ccs=[{cc:'01.01.080.01',descripcion:'CD',colaboradores:99,participa:true},
 const data={ccs,distribuciones:[],sinDefinir:[]};
 const calls=[];const window={addEventListener(){},scrollTo(){},__rpc:async(emp,op,args)=>{calls.push([emp,op,args]);return {ok:true,r:data};}};
 const context={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>true,console,setTimeout:()=>0,clearTimeout(){}};
-const src=fs.readFileSync(require('node:path').join(__dirname,'../public/portal-v5915.js'),'utf8');
+const src=fs.readFileSync(require('node:path').join(__dirname,'../public/portal-v5917.js'),'utf8');
 vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, "S.emp='FEBECA';S.emps=[{empresa:'FEBECA',conta:true}];D.emp='FEBECA';D.sub='pct';window.distTest=d=>{D.datos=d;pintarDist();}; })();"),context);
 window.distTest(data);
 assert.match($('#v-dist').innerHTML,/Nueva distribución mixta/);
