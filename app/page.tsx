@@ -78,6 +78,6 @@ export default async function Inicio() {
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
-    <Script src="/portal-v599.js?v=599" strategy="afterInteractive" />
+    <Script src="/portal-v5913.js?v=5913" strategy="afterInteractive" />
   </>);
 }

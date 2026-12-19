@@ -82,11 +82,14 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   cierrePrevia: { fn: (q, id, a) => X.previa(q, id, a) },
   cierreAplicar: { tx: true, fn: (q, id, a) => X.aplicar(q, id, a) },
   amortizarCatalogoLeer: { fn: (q,id,a) => AM.leerCatalogoAmortizacion(q,id,a) },
+  amortizarCatalogoPrevia: { fn: (q,id,a,[archivo]) => AM.previaCatalogoAmortizacion(q,id,a,String(archivo||'')) },
+  amortizarLeerProceso: { fn: (q,id,a,[periodo]) => AM.leerProcesoAmortizacion(q,id,a,String(periodo)) },
+  amortizarRecalcular: { tx: true, fn: (q,id,a,[periodo]) => AM.recalcularAmortizacion(q,id,a,String(periodo)) },
   amortizarCatalogoImportar: { tx: true, fn: (q,id,a,[archivo]) => AM.importarCatalogoAmortizacion(q,id,a,String(archivo||'')) },
   amortizarProcesar: { tx: true, fn: (q, id, a, [datos]) => AM.procesarAmortizacion(q, id, a, datos || {}) },
   amortizarGuardarClasificacion: { tx: true, fn: (q, id, a, [periodo, filas]) => AM.guardarClasificacionAmortizacion(q, id, a, String(periodo), filas || []) },
   amortizarHistorial: { fn: (q, id, a) => AM.leerHistorialAmortizacion(q, id, a) },
-  amortizarExportar: { fn: (q, id, a, [periodo]) => AM.exportarCargadorAmortizacion(q, id, a, String(periodo)) },
+  amortizarExportar: { fn: (q, id, a, [periodo, soloAuxiliar]) => AM.exportarCargadorAmortizacion(q, id, a, String(periodo), !!soloAuxiliar) },
   crearSimple: { tx: true, fn: (q, id, a, [datos]) => C.crearSimple(q, id, a, datos) },
   guardarItem: { tx: true, fn: (q, id, a, [datos, anterior]) => C.guardarItem(q, id, a, datos, anterior) },
   guardarCentrosCosto: { tx: true, fn: (q, id, a, [filas]) => A.guardarCentrosCosto(q, id, a, filas) },
@@ -113,7 +116,7 @@ export async function rpc(empresa: string, op: string, args: any[] = []): Promis
         'distribuciones','guardarDistribucion','eliminarDistribucion','guardarCentrosCosto',
         'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
         'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
-        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision','amortizarCatalogoLeer','amortizarCatalogoImportar','amortizarProcesar','amortizarGuardarClasificacion','amortizarHistorial','amortizarExportar'
+        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision','amortizarCatalogoLeer','amortizarCatalogoPrevia','amortizarLeerProceso','amortizarRecalcular','amortizarCatalogoImportar','amortizarProcesar','amortizarGuardarClasificacion','amortizarHistorial','amortizarExportar'
       ].includes(op)) throw new Error('Unidad en parametrización: operación contable o automática aún no habilitada.');
       if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);

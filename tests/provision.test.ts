@@ -83,8 +83,9 @@ async function main() {
 
   const pSemana2 = await P.provisionSemanal(q, eid, a, 2);
   ok(pSemana2.filas.find(x => x.codigo === 'SISTEMAS')!.sugerido === 600, 'Semana 2 acumula 50%');
-  await P.confirmarSemana(q, eid, a, 1);
-  await P.anularSemana(q, eid, a, 1, 'ANU-1');
+  const [registro] = await q('SELECT id FROM provisiones_semanales WHERE empresa_id=$1 AND semana=1 ORDER BY id LIMIT 1',[eid]);
+  await P.confirmarSemana(q, eid, a, 1, Number(registro.id));
+  await P.anularSemana(q, eid, a, 1, 'ANU-1', Number(registro.id));
   ok((await P.reversoDelMes(q, await S.contexto(q, eid))).aps.length === 0, 'No reversa lo anulado');
   const historico = await P.lineasSemana(q, eid, a, 1, {}, { tasaCorp: 100, tasaBcv: 100 });
   ok(historico.totalVES === 20040, 'Vista histórica conserva tasas originales');

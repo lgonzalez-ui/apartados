@@ -9,7 +9,8 @@
     "start": "next start",
     "test": "tsx tests/motor.test.ts",
     "test:provision": "tsx tests/provision.test.ts",
-    "test:unidades": "tsx tests/unidades.test.ts"
+    "test:unidades": "tsx tests/unidades.test.ts",
+    "test:amortizaciones": "node --import tsx tests/amortizaciones.test.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",
