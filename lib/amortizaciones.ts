@@ -22,7 +22,7 @@ function nit(v:unknown){return token(v)||'ND';}
 function doc(v:unknown){const t=token(v).replace(/^(FACVAL|FACA|FACB|FAC|OC)(?=\d)/,'');return /^\d+$/.test(t)?t.replace(/^0+(?=\d)/,''):t;}
 function claveRef(ref:unknown,n:unknown){return 'REF|'+token(ref)+'|'+nit(n);}
 export function normalizarClave(v:unknown){const partes=str(v).split('|');if(partes.length===3&&norm(partes[0])==='REF')return claveRef(partes[1],partes[2]);if(partes.length===2&&doc(partes[0]))return doc(partes[0])+'|'+nit(partes[1]);return '';}
-function centro(v:unknown){const s=norm(v);return /INTELIX/.test(s)?'DISTRIBUCION_INTELIX':s.replace(/\s+/g,'_');}
+function centro(v:unknown){const s=norm(v);return s==='DISTRIBUCION DE INTELIX'?'DISTRIBUCION_INTELIX':s.replace(/\s+/g,'_');}
 function fecha(v:unknown):Date|null{
   let d:Date;
   if(v instanceof Date)d=v;
@@ -94,10 +94,24 @@ async function maestros(q:Q,id:number):Promise<Maestro>{
 }
 function reparto(cc:string,m:Maestro):{cc:string;pct:number}[]|null{
   if(m.centros.has(cc)||cc===NEUTRO)return [{cc,pct:1}];
-  const p=m.perfiles.get(cc);if(!p?.length||p.some(x=>!m.centros.has(x.cc)||!(x.pct>0)))return null;
+  const p=m.perfiles.get(cc);if(!p?.length||new Set(p.map(x=>x.cc)).size!==p.length||p.some(x=>!m.centros.has(x.cc)||!Number.isFinite(x.pct)||!(x.pct>0)))return null;
   const total=p.reduce((s,x)=>s+x.pct,0);
   if(Math.abs(total-1)>0.00005&&Math.abs(total-100)>0.005)return null;
   return p.map(x=>({cc:x.cc,pct:x.pct/total}));
+}
+// El maestro es la fuente única. Solo resolver alias históricos conocidos;
+ // nunca elegir arbitrariamente entre dos perfiles ni reemplazar un código existente.
+function resolverCentro(cc:string,m:Maestro){
+  if(m.centros.has(cc)||cc===NEUTRO||m.perfiles.has(cc))return {codigo:cc,motivo:''};
+  const alias=token(cc);
+  const familia= /^(?:DISTRIBUCION(?:DE)?)?INTELIX$/.test(alias)?'INTELIX':/^(?:DISTRIBUCION(?:DE)?)?GASOIL$/.test(alias)?'GASOIL':'';
+  if(!familia)return {codigo:cc,motivo:''};
+  const nombres=[...m.perfiles.keys()].filter(k=>new RegExp('^(?:DISTRIBUCION(?:DE)?)?'+familia+'$').test(token(k)));
+  if(nombres.length===1)return {codigo:nombres[0],motivo:''};
+  return {codigo:cc,motivo:nombres.length>1?'Varios perfiles coinciden: '+nombres.join(', ')+'; seleccione el correcto':'Perfil '+cc+' no encontrado en Distribuciones de '+m.empresa};
+}
+function explicarCentro(cc:string,m:Maestro){
+  return m.perfiles.has(cc)?'Perfil '+cc+' inválido: revise centros y suma al 100% en Distribuciones':'Centro/perfil '+(cc||'(sin seleccionar)')+' no existe en '+m.empresa;
 }
 async function leerArchivo(q:Q,id:number,b64:string){
   const b=await libro(b64),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
@@ -107,6 +121,7 @@ async function leerArchivo(q:Q,id:number,b64:string){
   return emp?.codigo==='FEBECA'?r.documentos.map(tipoComisionHistorica):r.documentos;
 }
 function resumen(ds:Clasif[],m:Maestro){
+  ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
   const proveedores=new Map<string,{nit:string;proveedor:string;documentos:number;cuentas:Set<string>}>();
   const cuentas=new Map<string,Set<string>>();
   for(const d of ds){
@@ -117,7 +132,7 @@ function resumen(ds:Clasif[],m:Maestro){
   return {total:ds.length,proveedores:[...proveedores.values()].map(p=>({...p,cuentas:p.cuentas.size})).sort((a,b)=>a.proveedor.localeCompare(b.proveedor)),
     cuentas:[...cuentas.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([cuenta,ns])=>({cuenta,descripcion:m.cuentas.get(cuenta)||'Pendiente de incorporar',proveedores:ns.size,registrada:m.cuentas.has(cuenta)})),
     documentos:ds.sort((a,b)=>a.nit.localeCompare(b.nit)||a.clave.localeCompare(b.clave)),pendientesCentro:[...new Set(ds.filter(d=>!SIN.has(d.tipo)&&!reparto(d.cc,m)).map(d=>d.cc))],
-    cuentasFaltantes:[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(c=>!m.cuentas.has(c)))].sort(),centros:[...m.centros],perfiles:[...m.perfiles.keys()],plan:[...m.cuentas].map(([cuenta,descripcion])=>({cuenta,descripcion})),tipos:TIPOS};
+    cuentasFaltantes:[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(c=>!m.cuentas.has(c)))].sort(),centros:[...m.centros],perfiles:[...m.perfiles.keys()],detallePerfiles:[...m.perfiles].map(([codigo,filas])=>{const p=reparto(codigo,m),total=filas.reduce((sum,x)=>sum+x.pct,0);return {codigo,valida:!!p,filas:p?p.map(x=>({...x,pct:x.pct*100})):filas.map(x=>({...x,pct:total<=1.01?x.pct*100:x.pct})),motivo:p?'':explicarCentro(codigo,m)};}),plan:[...m.cuentas].map(([cuenta,descripcion])=>({cuenta,descripcion})),tipos:TIPOS};
 }
 async function guardarDocs(q:Q,id:number,a:Acceso,ds:Clasif[],fuente:string){
   await q(`INSERT INTO amortizaciones_documentos(empresa_id,clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,fuente,actualizado_por)
@@ -323,9 +338,10 @@ function claseAuto(g:Grupo,ds:Clasif[],m:Maestro):{clasif:Clasif;origen:string;m
 }
 
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
-type Partida=Clasif&{fecha:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[]};
+type Partida=Clasif&{fecha:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
 export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number},ds:Clasif[],m:Maestro){
+  ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
   const per=qdata.periodo,grupos=m.empresa==='FEBECA'?cruceGrupos(agrupar(qdata.movs,ds),ds):agrupar(qdata.movs,ds),catalogo=new Map(ds.map(d=>[d.clave,d])),partidas:Partida[]=[],lineas:Linea[]=[];
   for(const g of grupos){
     const c=catalogo.get(g.clave);
@@ -333,7 +349,8 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const ict=m.empresa==='FEBECA'&&c?.tipo==='ACTIVO FIJO'&&autorizadoICT(g);
     if(ict)g.cruces[0].regla+=' · '+AUT_ICT;
     const auto=!c&&m.empresa==='FEBECA'&&!espera?claseAuto(g,ds,m):null;const clasificado=!!c||!!auto||espera;
-    const clasif:Clasif=espera?{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||c?.proveedor||'',referencia:g.referencia,tipo:'GASTO',cuenta:HERRAGRO,cc:'',contrapartida:AMORT,inicio:'',meses:0}:c||auto?.clasif||{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,tipo:'',cuenta:'',cc:'',contrapartida:'',inicio:addMonths(g.fecha.slice(0,7),1),meses:0};
+    const original:Clasif=espera?{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||c?.proveedor||'',referencia:g.referencia,tipo:'GASTO',cuenta:HERRAGRO,cc:'',contrapartida:AMORT,inicio:'',meses:0}:c||auto?.clasif||{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,tipo:'',cuenta:'',cc:'',contrapartida:'',inicio:addMonths(g.fecha.slice(0,7),1),meses:0};
+    const enlace=resolverCentro(original.cc,m),clasif={...original,cc:enlace.codigo};
     const viaPrep=clasif.contrapartida===PREP && !SIN.has(clasif.tipo);
     const valores=(mon:'Bs'|'Usd')=>{
       let cargos=0,ajustes=0,prev=0,mes=0;
@@ -354,7 +371,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const saldoBs=saldo(bs),saldoUsd=saldo(usd);
     if(clasificado&&!noAmort&&(!m.cuentas.has(clasif.cuenta)||!m.cuentas.has(clasif.contrapartida)))errs.push('Cuenta no registrada en el plan');
     const distribución=clasificado?reparto(clasif.cc,m):null;
-    if(m.empresa==='FEBECA'&&!noAmort&&(clasif.cuenta===COMBUSTIBLE||c?.origenGuardado===AUT_MERCADEO)&&(!distribución||distribución.some(d=>d.cc===NEUTRO)))errs.push('Configurar centro o distribución autorizada al 100% (no neutra)');
+    if(m.empresa==='FEBECA'&&!noAmort&&(clasif.cuenta===COMBUSTIBLE||c?.origenGuardado===AUT_MERCADEO)&&(!distribución||distribución.some(d=>d.cc===NEUTRO)))errs.push(enlace.motivo||'Configurar centro o distribución autorizada al 100% (no neutra)');
     const cuota=(x:typeof bs)=>{
       if(!clasificado||noAmort||errs.length||per<clasif.inicio||Math.abs(x.mes)>0.01)return 0;
       const neto=red(x.cargos-x.ajustes),restante=saldo(x),elapsed=Math.min(clasif.meses,Math.max(0,diffMonths(per,clasif.inicio)+1));
@@ -364,13 +381,13 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     if(clasificado&&!noAmort&&(saldoBs < -0.01||saldoUsd < -0.01))errs.push('Saldo negativo: revisar cruce o saldo inicial');
     let propuestoBs=cuota(bs),propuestoUsd=cuota(usd);
     if((propuestoBs&&Math.abs(usd.mes)>0.01)||(propuestoUsd&&Math.abs(bs.mes)>0.01))errs.push('Amortización contabilizada en una sola moneda: revisar antes de proponer otra línea');
-    if((propuestoBs||propuestoUsd)&&!distribución)errs.push('Centro de costo o perfil sin configurar al 100%');
+    if((propuestoBs||propuestoUsd)&&!distribución)errs.push(enlace.motivo||explicarCentro(clasif.cc,m));
     const sinSaldo=Math.abs(saldoBs)<=0.01&&Math.abs(saldoUsd)<=0.01;
     // Documentos nuevos sin saldo no necesitan asiento, pero permanecen visibles para revisión.
     const pendiente=!espera&&errs.length>0&&(!sinSaldo||clasificado&&!noAmort);
     if(errs.length){propuestoBs=0;propuestoUsd=0;}
     const estado=espera?'ESPERA MERCADEO':pendiente?'REVISAR':noAmort?'NO AMORTIZA':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
-    const p:Partida={...clasif,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:espera?'Esperando respuesta de Mercadeo: no amortizar hasta contar con autorización':errs.join('; '),clasificado,pendiente,esperaMercadeo:espera,origen:espera?'Regla Contabilidad · espera Mercadeo':c?'Catálogo aprobado':auto?.origen||'Sin clasificación',cruces:g.cruces};
+    const p:Partida={...clasif,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:espera?'Esperando respuesta de Mercadeo: no amortizar hasta contar con autorización':errs.join('; '),clasificado,pendiente,esperaMercadeo:espera,origen:espera?'Regla Contabilidad · espera Mercadeo':c?'Catálogo aprobado':auto?.origen||'Sin clasificación',cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
     partidas.push(p);
     if((propuestoBs||propuestoUsd)&&distribución){
       const b=distribuir(propuestoBs,distribución),u=distribuir(propuestoUsd,distribución),base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:p.referencia};
@@ -389,7 +406,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
   await q(`INSERT INTO amortizaciones_procesos(empresa_id,periodo,datos,actualizado_por,actualizado_en) VALUES($1,$2,$3::jsonb,$4,now())
-    ON CONFLICT(empresa_id,periodo) DO UPDATE SET datos=EXCLUDED.datos,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,[id,entrada.periodo,JSON.stringify({version:5913,entrada,result}),a.email]);
+    ON CONFLICT(empresa_id,periodo) DO UPDATE SET datos=EXCLUDED.datos,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()`,[id,entrada.periodo,JSON.stringify({version:5914,entrada,result}),a.email]);
 }
 export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
   exigir(a);const per=str(input.periodo);if(!periodoValido(per))throw new Error('Seleccione un período válido.');
@@ -402,14 +419,14 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
 }
 async function proceso(q:Q,id:number,per:string){const [r]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[id,per]);return r?.datos;}
 export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string){
-  exigir(a);const d=await proceso(q,id,per);if(![5912,5913].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');
+  exigir(a);const d=await proceso(q,id,per);if(![5912,5913,5914].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');
   await asegurarCuentasFebeca(q,id);
   const result=calcularAmortizacion(d.entrada,await docs(q,id),await maestros(q,id));
   await guardarProceso(q,id,a,d.entrada,result);return result;
 }
-export async function leerProcesoAmortizacion(q:Q,id:number,a:Acceso,per:string){exigir(a);const d=await proceso(q,id,per);return d?.version===5913?d.result:null;}
+export async function leerProcesoAmortizacion(q:Q,id:number,a:Acceso,per:string){exigir(a);const d=await proceso(q,id,per);return d?.version===5914?d.result:null;}
 export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,per:string,filas:any[]){
-  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5913)throw new Error('Procese el mayor nuevamente con esta versión.');
+  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5914)throw new Error('Procese el mayor nuevamente con esta versión.');
   const m=await maestros(q,id), ds=await docs(q,id), prev=new Map<string,Clasif>(ds.map(x=>[x.clave,x])), actuales=new Map<string,Partida>(d.result.partidas.map((p:Partida)=>[p.clave,p]));
   if(!Array.isArray(filas)||!filas.length)throw new Error('Seleccione una clasificación para guardar.');
   const cambios:Clasif[]=[];
@@ -417,8 +434,8 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
     const firma=firmaCargo(p.cruces||[]);if(firma&&!p.cruces.some(c=>c.regla.includes(AUT_ICT))&&prev.get(p.clave)?.origenGuardado!==firma&&f.confirmarCruce!==true)throw new Error('Confirme expresamente los cargos vinculados antes de guardar.');
     const merc=p.esperaMercadeo||prev.get(p.clave)?.origenGuardado===AUT_MERCADEO;
     if(p.esperaMercadeo&&f.confirmarMercadeo!==true)throw new Error('Confirme expresamente la respuesta de Mercadeo antes de amortizar.');
-    const c:Clasif={origenGuardado:merc?AUT_MERCADEO:p.cruces.some(c=>c.regla.includes(AUT_ICT))?'REVISION CONTABILIDAD':firma||'REVISION CONTABILIDAD',clave:p.clave,nit:p.nit,proveedor:m.terceros.get(p.nit)||p.proveedor,referencia:p.referencia,tipo:norm(f.tipo),cuenta:str(f.cuenta),cc:centro(f.cc),contrapartida:str(f.contrapartida),inicio:str(f.inicio),meses:Number(f.meses)};
-    const errors=validar(c);if(!m.cuentas.has(c.cuenta)||!m.cuentas.has(c.contrapartida))errors.push('Cuenta no registrada');if(!SIN.has(c.tipo)&&!reparto(c.cc,m))errors.push('Centro/perfil inválido');
+    const c:Clasif={origenGuardado:merc?AUT_MERCADEO:p.cruces.some(c=>c.regla.includes(AUT_ICT))?'REVISION CONTABILIDAD':firma||'REVISION CONTABILIDAD',clave:p.clave,nit:p.nit,proveedor:m.terceros.get(p.nit)||p.proveedor,referencia:p.referencia,tipo:norm(f.tipo),cuenta:str(f.cuenta),cc:str(f.cc),contrapartida:str(f.contrapartida),inicio:str(f.inicio),meses:Number(f.meses)};
+    const errors=validar(c);if(!m.cuentas.has(c.cuenta)||!m.cuentas.has(c.contrapartida))errors.push('Cuenta no registrada');if(!SIN.has(c.tipo)&&!reparto(c.cc,m))errors.push(explicarCentro(c.cc,m));
     if(m.empresa==='FEBECA'&&(c.cuenta===COMBUSTIBLE||merc)&&reparto(c.cc,m)?.some(d=>d.cc===NEUTRO))errors.push('Indique un centro o distribución no neutra autorizada');
     if(merc&&(c.cuenta!==HERRAGRO||c.tipo!=='GASTO'||c.contrapartida!==AMORT))errors.push('Respete la clasificación de gasto HERRAGRO autorizada');
     if(p.cruces.some(c=>c.regla.includes(AUT_ICT))&&c.tipo!=='ACTIVO FIJO')errors.push('Los dos cargos I.C.T. fueron confirmados como activo fijo');
@@ -429,7 +446,7 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
 }
 export async function leerHistorialAmortizacion(q:Q,id:number,a:Acceso){exigir(a);return q('SELECT periodo,actualizado_por,actualizado_en,datos->>\'version\' AS version FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[id]);}
 export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:string,soloAuxiliar=false){
-  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5913)throw new Error('Procese nuevamente el período con la versión 59.13.');
+  exigir(a);const d=await proceso(q,id,per);if(d?.version!==5914)throw new Error('Procese nuevamente el período con la versión 59.14.');
   const result:ReturnType<typeof calcularAmortizacion>=soloAuxiliar?d.result:calcularAmortizacion(d.entrada,await docs(q,id),await maestros(q,id));
   if(!soloAuxiliar){
     if(result.pendientes)throw new Error('Hay '+result.pendientes+' partidas pendientes de revisión. Descargue el auxiliar y resuelva las incidencias antes de generar el cargador.');
