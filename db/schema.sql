@@ -464,3 +464,24 @@ CREATE TABLE IF NOT EXISTS amortizaciones_procesos (
   UNIQUE (empresa_id, periodo)
 );
 CREATE INDEX IF NOT EXISTS amortizaciones_procesos_empresa_periodo ON amortizaciones_procesos(empresa_id,periodo DESC);
+
+
+-- V59.8: catálogo maestro de clasificación de amortizaciones, alimentado desde AMORTIZACION BS revisada.
+CREATE TABLE IF NOT EXISTS amortizaciones_catalogo (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  nit text NOT NULL,
+  proveedor text NOT NULL DEFAULT '',
+  tipo text NOT NULL DEFAULT 'GASTO',
+  cuenta_gasto text NOT NULL DEFAULT '',
+  centro_costo text NOT NULL DEFAULT '',
+  contrapartida text NOT NULL DEFAULT '',
+  referencia_patron text NOT NULL DEFAULT '',
+  fuente text NOT NULL DEFAULT 'AMORTIZACION BS',
+  activo boolean NOT NULL DEFAULT true,
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (empresa_id, nit, cuenta_gasto, centro_costo, tipo, referencia_patron)
+);
+CREATE INDEX IF NOT EXISTS amortizaciones_catalogo_empresa_nit
+ ON amortizaciones_catalogo (empresa_id, nit);
