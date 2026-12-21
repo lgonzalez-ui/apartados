@@ -44,7 +44,17 @@ function monto(v:unknown, contexto:string){
 }
 function cell(v:any):any {if(v&&typeof v==='object'&&!(v instanceof Date)){if('result'in v)return cell(v.result);if('text'in v)return v.text;if(Array.isArray(v.richText))return v.richText.map((p:any)=>p.text).join('');}return v;}
 function filas(ws:ExcelJS.Worksheet):any[][]{const r:any[][]=[];ws.eachRow({includeEmpty:false},x=>{const v=x.values;r.push(Array.isArray(v)?v.slice(1).map(cell):[]);});return r;}
-async function libro(b64:string){if(!b64)throw new Error('Seleccione un archivo Excel.');const b=new ExcelJS.Workbook();await b.xlsx.load(Buffer.from(b64,'base64') as unknown as Parameters<typeof b.xlsx.load>[0]);return b;}
+async function libro(b64:string,soloCatalogo=false){
+  if(!b64)throw new Error('Seleccione un archivo Excel.');
+  const b=new ExcelJS.Workbook();
+  // Catálogo: solo necesitamos los valores de las celdas, no las tablas estructuradas.
+  // ExcelJS 4.4.0 puede resolver tableParts a undefined en libros válidos de Excel
+  // (worksheet.js:920, lectura de table.name). Omitir ese nodo evita el fallo
+  // tanto en la vista previa como en la confirmación, sin modificar el archivo.
+  await b.xlsx.load(Buffer.from(b64,'base64') as unknown as Parameters<typeof b.xlsx.load>[0],
+    soloCatalogo?{ignoreNodes:['tableParts']}:undefined);
+  return b;
+}
 type Clasif={clave:string;nit:string;proveedor:string;referencia:string;tipo:string;cuenta:string;cc:string;contrapartida:string;inicio:string;meses:number;origenGuardado?:string};
 type Maestro={empresa:string;cuentas:Map<string,string>;centros:Set<string>;perfiles:Map<string,{cc:string;pct:number}[]>;terceros:Map<string,string>;reglas?:ReglaAmort[]};
 const CUENTAS_NOMINA=['7.1.3.22.1.002','7.1.3.22.1.003','2.1.2.09.1.014','2.1.2.09.1.020','2.1.2.09.1.006'];
@@ -182,10 +192,14 @@ function explicarCentro(cc:string,m:Maestro){
   return m.perfiles.has(cc)?'Perfil '+cc+' inválido: revise centros y suma al 100% en Distribuciones':'Centro/perfil '+(cc||'(sin seleccionar)')+' no existe en '+m.empresa;
 }
 async function leerArchivo(q:Q,id:number,b64:string){
-  const b=await libro(b64),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
+  const b=await libro(b64,true),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
   const r=leerHojaCatalogo(ws);
   const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);
+  // Los tres catálogos importables identifican la casa en LEEME, no sobre sus encabezados.
+  const titulo = norm(cell(b.getWorksheet('LEEME')?.getCell('A1').value));
+  const casaLeeme = titulo.match(/^CATALOGO DE AMORTIZACIONES\s*-\s*(FEBECA|BEVAL|SILLACA|PRISMA)$/)?.[1];
   if(r.empresa&&emp&&!token(r.empresa.replace(/^EMPRESA\s*:/i,'')).startsWith(token(emp.codigo)))throw new Error('El auxiliar corresponde a '+r.empresa+', no a '+emp.codigo+'.');
+  if(casaLeeme&&emp&&casaLeeme!==emp.codigo)throw new Error('El auxiliar corresponde a '+casaLeeme+', no a '+emp.codigo+'.');
   return emp?.codigo==='FEBECA'?r.documentos.map(tipoComisionHistorica):r.documentos;
 }
 function resumen(ds:Clasif[],m:Maestro){

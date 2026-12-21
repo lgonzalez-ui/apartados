@@ -13,7 +13,8 @@ async function main(){
  const tx=<T>(f:(t:Q)=>Promise<T>)=>pg.transaction(async t=>f(async(s,p=[]) => (await t.query(s,p as any[])).rows as any[]));
  const [e]=await q("INSERT INTO empresas(codigo,prefijo) VALUES('FEBECA','FEB') RETURNING id"),id=Number(e.id);
  for(const cc of ['00.00.000.00',CC,CC2,'01.01.082.01','01.01.086.01'])await q('INSERT INTO centros_costo(empresa_id,cc) VALUES($1,$2)',[id,cc]);
- const inicial=await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,fs.readFileSync(catalogo).toString('base64')));
+ await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,fs.readFileSync(catalogo).toString('base64')));
+ const inicial=await AM.leerCatalogoAmortizacion(q,id,a);
  const raw=fs.readFileSync(mayor).toString('base64');
  const procesar=(asiento:string,fecha='2026-12-21',data=raw)=>tx(t=>AM.procesarAmortizacion(t,id,a,{periodo:fecha.slice(0,7),fecha,asiento,mayor:data,semanal:true,alcanceMayor:'ejercicio'}));
  const antes=await procesar('CG99001');assert.equal(antes.cuadre.diferenciaBs,0);assert.equal(antes.cuadre.diferenciaUsd,0);

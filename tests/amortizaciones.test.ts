@@ -48,7 +48,9 @@ async function main(){
   assert.equal((await AM.leerCatalogoAmortizacion(q,id,a)).total,0);
   await assert.rejects(AM.previaCatalogoAmortizacion(q,id2,a,file),/no a BEVAL/);
   await assert.rejects(AM.previaCatalogoAmortizacion(q,id,{...a,conta:false},file),/Solo Contabilidad/);
-  const r=await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
+  const recibo=await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
+  assert.equal(recibo.total,105);
+  const r=await AM.leerCatalogoAmortizacion(q,id,a);
   assert.equal(r.total,105);assert.equal(r.cuentas.length,24);assert.equal(r.cuentasFaltantes.length,0);
   assert.equal(r.cuentas.find(c=>c.cuenta===GASTO)?.descripcion,'Descripción oficial preexistente');
   assert.equal(r.proveedores.find(p=>p.nit==='J000033870')?.proveedor,'Nombre oficial existente');
