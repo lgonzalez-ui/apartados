@@ -507,3 +507,36 @@ CREATE INDEX IF NOT EXISTS amortizaciones_documentos_nit ON amortizaciones_docum
 
 -- Compatibilidad con la provisión semanal HCM (columna ya utilizada por lib/provision.ts).
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS hcm_mensual numeric;
+
+-- V60: historial inmutable de cargadores semanales; no se considera registrado hasta confirmación SFL.
+CREATE TABLE IF NOT EXISTS amortizaciones_envios (
+  id bigserial PRIMARY KEY,
+  empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  periodo text NOT NULL, fecha date NOT NULL, asiento text NOT NULL,
+  semana integer NOT NULL CHECK (semana BETWEEN 1 AND 4),
+  estado text NOT NULL DEFAULT 'GENERADO' CHECK (estado IN ('GENERADO','CONFIRMADO','ANULADO')),
+  datos jsonb NOT NULL, creado_por text NOT NULL, creado_en timestamptz NOT NULL DEFAULT now(),
+  confirmado_por text, confirmado_en timestamptz, correo_id int REFERENCES correos_salida(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS amortizaciones_envios_asiento ON amortizaciones_envios(empresa_id,asiento) WHERE estado <> 'ANULADO';
+CREATE UNIQUE INDEX IF NOT EXISTS amortizaciones_envios_abierto ON amortizaciones_envios(empresa_id) WHERE estado='GENERADO';
+
+-- V61.1: reglas de amortización por empresa, configuraciones editables.
+CREATE TABLE IF NOT EXISTS amortizaciones_reglas (
+  empresa_id int NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  codigo text NOT NULL,
+  cambios jsonb NOT NULL DEFAULT '{}'::jsonb,
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (empresa_id,codigo)
+);
+
+-- V61.2: autorización manual acumulada por documento y período, sin cuota automática.
+CREATE TABLE IF NOT EXISTS amortizaciones_mercadeo (
+ empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+ periodo text NOT NULL CHECK (periodo ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+ clave text NOT NULL, bs numeric(20,2) NOT NULL CHECK (bs>=0),
+ usd numeric(20,2) NOT NULL CHECK (usd>=0), cc text NOT NULL DEFAULT '',
+ nota text NOT NULL DEFAULT '', actualizado_por text NOT NULL DEFAULT '',
+ actualizado_en timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (empresa_id,periodo,clave)
+);
