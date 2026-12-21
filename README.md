@@ -205,3 +205,16 @@ Consulte `CAMBIOS_VERSION_56_1_PRISMA_CORREO_FLETES_PARCIALES.md` para el alcanc
 
 ## V58 — Apartados Global
 Ver [CAMBIOS_VERSION_58.md](CAMBIOS_VERSION_58.md) para migración, permisos y dominio.
+
+## V61.3.1 — Ahorro temporal Neon
+
+Ver [GUIA_AHORRO_NEON_V61_3_1.md](GUIA_AHORRO_NEON_V61_3_1.md). La aplicación sigue conectada a Neon y no requiere migración ni nuevas variables en Vercel. El modo ahorro se configura en Apps Script.
+
+
+## V61.3.2 — Corrección de confirmación del catálogo de amortizaciones
+
+- La confirmación separa el guardado de la actualización visual posterior.
+- Si la pantalla falla después de guardar, vuelve a consultar el catálogo y verifica las claves antes de permitir repetir la importación.
+- La importación informa en qué etapa falló (lectura, cuentas, proveedores, documentos o verificación).
+- El guardado sigue siendo idempotente por clave documental; no crea duplicados al repetir una importación válida.
+- No modifica reglas contables, montos ni asientos.

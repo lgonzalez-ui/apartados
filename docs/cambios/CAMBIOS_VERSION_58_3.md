@@ -1,0 +1,2 @@
+# V58.3
+Inicio permite configurar el mes sin tasas ni asiento iniciales. Catálogo, cuentas y terceros no requieren período para consultar maestros. Las operaciones contables siguen protegidas. Roles y accesos corporativo permite gestionar, exportar e importar accesos explícitos por unidad con los cuatro roles existentes. Importación transaccional, sin eliminar accesos ausentes. No requiere SQL nuevo. Pendiente: roles personalizados, permisos granulares por módulo y casa, pruebas de integración y adaptación CRC.

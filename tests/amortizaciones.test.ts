@@ -48,7 +48,9 @@ async function main(){
   assert.equal((await AM.leerCatalogoAmortizacion(q,id,a)).total,0);
   await assert.rejects(AM.previaCatalogoAmortizacion(q,id2,a,file),/no a BEVAL/);
   await assert.rejects(AM.previaCatalogoAmortizacion(q,id,{...a,conta:false},file),/Solo Contabilidad/);
-  const r=await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
+  const recibo=await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
+  assert.equal(recibo.total,105);
+  const r=await AM.leerCatalogoAmortizacion(q,id,a);
   assert.equal(r.total,105);assert.equal(r.cuentas.length,24);assert.equal(r.cuentasFaltantes.length,0);
   assert.equal(r.cuentas.find(c=>c.cuenta===GASTO)?.descripcion,'Descripción oficial preexistente');
   assert.equal(r.proveedores.find(p=>p.nit==='J000033870')?.proveedor,'Nombre oficial existente');
@@ -59,7 +61,7 @@ async function main(){
   assert.equal((await AM.leerCatalogoAmortizacion(q,id,a)).total,105);assert.equal((await AM.leerCatalogoAmortizacion(q,id2,a)).total,0);
   const res=await tx(t=>AM.procesarAmortizacion(t,id,a,{periodo:'2026-11',fecha:'2026-11-28',asiento:'CG00000001',mayor}));
   assert.equal(res.partidas.length,165);
-  assert.equal(res.cruces.length,11);assert.ok(res.automaticos>=26);assert.equal(res.totals.propuestoBs,0);assert.equal(res.totals.propuestoUsd,0);
+  const crucesHistoricos=res.cruces.filter(c=>!c.regla.startsWith('Traspaso'));assert.equal(crucesHistoricos.length,11);assert.ok(res.automaticos>=26);assert.equal(res.totals.propuestoBs,0);assert.equal(res.totals.propuestoUsd,0);
   
   assert.equal(res.clasificados,156);
   assert.equal(res.pendientes,9);assert.equal(res.enEspera,1);
@@ -71,7 +73,7 @@ async function main(){
   assert.equal(linked.pendiente,false);assert.equal(linked.tipo,'ACTIVO FIJO');assert.equal(linked.propuestoBs,0);assert.equal(linked.cargosBs,4528466.16);assert.ok(linked.cruces[0].regla.includes('confirmado por Contabilidad'));
   const ccEdit={clave:linked.clave,tipo:linked.tipo,cuenta:linked.cuenta,cc:linked.cc,contrapartida:linked.contrapartida,inicio:linked.inicio,meses:linked.meses};
   await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...ccEdit,tipo:'GASTO'}])),/confirmados como activo fijo/);
-  assert.ok(res.cruces.every(c=>!res.partidas.some(p=>p.clave===c.desde)&&res.partidas.some(p=>p.clave===c.hacia)));
+  assert.ok(crucesHistoricos.every(c=>!res.partidas.some(p=>p.clave===c.desde)&&res.partidas.some(p=>p.clave===c.hacia)));
   const com=res.partidas.filter(p=>p.origen==='Regla Contabilidad CESTATICKET');
   assert.ok(com.length>=26);assert.equal(com.filter(p=>p.tipo==='GASTO'&&p.cuenta==='7.1.3.22.1.002').length,5);
   assert.equal(com.filter(p=>p.tipo==='GASTO'&&p.cuenta==='7.1.3.22.1.003').length,13);
@@ -87,8 +89,8 @@ async function main(){
   assert.deepEqual(res.partidas.filter(p=>p.pendiente).map(p=>p.clave).sort(),['5188|J411134902','5210|J411134902','5225|J411134902','5242|J411134902','795|J314705849','802|J314705849','5098|J411134902',veh.clave,gas.clave].sort());
   assert.equal(res.lineas.some(l=>l.clave===herr.clave||l.clave===gas.clave||l.clave===veh.clave),false);
   const edit={clave:herr.clave,tipo:'GASTO',cuenta:herr.cuenta,cc:'01.01.080.01',contrapartida:AMORT,inicio:'2026-12',meses:1};
-  await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[edit])),/respuesta de Mercadeo/);
-  await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...edit,confirmarMercadeo:true,cc:'00.00.000.00'}])),/no neutra/);
+  await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[edit])),/Monto manual/);
+  await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...edit,confirmarMercadeo:true,cc:'00.00.000.00'}])),/Monto manual/);
 
   const mayorBook=new ExcelJS.Workbook();await mayorBook.xlsx.load(Buffer.from(mayor,'base64') as any);
   const movs=AM.leerMayor(mayorBook,'2026-11','2026-07').movs;
@@ -105,7 +107,7 @@ async function main(){
   assert.ok(res.pendientes>0);
   await assert.rejects(AM.exportarCargadorAmortizacion(q,id,a,'2026-11'),/pendientes/);
   const aux=await AM.exportarCargadorAmortizacion(q,id,a,'2026-11',true);
-  const out=new ExcelJS.Workbook();await out.xlsx.load(Buffer.from(aux.base64,'base64') as any);assert.deepEqual(out.worksheets.slice(0,4).map(s=>s.name),['Resumen','Auxiliar Bs','Auxiliar USD','Por revisar']);assert.equal(out.getWorksheet('Cuadre contable')!.getCell('F5').value,0);assert.equal(out.getWorksheet('Cruces')!.rowCount,12);assert.equal(out.getWorksheet('Auxiliar')!.rowCount,res.partidas.length+1);
+  const out=new ExcelJS.Workbook();await out.xlsx.load(Buffer.from(aux.base64,'base64') as any);assert.deepEqual(out.worksheets.slice(0,4).map(s=>s.name),['Resumen','Auxiliar Bs','Auxiliar USD','Por revisar']);assert.equal(out.getWorksheet('Cuadre contable')!.getCell('F5').value,0);assert.equal(out.getWorksheet('Cruces')!.rowCount,res.cruces.length+1);assert.equal(out.getWorksheet('Auxiliar')!.rowCount,res.partidas.length+1);
   const confirmada=await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[ccEdit]));
   assert.equal(confirmada.partidas.find(p=>p.clave===linked.clave)?.pendiente,false);
   await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
@@ -219,13 +221,11 @@ async function main(){
   await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));
   await assert.rejects(tx(t=>AJ.eliminarDistribucion(t,id,a,'INTELIX')),/Amortización/);
   console.log('FEBECA DICIEMBRE F/34448: perfil INTELIX, cuota Bs/USD, reparto y persistencia correctos',intel.propuestoBs,intel.propuestoUsd);
-  // Solo tras autorización explícita, y con plazo/CC válidos, puede pasar de espera a gasto.
-  const libre=await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...edit,confirmarMercadeo:true}]));
-  assert.equal(libre.enEspera,0);assert.equal(libre.partidas.find(p=>p.clave===herr.clave)?.propuestoBs,0);
-  const herrDic=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));assert.equal(herrDic.partidas.find(p=>p.clave===herr.clave)?.propuestoBs,herr.saldoBs);
+  // V61.2: la autorización por plazo antiguo no puede producir cuotas de Mercadeo.
+  await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-11',[{...edit,confirmarMercadeo:true}])),/Monto manual/);
+  const herrDic=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-12'));assert.equal(herrDic.partidas.find(p=>p.clave===herr.clave)?.propuestoBs,0);
   await tx(t=>AM.importarCatalogoAmortizacion(t,id,a,file));
-  assert.equal((await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-11'))).enEspera,0);
-  console.log('V59.13: actualización de versión, I.C.T. alterado sin aprobación, combustible (40% bloqueado, 100% válido) y autorización HERRAGRO verificados en base de prueba.');
+  assert.equal((await tx(t=>AM.recalcularAmortizacion(t,id,a,'2026-11'))).enEspera,1);
   console.log('PENDIENTES FEBECA:',res.partidas.filter(p=>p.pendiente).map(p=>[p.clave,p.motivo]).join(' | '));
   console.log('FEBECA REAL:',JSON.stringify({documentos:prev.total,nit:prev.proveedores.length,cuentas:prev.cuentas.length,gruposMayor:res.partidas.length,clasificados:res.clasificados,noIdentificados:res.noIdentificados,pendientes:res.pendientes,enEspera:res.enEspera,perfilPendiente:prev.pendientesCentro,automaticos:res.automaticos,cruces:res.cruces.length,totals:res.totals,warnings:res.warnings}));
  }

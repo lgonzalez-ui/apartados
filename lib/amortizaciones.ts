@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
+import { REGLAS_AMORT, PENDIENTES_AMORT, type ReglaAmort } from './amortizaciones-reglas';
 import { createHash } from 'node:crypto';
 import type { Q } from './db';
-import { contexto, type Acceso } from './servicio';
+import { contexto, bitacora, type Acceso } from './servicio';
 import { distribucion, reglasMixtas } from './motor';
 import { cargadorXlsx } from './sfl';
 import { ahoraCaracas, listaCorreos } from './util';
@@ -23,7 +24,7 @@ function exigir(a:Acceso){if(!a.conta)throw new Error('Solo Contabilidad puede u
 function nit(v:unknown){return token(v)||'ND';}
 function doc(v:unknown){const t=token(v).replace(/^(FACVAL|FACA|FACB|FAC|OC)(?=\d)/,'');return /^\d+$/.test(t)?t.replace(/^0+(?=\d)/,''):t;}
 function claveRef(ref:unknown,n:unknown){return 'REF|'+token(ref)+'|'+nit(n);}
-export function normalizarClave(v:unknown){const partes=str(v).split('|');if(partes.length===3&&norm(partes[0])==='REF')return claveRef(partes[1],partes[2]);if(partes.length===2&&doc(partes[0]))return doc(partes[0])+'|'+nit(partes[1]);return '';}
+export function normalizarClave(v:unknown):string{const partes=str(v).split('|');if(partes.length>2&&/^CTA:/.test(partes[partes.length-1])){const suf=partes.pop()!,base=normalizarClave(partes.join('|'));return base&&CUENTAS_NOMINA.includes(suf.slice(4))?base+'|'+suf:'';}if(partes.length===3&&norm(partes[0])==='REF')return claveRef(partes[1],partes[2]);if(partes.length===2&&doc(partes[0]))return doc(partes[0])+'|'+nit(partes[1]);return '';}
 function centro(v:unknown){const s=norm(v);return s==='DISTRIBUCION DE INTELIX'?'DISTRIBUCION_INTELIX':s.replace(/\s+/g,'_');}
 function fecha(v:unknown):Date|null{
   let d:Date;
@@ -43,9 +44,19 @@ function monto(v:unknown, contexto:string){
 }
 function cell(v:any):any {if(v&&typeof v==='object'&&!(v instanceof Date)){if('result'in v)return cell(v.result);if('text'in v)return v.text;if(Array.isArray(v.richText))return v.richText.map((p:any)=>p.text).join('');}return v;}
 function filas(ws:ExcelJS.Worksheet):any[][]{const r:any[][]=[];ws.eachRow({includeEmpty:false},x=>{const v=x.values;r.push(Array.isArray(v)?v.slice(1).map(cell):[]);});return r;}
-async function libro(b64:string){if(!b64)throw new Error('Seleccione un archivo Excel.');const b=new ExcelJS.Workbook();await b.xlsx.load(Buffer.from(b64,'base64') as unknown as Parameters<typeof b.xlsx.load>[0]);return b;}
+async function libro(b64:string,soloCatalogo=false){
+  if(!b64)throw new Error('Seleccione un archivo Excel.');
+  const b=new ExcelJS.Workbook();
+  // Catálogo: solo necesitamos los valores de las celdas, no las tablas estructuradas.
+  // ExcelJS 4.4.0 puede resolver tableParts a undefined en libros válidos de Excel
+  // (worksheet.js:920, lectura de table.name). Omitir ese nodo evita el fallo
+  // tanto en la vista previa como en la confirmación, sin modificar el archivo.
+  await b.xlsx.load(Buffer.from(b64,'base64') as unknown as Parameters<typeof b.xlsx.load>[0],
+    soloCatalogo?{ignoreNodes:['tableParts']}:undefined);
+  return b;
+}
 type Clasif={clave:string;nit:string;proveedor:string;referencia:string;tipo:string;cuenta:string;cc:string;contrapartida:string;inicio:string;meses:number;origenGuardado?:string};
-type Maestro={empresa:string;cuentas:Map<string,string>;centros:Set<string>;perfiles:Map<string,{cc:string;pct:number}[]>;terceros:Map<string,string>};
+type Maestro={empresa:string;cuentas:Map<string,string>;centros:Set<string>;perfiles:Map<string,{cc:string;pct:number}[]>;terceros:Map<string,string>;reglas?:ReglaAmort[]};
 const CUENTAS_NOMINA=['7.1.3.22.1.002','7.1.3.22.1.003','2.1.2.09.1.014','2.1.2.09.1.020','2.1.2.09.1.006'];
 // Sólo el texto ORIGINAL del movimiento puede identificar una comisión.
 function reglaNomina(n:string,referencia:string){
@@ -53,7 +64,7 @@ function reglaNomina(n:string,referencia:string){
   if(n!=='J003274445'&&!(n==='ND'&&/^CESTATICKET\b/.test(ref)))return null;
   const com=/\bCOMISION(?:ES)?\b/.test(ref);
   if(/COMBUSTIBLE|GASOIL/.test(ref)&&!com)return null;
-  const ali=/\bALIMENTACION\b|\bALIMENTARI[OA]S?\b/.test(ref);
+  const ali=/\bALIMENTACION\b|\bALEMENTACION\b|\bALIMENTARI[OA]S?\b/.test(ref);
   const bee=/\bBEE\b|BONO DE EMERGENCIA ECONOMICA/.test(ref);
   const nom=/UTILIDAD|MOVILIDAD|NOMINA|BONIFICACION|BONO|PAGO DE TICKET|VACACION|SALARI|SUELDO|PRESTACION|AGUINALDO|QUINCENA|PENSION|COMPENSACION/.test(ref);
   if(!com&&!ali&&!bee&&!nom)return null;
@@ -82,7 +93,7 @@ export function leerHojaCatalogo(ws:ExcelJS.Worksheet){
   for(const row of rows.slice(header+1)){
     if(!str(row[ix('NIT')])&&(!str(row[ix('CLAVE')])||/^TOTAL(?:ES)?$/.test(norm(row[ix('CLAVE')]))))continue;
     const clave=normalizarClave(row[ix('CLAVE')]), n=nit(row[ix('NIT')]);
-    if(!clave||!clave.endsWith('|'+n))throw new Error('Clave/NIT inválido: '+str(row[ix('CLAVE')]));
+    if(!clave||!clave.replace(/\|CTA:[^|]+$/,'').endsWith('|'+n))throw new Error('Clave/NIT inválido: '+str(row[ix('CLAVE')]));
     const ini=row[ix('INICIO')];
     const c:Clasif={clave,nit:n,proveedor:str(row[ix('NOMBRE DE NIT')]),referencia:str(row[ix('REFERENCIA')]),tipo:norm(row[ix('TIPO')]),cuenta:str(row[ix('CUENTA DESTINO')]),cc:centro(row[ix('CENTRO DE COSTOS')]),contrapartida:str(row[ix('CONTRAPARTIDA')]),inicio:ini instanceof Date?periodo(ini):str(ini),meses:Number(row[ix('MESES A AMORTIZAR')])};
     const e=validar(c);if(e.length)throw new Error(clave+': '+e.join('; '));
@@ -97,10 +108,52 @@ async function asegurarCuentasFebeca(q:Q,id:number){
   // Códigos indicados por Contabilidad; no sobrescribir el plan oficial.
   await q("INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r,'Cuenta '||r||' - descripción pendiente de validar' FROM jsonb_array_elements_text($2::jsonb) r WHERE EXISTS(SELECT 1 FROM empresas WHERE id=$1 AND codigo='FEBECA') ON CONFLICT(empresa_id,cuenta) DO NOTHING",[id,JSON.stringify([MEMBRESIA,COMBUSTIBLE,HERRAGRO,...CUENTAS_NOMINA])]);
 }
+// Reglas de FEBECA derivadas del catálogo existente, sin modificar las facturas fuente.
+function reglasFebeca(ds:Clasif[]):ReglaAmort[]{
+  const base=(id:string,nombre:string,tipo:string,cuenta:string,cc:string,contrapartida:string,modo:ReglaAmort['febecaModo'],origen='',nomina=''):ReglaAmort=>({id,nombre,tipo,cuenta,cc,contrapartida,meses:0,activo:true,nomina,nits:[],terminos:[],recurrente:true,documentos:{},febecaModo:modo,febecaOrigen:origen,febecaBase:{cuenta,cc,contrapartida}});
+  const reglas=[
+    ...CUENTAS_NOMINA.map((cuenta,i)=>base('feb_nomina_'+token(cuenta),['Comisión de alimentación','Otras comisiones','Pago de alimentación','BEE','Demás nómina'][i],i<2?'GASTO':i===2?'BENEFICIO ALIMENTACION':i===3?'BEE (BONIFICACION ESPECIAL)':'NOMINA',cuenta,i<2?'':NEUTRO,PREP,'motor','Regla Contabilidad CESTATICKET',cuenta)),
+    base('feb_membresias','Membresías y cuotas · nuevas coincidencias','GASTO',MEMBRESIA,'',AMORT,'motor','Regla Contabilidad membresías y cuotas'),
+    base('feb_embarques','Embarques · tránsito','TRANSITO',PREP,NEUTRO,AMORT,'motor','Regla Contabilidad embarques'),
+    base('feb_venruedas','VENRUEDAS · alquiler','GASTO','7.1.3.47.1.001','01.01.089.01',AMORT,'motor','Regla Contabilidad alquiler VENRUEDAS'),
+    base('feb_gasoil','Gasoil de planta eléctrica','GASTO',COMBUSTIBLE,'DISTRIBUCION_GASOIL',AMORT,'motor','Regla Contabilidad gasoil'),
+    base('feb_combustible','Combustible de vehículos','GASTO',COMBUSTIBLE,'',AMORT,'motor','Regla Contabilidad combustible vehículos'),
+    base('feb_mercadeo','HERRAGRO · amortización manual Mercadeo','GASTO',HERRAGRO,'',AMORT,'mercadeo')
+  ];
+  for(const r of reglas.filter(r=>r.nomina&&r.tipo==='GASTO')){
+    const ccs=[...new Set(ds.filter(d=>d.nit==='J003274445'&&d.cuenta===r.nomina&&d.cc&&d.cc!==NEUTRO).map(d=>d.cc))];
+    if(ccs.length===1)r.cc=ccs[0];
+  }
+  const mapa=new Map(reglas.map(r=>[r.id,r]));
+  for(const d of ds){
+    if(d.clave==='CICOMP001414|J000033927'&&/OBSEQUIO.*HERRAGRO/.test(norm(d.referencia)))continue;
+    const nom=reglaNomina(d.nit,d.referencia);
+    if(nom){const r=reglas.find(x=>x.nomina===nom.cuenta)!;r.documentos[d.clave]={inicio:d.inicio,meses:d.meses,revision:''};continue;}
+    const key='feb_hist_'+createHash('sha256').update(JSON.stringify([d.nit==='ND'?d.clave:d.nit,d.tipo,d.cuenta,d.cc,d.contrapartida])).digest('hex').slice(0,24);
+    let r=mapa.get(key);
+    if(!r){r=base(key,(d.proveedor||d.nit)+' · '+d.nit+' · '+d.cuenta+' / '+d.cc,d.tipo,d.cuenta,d.cc,d.contrapartida,'historico');r.nits=[d.nit];mapa.set(key,r);}
+    r.documentos[d.clave]={inicio:d.inicio,meses:d.meses,revision:''};
+  }
+  return [...mapa.values()];
+}
+function reglaFebecaPara(g:Grupo,c:Clasif,guardada:Clasif|undefined,auto:{origen:string}|null,m:Maestro){
+  if(m.empresa!=='FEBECA')return undefined;
+  const rs=m.reglas||[];
+  if(g.nomina)return rs.find(r=>r.nomina===g.nomina!.cuenta);
+  // Las excepciones individuales conservan prioridad respecto a la regla del grupo original.
+  if(guardada)return rs.find(r=>r.febecaModo==='historico'&&Object.hasOwn(r.documentos,guardada.clave));
+  const motor=rs.find(r=>r.febecaModo==='motor'&&!r.nomina&&r.febecaOrigen===auto?.origen);
+  if(motor)return motor;
+  if(!auto?.origen.startsWith('Histórico:')||g.nit==='ND')return undefined;
+  const hist=rs.filter(r=>r.febecaModo==='historico'&&r.nits.includes(g.nit)&&r.tipo===c.tipo&&r.febecaBase?.cuenta===c.cuenta&&resolverCentro(r.febecaBase.cc,m).codigo===resolverCentro(c.cc,m).codigo&&r.febecaBase.contrapartida===c.contrapartida);
+  return hist.length===1?hist[0]:undefined;
+}
 async function maestros(q:Q,id:number):Promise<Maestro>{
   const cuentas=new Map<string,string>((await q('SELECT cuenta,descripcion FROM plan_cuentas WHERE empresa_id=$1',[id])).map(r=>[r.cuenta,r.descripcion]));
   const centros=new Set<string>((await q('SELECT cc FROM centros_costo WHERE empresa_id=$1',[id])).map(r=>r.cc));
-  const terceros=new Map<string,string>((await q('SELECT nit,razon_social FROM terceros WHERE empresa_id=$1',[id])).map(r=>[r.nit,r.razon_social]));
+  const terceros=new Map<string,string>();const nombres=await q('SELECT nit,razon_social FROM terceros WHERE empresa_id=$1',[id]);
+  for(const row of nombres)if(row.nit===nit(row.nit)&&row.razon_social)terceros.set(row.nit,row.razon_social);
+  for(const row of nombres)if(!terceros.has(nit(row.nit))&&row.razon_social)terceros.set(nit(row.nit),row.razon_social);
   const perfiles=new Map<string,{cc:string;pct:number}[]>();
   for(const r of await q('SELECT codigo,cc,pct FROM distribuciones WHERE empresa_id=$1 ORDER BY codigo,orden,cc',[id])){
     const arr=perfiles.get(r.codigo)||[];arr.push({cc:r.cc,pct:Number(r.pct)});perfiles.set(r.codigo,arr);
@@ -110,7 +163,12 @@ async function maestros(q:Q,id:number):Promise<Maestro>{
     try{perfiles.set(codigo,distribucion(ctx,codigo).filter(x=>x.pct>0));}catch{perfiles.set(codigo,[]);}
   }
   const [empresa]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);
-  return {empresa:empresa?.codigo||'',cuentas,centros,perfiles,terceros};
+  const codigo=empresa?.codigo||'';
+  if(codigo==='PRISMA'&&!terceros.has('J505859617'))terceros.set('J505859617','KUENTRO ORG, C.A.');
+  const overrides=new Map((await q('SELECT codigo,cambios FROM amortizaciones_reglas WHERE empresa_id=$1',[id])).map(r=>[r.codigo,r.cambios]));
+  const base=codigo==='FEBECA'?reglasFebeca(await docs(q,id)):REGLAS_AMORT[codigo]||[];
+  const reglas=base.map(r=>({...r,...(overrides.get(r.id)||{}),...(codigo==='FEBECA'?{febecaCampos:Object.keys(overrides.get(r.id)||{})}:{})})) as ReglaAmort[];
+  return {empresa:codigo,cuentas,centros,perfiles,terceros,reglas};
 }
 function reparto(cc:string,m:Maestro):{cc:string;pct:number}[]|null{
   if(m.centros.has(cc)||cc===NEUTRO)return [{cc,pct:1}];
@@ -134,10 +192,14 @@ function explicarCentro(cc:string,m:Maestro){
   return m.perfiles.has(cc)?'Perfil '+cc+' inválido: revise centros y suma al 100% en Distribuciones':'Centro/perfil '+(cc||'(sin seleccionar)')+' no existe en '+m.empresa;
 }
 async function leerArchivo(q:Q,id:number,b64:string){
-  const b=await libro(b64),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
+  const b=await libro(b64,true),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
   const r=leerHojaCatalogo(ws);
   const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);
+  // Los tres catálogos importables identifican la casa en LEEME, no sobre sus encabezados.
+  const titulo = norm(cell(b.getWorksheet('LEEME')?.getCell('A1').value));
+  const casaLeeme = titulo.match(/^CATALOGO DE AMORTIZACIONES\s*-\s*(FEBECA|BEVAL|SILLACA|PRISMA)$/)?.[1];
   if(r.empresa&&emp&&!token(r.empresa.replace(/^EMPRESA\s*:/i,'')).startsWith(token(emp.codigo)))throw new Error('El auxiliar corresponde a '+r.empresa+', no a '+emp.codigo+'.');
+  if(casaLeeme&&emp&&casaLeeme!==emp.codigo)throw new Error('El auxiliar corresponde a '+casaLeeme+', no a '+emp.codigo+'.');
   return emp?.codigo==='FEBECA'?r.documentos.map(tipoComisionHistorica):r.documentos;
 }
 function resumen(ds:Clasif[],m:Maestro){
@@ -149,7 +211,7 @@ function resumen(ds:Clasif[],m:Maestro){
     p.documentos++;p.cuentas.add(d.cuenta);proveedores.set(d.nit,p);
     const ns=cuentas.get(d.cuenta)||new Set<string>();ns.add(d.nit);cuentas.set(d.cuenta,ns);
   }
-  return {total:ds.length,proveedores:[...proveedores.values()].map(p=>({...p,cuentas:p.cuentas.size})).sort((a,b)=>a.proveedor.localeCompare(b.proveedor)),
+  return {reglas:(m.reglas||[]).map(r=>({...r,documentosCount:Object.keys(r.documentos).length,validacion:validacionRegla(r,m)})),total:ds.length,proveedores:[...proveedores.values()].map(p=>({...p,cuentas:p.cuentas.size})).sort((a,b)=>a.proveedor.localeCompare(b.proveedor)),
     cuentas:[...cuentas.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([cuenta,ns])=>({cuenta,descripcion:m.cuentas.get(cuenta)||'Pendiente de incorporar',proveedores:ns.size,registrada:m.cuentas.has(cuenta)})),
     documentos:ds.sort((a,b)=>a.nit.localeCompare(b.nit)||a.clave.localeCompare(b.clave)),pendientesCentro:[...new Set(ds.filter(d=>!SIN.has(d.tipo)&&!reparto(d.cc,m)).map(d=>d.cc))],
     cuentasFaltantes:[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(c=>!m.cuentas.has(c)))].sort(),centros:[...m.centros],perfiles:[...m.perfiles.keys()],detallePerfiles:[...m.perfiles].map(([codigo,filas])=>{const p=reparto(codigo,m),total=filas.reduce((sum,x)=>sum+x.pct,0);return {codigo,valida:!!p,filas:p?p.map(x=>({...x,pct:x.pct*100})):filas.map(x=>({...x,pct:total<=1.01?x.pct*100:x.pct})),motivo:p?'':explicarCentro(codigo,m)};}),plan:[...m.cuentas].map(([cuenta,descripcion])=>({cuenta,descripcion})),tipos:TIPOS};
@@ -159,52 +221,84 @@ async function guardarDocs(q:Q,id:number,a:Acceso,ds:Clasif[],fuente:string){
     SELECT $1,r.clave,r.nit,r.proveedor,r.referencia,r.tipo,r.cuenta,r.cc,r.contrapartida,r.inicio,r.meses,$3,$4
     FROM jsonb_to_recordset($2::jsonb) AS r(clave text,nit text,proveedor text,referencia text,tipo text,cuenta text,cc text,contrapartida text,inicio text,meses int)
     ON CONFLICT(empresa_id,clave) DO UPDATE SET nit=EXCLUDED.nit,proveedor=EXCLUDED.proveedor,referencia=EXCLUDED.referencia,tipo=EXCLUDED.tipo,cuenta=EXCLUDED.cuenta,cc=EXCLUDED.cc,contrapartida=EXCLUDED.contrapartida,inicio=EXCLUDED.inicio,meses=EXCLUDED.meses,fuente=EXCLUDED.fuente,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()
-    WHERE EXCLUDED.fuente <> 'AMORTIZACION BS' OR amortizaciones_documentos.fuente NOT LIKE 'REVISION CONTABILIDAD%'`,[id,JSON.stringify(ds),fuente,a.email]);
+    WHERE EXCLUDED.fuente <> 'REVISION CONTABILIDAD ASISTENTE' AND (EXCLUDED.fuente <> 'AMORTIZACION BS' OR amortizaciones_documentos.fuente NOT LIKE 'REVISION CONTABILIDAD%')`,[id,JSON.stringify(ds),fuente,a.email]);
 }
 async function docs(q:Q,id:number):Promise<Clasif[]>{const rows:Clasif[]=await q('SELECT clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,fuente AS "origenGuardado" FROM amortizaciones_documentos WHERE empresa_id=$1 ORDER BY clave',[id]);const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);return emp?.codigo==='FEBECA'?rows.map(tipoComisionHistorica):rows;}
 export async function previaCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){exigir(a);return resumen(await leerArchivo(q,id,b64),await maestros(q,id));}
 export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){
   exigir(a);
-  const ds=await leerArchivo(q,id,b64);
-  const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]))];
-  const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
-  await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r,'Cuenta '||r||' - descripción pendiente de validar'
-       FROM jsonb_array_elements_text($2::jsonb) r ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
-  await q(`INSERT INTO terceros(empresa_id,nit,razon_social) SELECT $1,k,v FROM jsonb_each_text($2::jsonb) AS kv(k,v)
-       ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
-  await guardarDocs(q,id,a,ds,'AMORTIZACION BS');
-  const result=await leerCatalogoAmortizacion(q,id,a);
-  if(result.cuentasFaltantes.length)throw new Error('No se pudo verificar el guardado de las cuentas.');
-  return result;
+  let etapa='lectura y validación del Excel';
+  try{
+    const ds=await leerArchivo(q,id,b64);
+    if(!ds.length)throw new Error('El archivo no contiene documentos para importar.');
+    const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(Boolean))];
+    const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
+    etapa='incorporación de cuentas';
+    await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion)
+         SELECT $1, x.cuenta, 'Cuenta '||x.cuenta||' - descripción pendiente de validar'
+         FROM jsonb_array_elements_text($2::jsonb) AS x(cuenta)
+         ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
+    etapa='incorporación de proveedores';
+    await q(`INSERT INTO terceros(empresa_id,nit,razon_social)
+         SELECT $1, kv.key, kv.value FROM jsonb_each_text($2::jsonb) AS kv(key,value)
+         ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social
+         WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
+    etapa='guardado de documentos';
+    await guardarDocs(q,id,a,ds,'AMORTIZACION BS');
+    // Verificación deliberadamente ligera dentro de la transacción. No llamar aquí
+    // a leerCatalogoAmortizacion/maestros/contexto: una incidencia en centros,
+    // distribuciones o reglas no debe revertir la importación del catálogo.
+    etapa='verificación directa de documentos';
+    const claves=ds.map(d=>d.clave);
+    const guardadas=await q(`SELECT clave FROM amortizaciones_documentos
+      WHERE empresa_id=$1 AND clave = ANY($2::text[])`,[id,claves]);
+    const setGuardadas=new Set(guardadas.map((r:any)=>String(r.clave)));
+    const faltantes=claves.filter(k=>!setGuardadas.has(k));
+    if(faltantes.length)throw new Error('No se verificaron '+faltantes.length+' documentos: '+faltantes.slice(0,10).join(', '));
+    etapa='verificación directa de cuentas';
+    const cuentasGuardadas=await q(`SELECT cuenta FROM plan_cuentas
+      WHERE empresa_id=$1 AND cuenta = ANY($2::text[])`,[id,cuentas]);
+    const setCuentas=new Set(cuentasGuardadas.map((r:any)=>String(r.cuenta)));
+    const cuentasFaltantes=cuentas.filter(c=>!setCuentas.has(c));
+    if(cuentasFaltantes.length)throw new Error('Quedaron cuentas sin incorporar: '+cuentasFaltantes.join(', '));
+    const proveedoresGuardados=await q(`SELECT nit FROM terceros
+      WHERE empresa_id=$1 AND nit = ANY($2::text[])`,[id,[...proveedores.keys()]]);
+    return {total:ds.length,documentos:ds.map(d=>({clave:d.clave,nit:d.nit})),
+      proveedores:proveedoresGuardados.length,cuentas:cuentasGuardadas.length,
+      faltantes:[],cuentasFaltantes:[]};
+  }catch(e:any){
+    const detalle=e?.message||String(e);
+    throw new Error('No se pudo completar la importación del catálogo durante '+etapa+'. '+detalle);
+  }
 }
 export async function leerCatalogoAmortizacion(q:Q,id:number,a:Acceso){exigir(a);const ds=await docs(q,id);return resumen(ds,await maestros(q,id));}
 
-type Movimiento={asiento?:string;fecha:string;periodo:string;cuenta:string;fuente:string;nit:string;ref:string;debBs:number;creBs:number;debUsd:number;creUsd:number};
+type Movimiento={asiento?:string;cc?:string;fecha:string;periodo:string;cuenta:string;fuente:string;nit:string;ref:string;debBs:number;creBs:number;debUsd:number;creUsd:number};
 function moneda(h:string[],op:'D'|'C',usd:boolean){return h.findIndex(x=>(op==='D'?/DEBIT|DEBE|CARGO/:/CREDIT|HABER|ABONO/).test(x)&&(usd?/DOLAR|\bUSD\b|\bDIVISA\b|US\$/:/\bBS\b|\bVES\b|BOLIVAR|LOCAL/).test(x));}
-export function leerMayor(wb:ExcelJS.Workbook,per:string,desde:string,soloPrep=false){
+export function leerMayor(wb:ExcelJS.Workbook,per:string,desde:string,soloPrep=false,todasCuentas=false){
   const movs:Movimiento[]=[];let posteriores=0;const hojas:string[]=[];const cuentas=new Set<string>();
   for(const ws of wb.worksheets){
     const rows=filas(ws);const hi=rows.findIndex(r=>{const h=r.map(norm);return h.includes('FECHA')&&h.some(x=>x.includes('FUENTE'))&&h.some(x=>x==='NIT'||x==='N.I.T.');});
     if(hi<0)continue;
     const h=rows[hi].map(norm), ix=(s:string)=>h.findIndex(x=>x===s||x.startsWith(s+' '));
-    const c={fecha:ix('FECHA'),asiento:ix('ASIENTO'),fuente:ix('FUENTE'),nit:h.indexOf('NIT')>=0?h.indexOf('NIT'):h.indexOf('N.I.T.'),ref:ix('REFERENCIA'),cuenta:ix('CUENTA CONTABLE')>=0?ix('CUENTA CONTABLE'):h.indexOf('CUENTA'),db:moneda(h,'D',false),cb:moneda(h,'C',false),du:moneda(h,'D',true),cu:moneda(h,'C',true)};
+    const c={fecha:ix('FECHA'),asiento:ix('ASIENTO'),cc:ix('CENTRO DE COSTO')>=0?ix('CENTRO DE COSTO'):ix('CENTRO COSTO'),fuente:ix('FUENTE'),nit:h.indexOf('NIT')>=0?h.indexOf('NIT'):h.indexOf('N.I.T.'),ref:ix('REFERENCIA'),cuenta:ix('CUENTA CONTABLE')>=0?ix('CUENTA CONTABLE'):h.indexOf('CUENTA'),db:moneda(h,'D',false),cb:moneda(h,'C',false),du:moneda(h,'D',true),cu:moneda(h,'C',true)};
     const sheetAccount=[PREP,AMORT].find(a=>token(ws.name)===token(a));
     if(soloPrep&&c.asiento<0)throw new Error('El mayor semanal debe incluir la columna Asiento para evitar duplicar registros.');
     if([c.fecha,c.fuente,c.nit,c.ref,c.db,c.cb,c.du,c.cu].some(i=>i<0)||new Set([c.db,c.cb,c.du,c.cu]).size!==4||(c.cuenta<0&&!sheetAccount))throw new Error('Encabezados incompletos en '+ws.name+'. Se requiere la cuenta, fecha, fuente, NIT, referencia y las cuatro columnas Bs/USD.');
     hojas.push(ws.name);
     for(const r of rows.slice(hi+1)){
-      const ac=str(r[c.cuenta])||sheetAccount||'';if(![PREP,AMORT].includes(ac))continue;
+      const ac=str(r[c.cuenta])||sheetAccount||'';if(todasCuentas?!cuentaValida(ac):![PREP,AMORT].includes(ac))continue;
       const d=fecha(r[c.fecha]);if(!d)throw new Error('Fecha inválida en '+ws.name+' / '+str(r[c.fuente]));
       const p=periodo(d);if(p>per){posteriores++;continue;}if(p<desde)continue;
       cuentas.add(ac);
       const ctx=ws.name+' / '+str(r[c.fuente]);
-      movs.push({asiento:str(r[c.asiento]),fecha:d.toISOString().slice(0,10),periodo:p,cuenta:ac,fuente:str(r[c.fuente]),nit:nit(r[c.nit]),ref:str(r[c.ref]),debBs:monto(r[c.db],ctx),creBs:monto(r[c.cb],ctx),debUsd:monto(r[c.du],ctx),creUsd:monto(r[c.cu],ctx)});
+      movs.push({asiento:str(r[c.asiento]),...(todasCuentas?{cc:str(r[c.cc])}:{}),fecha:d.toISOString().slice(0,10),periodo:p,cuenta:ac,fuente:str(r[c.fuente]),nit:nit(r[c.nit]),ref:str(r[c.ref]),debBs:monto(r[c.db],ctx),creBs:monto(r[c.cb],ctx),debUsd:monto(r[c.du],ctx),creUsd:monto(r[c.cu],ctx)});
     }
   }
   if(!movs.length&&!soloPrep)throw new Error('No se encontraron movimientos de las cuentas '+PREP+' y '+AMORT+' en el ejercicio seleccionado.');
-  if(soloPrep&&movs.length&&!cuentas.has(PREP)&&!wb.worksheets.some(w=>token(w.name)===token(PREP)))throw new Error('Incluya la cuenta de anticipos 1.2.1.01.1.006, o un mayor vacío con encabezados si no hubo movimientos.');
+  if(!todasCuentas&&soloPrep&&movs.length&&!cuentas.has(PREP)&&!wb.worksheets.some(w=>token(w.name)===token(PREP)))throw new Error('Incluya la cuenta de anticipos 1.2.1.01.1.006, o un mayor vacío con encabezados si no hubo movimientos.');
   if(soloPrep&&!hojas.length)throw new Error('No hay una hoja de mayor válida.');
-  if(!soloPrep&&cuentas.size!==2)throw new Error('El mayor debe contener movimientos de ambas cuentas de prepagados y amortización. Revise el archivo.');
+  if(!todasCuentas&&!soloPrep&&cuentas.size!==2)throw new Error('El mayor debe contener movimientos de ambas cuentas de prepagados y amortización. Revise el archivo.');
   return {movs,posteriores,hojas};
 }
 function inicial(m:Movimiento,clave:string){return {clave,nit:m.nit,fuente:m.fuente,referencia:m.ref,fecha:m.fecha,movs:[] as Movimiento[],cruces:[] as Cruce[], nomina:undefined as ReturnType<typeof reglaNomina>|undefined, claveOriginal:undefined as string|undefined, incidenciaNomina:undefined as string|undefined};}
@@ -273,7 +367,7 @@ function autorizadoICT(g:Grupo){
     &&deb.some(v=>v.cuenta===PREP&&v.asiento==='CP00125197'&&v.nit==='J304778597'&&red(v.debBs)===3018977.50&&red(v.debUsd)===3537.17)
     &&deb.some(v=>v.cuenta===PREP&&v.asiento==='CG00003952'&&v.nit==='ND'&&red(v.debBs)===1509488.66&&red(v.debUsd)===1768.59);
 }
-function esperaMercadeo(g:Grupo,c?:Clasif){return g.clave==='CICOMP001414|J000033927'&&/OBSEQUIO.*HERRAGRO/.test(norm(g.referencia))&&c?.origenGuardado!==AUT_MERCADEO;}
+function esperaMercadeo(g:Grupo){return g.clave==='CICOMP001414|J000033927'&&/OBSEQUIO.*HERRAGRO/.test(norm(g.referencia));}
 function netoGrupo(g:Grupo){return {bs:g.movs.reduce((s,v)=>s+v.debBs-v.creBs,0),usd:g.movs.reduce((s,v)=>s+v.debUsd-v.creUsd,0)};}
 function igualImporte(a:{bs:number;usd:number},b:{bs:number;usd:number}){return Math.abs(a.bs+b.bs)<=0.015&&Math.abs(a.usd+b.usd)<=0.015&&(Math.abs(a.bs)>0.01||Math.abs(a.usd)>0.01);}
 function positivo(g:Grupo){const v=netoGrupo(g);return v.bs>=-0.01&&v.usd>=-0.01&&(v.bs>0.01||v.usd>0.01);}
@@ -315,6 +409,72 @@ function cruceGrupos(grupos:Grupo[],ds:Clasif[]){
   }
   return list();
 }
+// V61.3: control contable de traspasos común a todas las casas.
+const esTraspaso=(v:Movimiento)=>/\b(?:TRASP(?:ASO|ASAD[OA]S?)?|RECLASIF(?:ICACION|ICAD[OA]S?|ICAR)?)\b/.test(norm(v.ref));
+const claveAsientoTrasp=(v:unknown)=>norm(v).replace(/\b(CP|CG|AF)0+(?=\d)/g,'$1');
+const asientosReferidos=(ref:string)=>[...norm(ref).matchAll(/\b(?:CP|CG|AF)\s*\d+\b/g)].map(x=>claveAsientoTrasp(x[0].replace(/\s/g,'')));
+function cruzarTraspasos(grupos:Grupo[],protegidas:Set<string>){
+  const map=new Map(grupos.map(g=>[g.clave,g]));
+  const candidatas=grupos.filter(g=>g.nit!=='ND'&&!g.nomina&&!g.incidenciaNomina&&!protegidas.has(g.clave)&&g.movs.every(esTraspaso)&&g.movs.every(v=>v.debBs===0&&v.debUsd===0&&(v.creBs>0||v.creUsd>0)));
+  const opciones=new Map<Grupo,Grupo[]>();
+  for(const g of candidatas){
+    const cuenta=g.movs[0].cuenta;
+    if(!g.movs.every(v=>v.cuenta===cuenta&&asientosReferidos(v.ref).length))continue;
+    opciones.set(g,grupos.filter(t=>t!==g&&t.nit===g.nit&&!t.nomina&&!t.incidenciaNomina&&!t.movs.some(esTraspaso)&&t.movs.every(v=>v.cuenta===cuenta)&&positivo(t)&&igualImporte(netoGrupo(g),netoGrupo(t))&&g.movs.every(v=>t.movs.some(w=>w.cuenta===v.cuenta&&w.fecha<=v.fecha&&asientosReferidos(v.ref).includes(claveAsientoTrasp(w.asiento))&&(w.debBs>0||w.debUsd>0)))));
+  }
+  for(const [g,ts] of opciones){
+    if(ts.length!==1||[...opciones.values()].filter(xs=>xs.includes(ts[0])).length!==1)continue;
+    const t=ts[0],n=netoGrupo(g);
+    t.cruces.push({desde:g.clave,hacia:t.clave,regla:'Traspaso vinculado: NIT, asiento citado, cuenta y saldo exactos Bs/USD; movimientos intactos',bs:red(n.bs),usd:red(n.usd),asientos:[...new Set([...g.movs,...t.movs].map(v=>v.asiento||'').filter(Boolean))]});
+    t.movs.push(...g.movs);map.delete(g.clave);
+  }
+  return [...map.values()];
+}
+type EstadoTraspaso={estado:'CERRADO'|'INTERNO'|'PENDIENTE';motivo:string;asientos:string[]};
+function controlarTraspaso(g:Grupo):EstadoTraspaso|undefined{
+  const trs=g.movs.filter(esTraspaso);
+  if(!trs.length)return;
+  const n=netoGrupo(g),asientos=[...new Set([...g.movs.map(v=>v.asiento||''),...trs.flatMap(v=>asientosReferidos(v.ref))].filter(Boolean))];
+  const cuentasRef=(ref:string)=>norm(ref).match(/\b\d{3}\.\d{2}\.\d{4}\b|\b\d(?:\.\d){2}\.\d{2}\.\d\.\d{3}\b/g)||[];
+  const cuentasCitadas=[...new Set(trs.flatMap(v=>cuentasRef(v.ref)))];
+  const resumen='Asientos: '+asientos.join(', ')+(cuentasCitadas.length?' · Cuenta citada: '+cuentasCitadas.join(', '):'');
+  if(Math.abs(n.bs)<=.01&&Math.abs(n.usd)<=.01&&g.movs.some(v=>v.debBs>0||v.debUsd>0)&&g.movs.some(v=>v.creBs>0||v.creUsd>0))
+    return {estado:'CERRADO',motivo:'Traspaso conciliado: saldo neto cero en Bs. y USD dentro de las cuentas 121. '+resumen,asientos};
+  // Un traspaso interno NO cierra el saldo del documento. Verificar toda la
+  // contrapartida del asiento, misma fecha/documento/NIT, otra cuenta 121 y signos opuestos.
+  const internos=new Map<string,Movimiento[]>();
+  for(const v of trs){
+    const k=[v.fecha,v.asiento,v.cuenta].join('|'),a=internos.get(k)||[];a.push(v);internos.set(k,a);
+  }
+  const net=(vs:Movimiento[])=>({bs:vs.reduce((a,v)=>a+v.debBs-v.creBs,0),usd:vs.reduce((a,v)=>a+v.debUsd-v.creUsd,0)});
+  const esInterno=[...internos.values()].every(vs=>{
+    const v=vs[0],otra=v.cuenta===PREP?AMORT:PREP;
+    const cod=otra===PREP?'121011006':'121012006';
+    if(!v.asiento||!vs.every(w=>cuentasRef(w.ref).some(a=>token(a)===cod)))return false;
+    const contras=g.movs.filter(w=>w.asiento===v.asiento&&w.fecha===v.fecha&&w.cuenta===otra&&w.nit===v.nit);
+    const mismoAsiento=g.movs.filter(w=>w.asiento===v.asiento&&w.fecha===v.fecha);
+    const total=net(mismoAsiento);
+    return contras.length>0&&igualImporte(net(vs),net(contras))&&Math.abs(total.bs)<=.01&&Math.abs(total.usd)<=.01;
+  });
+  if(esInterno)return {estado:'INTERNO',motivo:'Traspaso interno verificado entre las cuentas 121; conserva el saldo para su clasificación normal. '+resumen,asientos};
+  return {estado:'PENDIENTE',motivo:'Traspaso pendiente de conciliación: saldo abierto en Bs. o USD. Verificar contrapartida y sentido contable; no amortizar. '+resumen,asientos};
+}
+// En las casas nuevas, separar por concepto original; conservar las claves de
+// catálogos anteriores. Los casos ambiguos quedan bloqueados, nunca se adivina comisión.
+function gruposCalculo(movs:Movimiento[],ds:Clasif[],m:Maestro,registros:RegistroAmort[]=[]):Grupo[]{
+  const grupos=agrupar(movs,ds);
+  const protegidas=new Set([...ds.map(d=>d.clave),...registros.map(r=>r.clave),...(m.reglas||[]).flatMap(r=>Object.keys(r.documentos)),...(PENDIENTES_AMORT[m.empresa]||[])]);
+  if(m.empresa==='FEBECA')return cruzarTraspasos(cruceGrupos(separarNomina(grupos),ds),protegidas);
+  const porClave=new Map(ds.map(d=>[d.clave,d]));
+  return cruzarTraspasos(grupos.flatMap(g=>{
+    if(porClave.has(g.clave)&&!porClave.get(g.clave)?.origenGuardado?.startsWith('REVISION CONTABILIDAD ASISTENTE')&&!ds.some(d=>d.clave.startsWith(g.clave+'|CTA:')))return [g];
+    const cargos=g.movs.filter(v=>v.cuenta===PREP&&(v.debBs>0||v.debUsd>0));
+    const clases=cargos.map(v=>reglaNomina(v.nit,v.ref));
+    const sospecha=cargos.some((v,i)=>clases[i]&&clases[i]?.tipo!=='GASTO'&&cargos.some((w,j)=>i!==j&&clases[j]?.cuenta===clases[i]?.cuenta&&v.asiento===w.asiento&&token(v.ref)===token(w.ref)&&(Math.abs(v.debBs-w.debBs)>.01||Math.abs(v.debUsd-w.debUsd)>.01)));
+    if(sospecha)return [{...g,incidenciaNomina:'Varias líneas de nómina con la misma referencia y distinto importe: confirmar si alguna es comisión; no se presume por el monto.'}];
+    return separarNomina([g]).map(p=>p.nomina?{...p,clave:g.clave+'|CTA:'+p.nomina.cuenta,claveOriginal:g.clave}:p);
+  }),protegidas);
+}
 const MESES_REF=['ENE','FEB','MAR','ABR','MAY','JUN','JUL','AGO','SEP','OCT','NOV','DIC'];
 function plazoReferencia(ref:string,fecha:string){
   const base=fecha.slice(0,7),[y,m]=base.split('-').map(Number),s=norm(ref);
@@ -327,6 +487,76 @@ function plazoReferencia(ref:string,fecha:string){
   const inicio=a.y+'-'+String(a.m).padStart(2,'0'),fin=b?b.y+'-'+String(b.m).padStart(2,'0'):inicio,meses=diffMonths(fin,inicio)+1;
   if(diffMonths(inicio,base)<-1||diffMonths(inicio,base)>12||meses<1||meses>120)return {inicio:addMonths(base,1),meses:0,motivo:'Período escrito inconsistente con fecha contable: confirmar inicio y plazo'};
   return {inicio,meses,motivo:''};
+}
+// Reglas aprobadas por casa. Las referencias ambiguas y las excepciones
+// históricas no se convierten por importe ni por coincidencia parcial.
+function validacionRegla(r:ReglaAmort,m:Maestro){
+  if(!r.activo)return 'Inactiva';
+  if(r.febecaModo==='mercadeo')return 'Monto manual por período';
+  if(!r.tipo)return 'Revisión manual';
+  if(SIN.has(r.tipo))return 'No amortiza';
+  const e:string[]=[];
+  if(!m.cuentas.has(r.cuenta)||!m.cuentas.has(r.contrapartida))e.push('Cuenta pendiente en plan');
+  if(!r.cc||!reparto(resolverCentro(r.cc,m).codigo,m)||r.tipo==='GASTO'&&r.cc===NEUTRO)e.push('Centro/perfil pendiente');
+  return e.join('; ')||'Configurada';
+}
+export async function guardarReglaAmortizacion(q:Q,id:number,a:Acceso,codigo:string,f:any){
+  exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
+  const m=await maestros(q,id),r=m.reglas?.find(x=>x.id===codigo);
+  if(!r)throw new Error('Regla no encontrada para esta casa.');
+  const cambios={activo:f.activo===true,cuenta:str(f.cuenta),cc:centro(f.cc),contrapartida:str(f.contrapartida),meses:Number(f.meses)};
+  if(r.febecaModo==='mercadeo'&&(!cambios.activo||cambios.cuenta!==r.cuenta||cambios.contrapartida!==r.contrapartida||cambios.meses!==0))throw new Error('Mercadeo conserva su cuenta y amortización manual.');
+  if(r.nomina&&(cambios.cuenta!==r.cuenta||cambios.contrapartida!==PREP||cambios.meses!==0&&cambios.meses!==1||r.tipo!=='GASTO'&&cambios.cc!==NEUTRO))throw new Error('La cuenta y el plazo de nómina/comisión se determinan por línea original.');
+  if(!r.tipo||SIN.has(r.tipo)){
+    if(cambios.cuenta!==r.cuenta||cambios.cc!==r.cc||cambios.contrapartida!==r.contrapartida||cambios.meses!==r.meses)throw new Error('La regla de no amortizar conserva su tratamiento. Edite la partida individual si corresponde.');
+  }else{
+    if(cambios.cuenta!==r.cuenta&&!m.cuentas.has(cambios.cuenta))throw new Error('Cuenta no registrada en el plan de esta casa.');
+    if(![PREP,AMORT].includes(cambios.contrapartida)||cambios.contrapartida!==r.contrapartida&&!m.cuentas.has(cambios.contrapartida))throw new Error('Contrapartida inválida.');
+    if(cambios.cc!==r.cc&&cambios.cc&&(!reparto(resolverCentro(cambios.cc,m).codigo,m)||r.tipo==='GASTO'&&cambios.cc===NEUTRO))throw new Error('Centro/perfil inválido o no configurado al 100%.');
+    if(!Number.isInteger(cambios.meses)||cambios.meses<0||cambios.meses>120)throw new Error('Plazo inválido (0 según documento; 1 a 120 meses fijo).');
+  }
+  const guardados=m.empresa==='FEBECA'?Object.fromEntries(Object.entries(cambios).filter(([k,v])=>r.febecaCampos?.includes(k)||v!==r[k as keyof ReglaAmort])):cambios;
+  await q('INSERT INTO amortizaciones_reglas(empresa_id,codigo,cambios,actualizado_por) VALUES($1,$2,$3::jsonb,$4) ON CONFLICT(empresa_id,codigo) DO UPDATE SET cambios=EXCLUDED.cambios,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()',[id,codigo,JSON.stringify(guardados),a.email]);
+  await bitacora(q,id,a.email,'REGLA AMORTIZACION',r.nombre+' · '+JSON.stringify(cambios));
+  return leerCatalogoAmortizacion(q,id,a);
+}
+function reglaAprobada(g:Grupo,m:Maestro,grupos?:Grupo[]):{clasif:Clasif;origen:string;motivo:string;nota?:string}|null{
+  if(!m.reglas?.length)return null;
+  const key=g.clave,base=g.claveOriginal||key;
+  const ejercicio=g.fecha>='2026-07-01'&&g.fecha<'2027-07-01';
+  if(ejercicio&&(PENDIENTES_AMORT[m.empresa]||[]).includes(key))return null;
+  const p=plazoReferencia(g.referencia,g.fecha),ref=norm(g.referencia);
+  const exact=ejercicio?m.reglas.filter(r=>Object.hasOwn(r.documentos,key)||Object.hasOwn(r.documentos,base)&&!r.nomina):[];
+  const recurrentes=m.reglas.filter(r=>r.recurrente&&(r.nomina?g.nomina?.cuenta===r.nomina:r.nits.includes(g.nit)&&r.terminos.every(t=>ref.includes(t))));
+  const candidatos=exact.length?exact:recurrentes;
+  if(candidatos.length!==1||!candidatos[0].activo)return null;
+  const r=candidatos[0],d=exact.length?(r.documentos[key]||r.documentos[base]):undefined,sin=SIN.has(r.tipo);
+  // El 0 en la configuración mantiene el plazo aprobado por documento; para
+  // nuevas referencias exige período inequívoco (nómina: siguiente mes si no indica).
+  const inicio=d?.inicio||p.inicio,meses=r.meses||d?.meses||(r.nomina&&p.motivo==='Sin plazo explícito'?1:p.meses);
+  const c:Clasif={clave:key,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,tipo:r.tipo,cuenta:r.cuenta,cc:r.cc,contrapartida:r.contrapartida,inicio,meses};
+  let motivo=d?.revision||'',nota='';
+  const net=netoGrupo(g);
+  if(sin){
+    if(r.id.includes('cruce')||r.id==='inprofuego'||r.id==='activo_fijo'){
+      const set=(grupos||[g]).filter(x=>Object.hasOwn(r.documentos,x.clave));
+      const completo=set.length===Object.keys(r.documentos).length;
+      const b=red(set.reduce((n,x)=>n+netoGrupo(x).bs,0)),u=red(set.reduce((n,x)=>n+netoGrupo(x).usd,0));
+      const porNit=[...new Set(set.map(x=>x.nit))].every(n=>{const a=set.filter(x=>x.nit===n);return Math.abs(red(a.reduce((s,x)=>s+netoGrupo(x).bs,0)))<=.01&&Math.abs(red(a.reduce((s,x)=>s+netoGrupo(x).usd,0)))<=.01;});
+      const conciliado=completo&&Math.abs(b)<=.01&&Math.abs(u)<=.01&&(r.id!=='activo_fijo'||porNit);
+      nota=conciliado?'Cruce aprobado: saldo conjunto conciliado en ambas monedas; movimientos intactos.':'Cruce aprobado: verificar saldo conjunto o documentos faltantes; sin amortizar.';
+    }else nota=motivo||'Tránsito / activo fijo: no amortizar.';
+    if(r.id==='activo_fijo_exceso')motivo=nota;
+    else motivo='';
+  }else if(!r.tipo){motivo=motivo||'Partida no amortizable sin revisar concepto';}
+  else {
+    if(!meses)motivo=motivo||p.motivo||'Confirmar plazo';
+    if(!r.cc||!reparto(resolverCentro(r.cc,m).codigo,m)||r.tipo==='GASTO'&&r.cc===NEUTRO)
+      motivo=[motivo,explicarCentro(r.cc,m)].filter(Boolean).join('; ');
+    if(c.contrapartida===PREP&&g.movs.some(v=>v.cuenta===AMORT&&(v.creBs>0||v.creUsd>0)))motivo=[motivo,'Créditos históricos en amortización: verificar contrapartida'].filter(Boolean).join('; ');
+    if(g.incidenciaNomina)motivo=g.incidenciaNomina;
+  }
+  return {clasif:c,origen:'Regla aprobada · '+r.nombre,motivo,nota};
 }
 function claseAuto(g:Grupo,ds:Clasif[],m:Maestro):{clasif:Clasif;origen:string;motivo:string}|null{
   const ref=norm(g.referencia), fecha=g.fecha, plazo=plazoReferencia(ref,fecha);
@@ -443,11 +673,12 @@ export function semanaAmortizacion(date:string){
 }
 type Semanal={semana:number;origen:string;alcance?:"ejercicio"|"mes";historialVerificado?:boolean;baseMayorVerificada?:boolean};
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
-type Partida=Clasif&{saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
+type ManualMercadeo={clave:string;bs:number;usd:number;cc:string;nota:string};
+type Partida=Clasif&{traspaso?:EstadoTraspaso;manualMercadeo?:boolean;autorizadoMercadeoBs?:number;autorizadoMercadeoUsd?:number;notaMercadeo?:string;saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
-export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[]},ds:Clasif[],m:Maestro){
+export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[];manuales?:ManualMercadeo[]},ds:Clasif[],m:Maestro){
   ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
-  const per=qdata.periodo,grupos=m.empresa==='FEBECA'?cruceGrupos(separarNomina(agrupar(qdata.movs,ds)),ds):agrupar(qdata.movs,ds),catalogo=new Map(ds.map(d=>[d.clave,d])),partidas:Partida[]=[],lineas:Linea[]=[];
+  const per=qdata.periodo,grupos=gruposCalculo(qdata.movs,ds,m,qdata.registros),catalogo=new Map(ds.map(d=>[d.clave,d])),partidas:Partida[]=[],lineas:Linea[]=[];
   // Las confirmaciones se aplican DESPUÉS de clasificar/cruzar los movimientos.
   // No se suman si la misma partida/asiento ya consta en el mayor.
   const perdidos:string[]=[], confirmacionesAgregadas:Movimiento[]=[];
@@ -467,7 +698,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   }
   for(const h of qdata.registros||[]){
     const g=grupos.find(x=>x.clave===h.clave);
-    const criterio=m.empresa==='FEBECA'?reglaNomina(h.nit,h.ref):null;
+    const criterio=reglaNomina(h.nit,h.ref);
     if(!g||(criterio&&g.nomina?.cuenta!==criterio.cuenta)){perdidos.push(h.clave);continue;}
     const existentes=g.movs.filter(v=>norm(v.asiento)===norm(h.asiento)&&v.cuenta===h.cuenta&&v.periodo===h.periodo);
     const b=red(existentes.reduce((sum,v)=>sum+v.creBs-v.debBs,0)),u=red(existentes.reduce((sum,v)=>sum+v.creUsd-v.debUsd,0));
@@ -479,12 +710,18 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   }
   if(perdidos.length)throw new Error('Faltan documentos del historial confirmado: '+[...new Set(perdidos)].join(', ')+'. Revise el auxiliar de apertura o mayor.');
   for(const g of grupos){
+    const traspaso=controlarTraspaso(g);
+    if(traspaso&&traspaso.estado!=='PENDIENTE'&&!g.cruces.some(c=>c.regla.startsWith('Traspaso vinculado:'))){
+      const tm=g.movs.filter(esTraspaso);
+      g.cruces.push({desde:g.clave,hacia:g.clave,regla:traspaso.motivo,bs:red(tm.reduce((a,v)=>a+v.debBs-v.creBs,0)),usd:red(tm.reduce((a,v)=>a+v.debUsd-v.creUsd,0)),asientos:traspaso.asientos});
+    }
     const guardada=catalogo.get(g.clave);
     const anterior=catalogo.get(g.claveOriginal||g.clave);
-    const r=g.nomina;
+    const r=m.empresa==='FEBECA'?g.nomina:undefined;
     const compatible=r?[guardada,anterior].find(x=>x?.cuenta===r.cuenta&&x.contrapartida===PREP):undefined;
     const c=r?undefined:guardada;
-    const espera=m.empresa==='FEBECA'&&esperaMercadeo(g,c);
+    const espera=m.empresa==='FEBECA'&&esperaMercadeo(g);
+    const manual=espera?qdata.manuales?.find(x=>x.clave===g.clave):undefined;
     const ict=m.empresa==='FEBECA'&&c?.tipo==='ACTIVO FIJO'&&autorizadoICT(g);
     if(ict)g.cruces[0].regla+=' · '+AUT_ICT;
     const auto=r?(()=>{
@@ -494,13 +731,21 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
       const cc=r.tipo==='GASTO'?(compatible?.cc&&compatible.cc!==NEUTRO?compatible.cc:ccs.length===1?ccs[0]:''):NEUTRO;
       const inicio=compatible?.inicio||plazo.inicio,meses=compatible?.meses||(plazo.meses|| (plazo.motivo==='Sin plazo explícito'?1:0));
       return {clasif:{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||compatible?.proveedor||'',referencia:g.referencia,...r,cc,contrapartida:PREP,inicio,meses},origen:'Regla Contabilidad CESTATICKET',motivo:meses?'':plazo.motivo};
-    })():!c&&m.empresa==='FEBECA'&&!espera&&!g.incidenciaNomina?claseAuto(g,ds,m):null;const clasificado=!!c||!!auto||espera;
-    const original:Clasif=espera?{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||c?.proveedor||'',referencia:g.referencia,tipo:'GASTO',cuenta:HERRAGRO,cc:'',contrapartida:AMORT,inicio:'',meses:0}:c||auto?.clasif||{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,tipo:'',cuenta:'',cc:'',contrapartida:'',inicio:addMonths(g.fecha.slice(0,7),1),meses:0};
+    })():!c&&m.empresa==='FEBECA'&&!espera&&!g.incidenciaNomina?claseAuto(g,ds,m):!c&&m.empresa!=='FEBECA'?reglaAprobada(g,m,grupos):null;const clasificado=!!c||!!auto||espera;
+    let original:Clasif=espera?{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||c?.proveedor||'',referencia:g.referencia,tipo:'GASTO',cuenta:HERRAGRO,cc:manual?.cc||m.reglas?.find(x=>x.febecaModo==='mercadeo')?.cc||c?.cc||'',contrapartida:AMORT,inicio:'',meses:0}:c||auto?.clasif||{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,tipo:'',cuenta:'',cc:'',contrapartida:'',inicio:addMonths(g.fecha.slice(0,7),1),meses:0};
+    const rf=!espera&&clasificado?reglaFebecaPara(g,original,c,auto,m):undefined;
+    const campos=rf?.febecaCampos||[];
+    if(rf&&rf.activo&&campos.length){
+      original={...original,...Object.fromEntries(['cuenta','cc','contrapartida'].filter(k=>campos.includes(k)).map(k=>[k,rf[k as keyof ReglaAmort]])),meses:campos.includes('meses')&&rf.meses>0?rf.meses:original.meses};
+    }
     const enlace=resolverCentro(original.cc,m),clasif={...original,cc:enlace.codigo};
     const viaPrep=clasif.contrapartida===PREP && !SIN.has(clasif.tipo);
+    // Las dos caras verificadas de un traspaso interno no son cargos
+    // nuevos ni cuotas registradas. Excluirlas de la base teórica, no del mayor.
+    const paresInternos=new Set(traspaso?.estado==='INTERNO'?g.movs.filter(esTraspaso).map(v=>v.fecha+'|'+v.asiento):[]);
     const valores=(mon:'Bs'|'Usd')=>{
       let cargos=0,ajustes=0,prev=0,mes=0;
-      for(const v of g.movs){const deb=v['deb'+mon as 'debBs'|'debUsd'],cre=v['cre'+mon as 'creBs'|'creUsd'];
+      for(const v of g.movs){if(paresInternos.has(v.fecha+'|'+v.asiento))continue;const deb=v['deb'+mon as 'debBs'|'debUsd'],cre=v['cre'+mon as 'creBs'|'creUsd'];
         if(v.cuenta===PREP){cargos+=deb;if(!viaPrep)ajustes+=cre;}
         if(viaPrep?v.cuenta===PREP:v.cuenta===AMORT){
           const ab=viaPrep?cre:cre-deb;if(v.periodo<per)prev+=ab;else if(v.periodo===per)mes+=ab;
@@ -510,11 +755,15 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     };
     const bs=valores('Bs'),usd=valores('Usd');
     const errs=espera?[]:clasificado?validar(clasif):['Clasificación pendiente'];
+    if(rf&&campos.includes('contrapartida')&&rf.febecaBase?.contrapartida!==clasif.contrapartida&&g.movs.some(v=>v.cuenta===rf.febecaBase?.contrapartida&&(v.creBs>0||v.creUsd>0)))errs.push('Contrapartida histórica con créditos registrados: revisar la reclasificación.');
     if(qdata.registros?.some(h=>h.clave===g.clave&&h.cuenta!==clasif.contrapartida))errs.push('La contrapartida cambió después de registrar un asiento; revise el historial antes de continuar.');
-    if(auto?.motivo)errs.push(auto.motivo);
+    if(rf&&!rf.activo)errs.push('Regla FEBECA inactiva: '+rf.nombre);
+    if(auto?.motivo&&!(rf?.activo&&campos.includes('meses')&&rf.meses>0&&auto.clasif.meses===0))errs.push(auto.motivo);
+    if(m.empresa!=='FEBECA'&&g.nomina&&clasificado&&(clasif.cuenta!==g.nomina.cuenta||clasif.tipo!==g.nomina.tipo||clasif.meses!==1))errs.push('Nómina/comisión incompatible con referencia original');
     if(g.incidenciaNomina)errs.push(g.incidenciaNomina);
-    if(m.empresa==='FEBECA'&&!r&&['7.1.3.22.1.002','7.1.3.22.1.003'].includes(clasif.cuenta)&&(g.nit==='J003274445'||g.movs.some(v=>/^CESTATICKET\b/.test(norm(v.ref))))&&!g.movs.some(v=>v.cuenta===PREP&&(v.debBs>0||v.debUsd>0)&&/\bCOMISION(?:ES)?\b/.test(norm(v.ref))))errs.push('La referencia original del cargo no identifica comisión: revisar antes de contabilizar');
-    const noAmort=espera||clasificado&&SIN.has(clasif.tipo);
+    if(!r&&['7.1.3.22.1.002','7.1.3.22.1.003'].includes(clasif.cuenta)&&(g.nit==='J003274445'||g.movs.some(v=>/^CESTATICKET\b/.test(norm(v.ref))))&&!g.movs.some(v=>v.cuenta===PREP&&(v.debBs>0||v.debUsd>0)&&/\bCOMISION(?:ES)?\b/.test(norm(v.ref))))errs.push('La referencia original del cargo no identifica comisión: revisar antes de contabilizar');
+    if(traspaso?.estado==='PENDIENTE')errs.push(traspaso.motivo);
+    const noAmort=traspaso?.estado==='CERRADO'||espera||clasificado&&SIN.has(clasif.tipo)||!!(auto?.origen.startsWith('Regla aprobada')&&!clasif.tipo&&Math.abs(netoGrupo(g).bs)<=.01&&Math.abs(netoGrupo(g).usd)<=.01);
     // Fecha de origen = primer cargo real del documento en prepagados, no
     // el mes de la referencia ni la fecha de un abono. Nómina y pagos directos
     // contra PREP mantienen su tratamiento contable previamente aprobado.
@@ -546,19 +795,28 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     };
     if(clasificado&&!noAmort&&(saldoBs < -0.01||saldoUsd < -0.01))errs.push('Saldo negativo: revisar cruce o saldo inicial');
     let propuestoBs=cuota(bs),propuestoUsd=cuota(usd);
+    if(espera&&manual){
+      propuestoBs=red(Math.max(0,manual.bs-bs.mes));propuestoUsd=red(Math.max(0,manual.usd-usd.mes));
+      if(bs.mes<-.01||usd.mes<-.01)errs.push('Hay un reverso neto de Mercadeo en el mes: revise el histórico.');
+      if(!qdata.semanal)errs.push('Use el control semanal para amortizar Mercadeo.');
+      if((propuestoBs>saldoBs+.001&&propuestoBs>0)||(propuestoUsd>saldoUsd+.001&&propuestoUsd>0))errs.push('Monto autorizado supera el saldo disponible; ajuste Mercadeo.');
+      if((propuestoBs||propuestoUsd)&&(!distribución||distribución.some(d=>d.cc===NEUTRO)||!m.cuentas.has(HERRAGRO)||!m.cuentas.has(AMORT)))errs.push('Configure cuenta y distribución de Mercadeo antes de registrar.');
+    }
     if(!qdata.semanal&&((propuestoBs&&Math.abs(usd.mes)>0.01)||(propuestoUsd&&Math.abs(bs.mes)>0.01)))errs.push('Amortización contabilizada en una sola moneda: revisar antes de proponer otra línea');
     if((propuestoBs||propuestoUsd)&&!distribución)errs.push(enlace.motivo||explicarCentro(clasif.cc,m));
     const sinSaldo=Math.abs(saldoBs)<=0.01&&Math.abs(saldoUsd)<=0.01;
     // Documentos nuevos sin saldo no necesitan asiento, pero permanecen visibles para revisión.
-    const pendiente=!espera&&errs.length>0&&(!sinSaldo||clasificado&&!noAmort);
-    if(errs.length){propuestoBs=0;propuestoUsd=0;}
-    const estado=espera?'ESPERA MERCADEO':pendiente?'REVISAR':noAmort?'NO AMORTIZA':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
+    const netoReal=netoGrupo(g);
+    const cerradaRegla=!!auto?.origen.startsWith('Regla aprobada')&&Math.abs(netoReal.bs)<=.01&&Math.abs(netoReal.usd)<=.01;
+    const pendiente=traspaso?.estado==='PENDIENTE'?true:traspaso?.estado==='CERRADO'?false:espera?!!manual&&errs.length>0:!cerradaRegla&&errs.length>0&&(!sinSaldo||clasificado&&!noAmort);
+    if(errs.length||cerradaRegla||traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'){propuestoBs=0;propuestoUsd=0;}
+    const enEspera=espera&&traspaso?.estado!=='CERRADO'&&!pendiente&&!sinSaldo&&!propuestoBs&&!propuestoUsd;
+    const estado=traspaso?.estado==='CERRADO'?'TRASPASO CONCILIADO':traspaso?.estado==='PENDIENTE'?'REVISAR TRASPASO':espera?(pendiente?'REVISAR MERCADEO':propuestoBs||propuestoUsd?'MANUAL MERCADEO':sinSaldo?'AMORTIZADO':'ESPERA MERCADEO'):pendiente?'REVISAR':noAmort?'NO AMORTIZA':cerradaRegla?'AMORTIZADO':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
     // El saldo contable viene de los movimientos, no de la cuota teórica ni
     // de componentes redondeados a centavos. Las propuestas son una proyección.
-    const netoReal=netoGrupo(g);
     const prevReal=netoGrupo({...g,movs:g.movs.filter(v=>v.periodo<per)});
     const movMes=g.movs.filter(v=>v.periodo===per);
-    const p:Partida={...clasif,saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:espera?'Esperando respuesta de Mercadeo: no amortizar hasta contar con autorización':errs.join('; '),clasificado,pendiente,esperaMercadeo:espera,origen:espera?'Regla Contabilidad · espera Mercadeo':c?'Catálogo aprobado':auto?.origen||'Sin clasificación',cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
+    const p:Partida={...clasif,traspaso,...(espera?{manualMercadeo:true,autorizadoMercadeoBs:manual?.bs??Math.max(0,bs.mes),autorizadoMercadeoUsd:manual?.usd??Math.max(0,usd.mes),notaMercadeo:manual?.nota||''}:{}),saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'?traspaso.motivo:espera?(errs.join('; ')||(propuestoBs||propuestoUsd?'Monto manual autorizado; solo diferencia pendiente'+(manual?.nota?' · '+manual.nota:''):sinSaldo?'Sin saldo disponible':'Sin diferencia autorizada; esperar ventas de Mercadeo')):[errs.join('; ')||('nota' in (auto||{})?(auto as {nota?:string}).nota||'':''),traspaso?.motivo].filter(Boolean).join('; '),clasificado,pendiente,esperaMercadeo:enEspera,origen:espera?'Regla Contabilidad · Mercadeo manual':rf&&campos.length?'Regla FEBECA · '+rf.nombre:c?'Catálogo aprobado':auto?.origen||(traspaso?'Control de traspasos':'Sin clasificación'),cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
     partidas.push(p);
     if((propuestoBs||propuestoUsd)&&distribución){
       const b=distribuir(propuestoBs,distribución),u=distribuir(propuestoUsd,distribución),base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)};
@@ -585,7 +843,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
   if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
-  return {reglaInicioVersion:6003,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  return {reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
@@ -620,10 +878,11 @@ async function registrosSemana(q:Q,id:number,per:string,desde:string,corte:strin
   return (await q("SELECT datos FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND periodo<=$2 AND periodo>=$3 AND fecha<=$4::date ORDER BY id",[id,per,desde,corte])).flatMap(r=>r.datos.registros||[]);
 }
 async function calcularGuardado(q:Q,id:number,entrada:Entrada,ds:Clasif[],m:Maestro){
-  return calcularAmortizacion({...entrada,registros:entrada.semanal?await registrosSemana(q,id,entrada.periodo,entrada.desde,entrada.fecha):undefined},ds,m);
+  const manuales:ManualMercadeo[]=m.empresa==='FEBECA'?(await q('SELECT clave,bs,usd,cc,nota FROM amortizaciones_mercadeo WHERE empresa_id=$1 AND periodo=$2',[id,entrada.periodo])).map(x=>({...x,bs:Number(x.bs),usd:Number(x.usd)})):[];
+  return calcularAmortizacion({...entrada,manuales,registros:entrada.semanal?await registrosSemana(q,id,entrada.periodo,entrada.desde,entrada.fecha):undefined},ds,m);
 }
 async function estadoEnvios(q:Q,id:number,per:string){
-  return q(`SELECT e.id,e.periodo,e.fecha::text,e.asiento,e.semana,e.estado,e.creado_por,e.confirmado_por,e.confirmado_en,e.correo_id,c.enviado_en,c.error AS correo_error,e.datos->'totals' AS totals FROM amortizaciones_envios e LEFT JOIN correos_salida c ON c.id=e.correo_id WHERE e.empresa_id=$1 AND (e.periodo=$2 OR e.estado='GENERADO') ORDER BY e.id DESC`,[id,per]);
+  return q(`SELECT e.id,e.periodo,e.fecha::text,e.asiento,e.semana,e.estado,e.creado_por,e.confirmado_por,e.confirmado_en,e.correo_id,c.enviado_en,c.error AS correo_error,e.datos->'totals' AS totals,e.datos->>'modo' AS modo FROM amortizaciones_envios e LEFT JOIN correos_salida c ON c.id=e.correo_id WHERE e.empresa_id=$1 AND (e.periodo=$2 OR e.estado='GENERADO') ORDER BY e.id DESC`,[id,per]);
 }
 async function sinAbierto(q:Q,id:number){const [r]=await q("SELECT asiento FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='GENERADO'",[id]);if(r)throw new Error('Confirme en SFL o anule el cargador pendiente '+r.asiento+' antes de calcular otro.');}
 export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
@@ -702,17 +961,17 @@ export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string){
 export async function leerProcesoAmortizacion(q:Q,id:number,a:Acceso,per:string){exigir(a);const d=await proceso(q,id,per);return [5917,6000].includes(d?.version)?{...d.result,envios:await estadoEnvios(q,id,per)}:null;}
 export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,per:string,filas:any[]){
   exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);const d=await proceso(q,id,per);if(![5917,6000].includes(d?.version))throw new Error('Procese el mayor nuevamente con esta versión.');
-  if(d.result.reglaInicioVersion!==6003)throw new Error('Recalcule el período antes de editar la clasificación con la nueva regla de inicio.');
+  if(d.result.reglaInicioVersion!==6003||d.result.versionTraspasos!==613)throw new Error('Recalcule el período antes de editar la clasificación con las reglas vigentes.');
   const m=await maestros(q,id), ds=await docs(q,id), prev=new Map<string,Clasif>(ds.map(x=>[x.clave,x])), actuales=new Map<string,Partida>(d.result.partidas.map((p:Partida)=>[p.clave,p]));
   if(!Array.isArray(filas)||!filas.length)throw new Error('Seleccione una clasificación para guardar.');
   const cambios:Clasif[]=[];
   for(const f of filas){const p=actuales.get(str(f.clave));if(!p)throw new Error('Documento ajeno a este período.');
+    if(p.traspaso?.estado==='PENDIENTE'||p.traspaso?.estado==='CERRADO')throw new Error('Traspaso: revise el mayor y recalcule; no se resuelve cambiando una cuenta de gasto.');
     const firma=firmaCargo(p.cruces||[]);if(firma&&!p.cruces.some(c=>c.regla.includes(AUT_ICT))&&prev.get(p.clave)?.origenGuardado!==firma&&f.confirmarCruce!==true)throw new Error('Confirme expresamente los cargos vinculados antes de guardar.');
-    const merc=p.esperaMercadeo||prev.get(p.clave)?.origenGuardado===AUT_MERCADEO;
-    if(p.esperaMercadeo&&f.confirmarMercadeo!==true)throw new Error('Confirme expresamente la respuesta de Mercadeo antes de amortizar.');
-    const c:Clasif={origenGuardado:merc?AUT_MERCADEO:p.cruces.some(c=>c.regla.includes(AUT_ICT))?'REVISION CONTABILIDAD':firma||'REVISION CONTABILIDAD',clave:p.clave,nit:p.nit,proveedor:m.terceros.get(p.nit)||p.proveedor,referencia:p.referencia,tipo:norm(f.tipo),cuenta:str(f.cuenta),cc:str(f.cc),contrapartida:str(f.contrapartida),inicio:str(f.inicio),meses:Number(f.meses)};
-    const regla=m.empresa==='FEBECA'?reglaNomina(p.nit,p.referencia):null;
-    if(regla&&(c.cuenta!==regla.cuenta||c.tipo!==regla.tipo||c.contrapartida!==PREP))throw new Error('Respete la clasificación de nómina y comisión según la referencia original.');
+    if(m.empresa==='FEBECA'&&(p.manualMercadeo||p.esperaMercadeo||prev.get(p.clave)?.origenGuardado===AUT_MERCADEO))throw new Error('Mercadeo: utilice Monto manual, no un plazo fijo.');
+    const c:Clasif={origenGuardado:p.cruces.some(c=>c.regla.includes(AUT_ICT))?'REVISION CONTABILIDAD':firma||'REVISION CONTABILIDAD',clave:p.clave,nit:p.nit,proveedor:m.terceros.get(p.nit)||p.proveedor,referencia:p.referencia,tipo:norm(f.tipo),cuenta:str(f.cuenta),cc:str(f.cc),contrapartida:str(f.contrapartida),inicio:str(f.inicio),meses:Number(f.meses)};
+    const regla=reglaNomina(p.nit,p.referencia);
+    if(regla&&(c.cuenta!==regla.cuenta||c.tipo!==regla.tipo||c.contrapartida!==PREP||c.meses!==1))throw new Error('Respete la clasificación de nómina y comisión según la referencia original.');
     if(p.revisionInicio&&c.tipo==='GASTO'&&c.contrapartida===AMORT){
       if(f.confirmarPlazo!==true)throw new Error('Confirme expresamente el inicio y los meses de amortización.');
       if(!p.mesOrigen||c.inicio<=p.mesOrigen)throw new Error('El inicio de amortización debe ser posterior al mes del cargo original '+p.mesOrigen+'.');
@@ -720,13 +979,37 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
     // Evitar introducir un inicio anticipado al editar también otras partidas.
     if(c.tipo==='GASTO'&&c.contrapartida===AMORT&&p.mesOrigen&&c.inicio<=p.mesOrigen&&c.inicio!==p.inicio)throw new Error('El inicio debe ser posterior al mes del cargo original.');
     const errors=validar(c);if(!m.cuentas.has(c.cuenta)||!m.cuentas.has(c.contrapartida))errors.push('Cuenta no registrada');if(!SIN.has(c.tipo)&&!reparto(c.cc,m))errors.push(explicarCentro(c.cc,m));
-    if(m.empresa==='FEBECA'&&(c.cuenta===COMBUSTIBLE||merc)&&reparto(c.cc,m)?.some(d=>d.cc===NEUTRO))errors.push('Indique un centro o distribución no neutra autorizada');
-    if(merc&&(c.cuenta!==HERRAGRO||c.tipo!=='GASTO'||c.contrapartida!==AMORT))errors.push('Respete la clasificación de gasto HERRAGRO autorizada');
+    if(m.empresa!=='FEBECA'&&c.tipo==='GASTO'&&c.cc===NEUTRO)errors.push('Seleccione centro o distribución de gasto no neutra');
+    if(m.empresa==='FEBECA'&&c.cuenta===COMBUSTIBLE&&reparto(c.cc,m)?.some(d=>d.cc===NEUTRO))errors.push('Indique un centro o distribución no neutra autorizada');
     if(p.cruces.some(c=>c.regla.includes(AUT_ICT))&&c.tipo!=='ACTIVO FIJO')errors.push('Los dos cargos I.C.T. fueron confirmados como activo fijo');
     if(errors.length)throw new Error(c.clave+': '+errors.join('; '));cambios.push(c);prev.set(c.clave,c);
   }
   for(const c of cambios)await guardarDocs(q,id,a,[c],c.origenGuardado!);
   const result=await calcularGuardado(q,id,d.entrada,[...prev.values()],m);await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
+}
+// Monto ACUMULADO del mes, no una nueva cuota. Las confirmaciones no se editan.
+export async function guardarMercadeoManual(q:Q,id:number,a:Acceso,per:string,f:any){
+  exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
+  const d=await proceso(q,id,per),m=await maestros(q,id);
+  if(m.empresa!=='FEBECA'||!d?.entrada?.semanal)throw new Error('Prepare el período semanal de FEBECA.');
+  const [post]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,d.entrada.fecha]);if(post)throw new Error('Existen asientos confirmados posteriores al corte.');
+  const ds=await docs(q,id),r=await calcularGuardado(q,id,d.entrada,ds,m),p=r.partidas.find(x=>x.clave===str(f.clave)&&x.manualMercadeo);
+  if(!p)throw new Error('Partida de Mercadeo no encontrada.');
+  if(p.traspaso&&p.traspaso.estado!=='INTERNO')throw new Error('Revise el traspaso antes de autorizar Mercadeo.');
+  const importe=(v:unknown)=>{if(v===null||v===undefined||str(v)===''||!/^\d+(?:\.\d{1,2})?$/.test(str(v))||!Number.isSafeInteger(Math.round(Number(v)*100)))throw new Error('Indique ambos montos positivos o cero, con hasta dos decimales.');return Number(v);};
+  const bs=importe(f.bs),usd=importe(f.usd),cc=resolverCentro(centro(f.cc),m).codigo,nota=str(f.nota);
+  if(p.amortizadoMesBs<-.01||p.amortizadoMesUsd<-.01)throw new Error('Hay un reverso neto de Mercadeo en el mes: revise el histórico.');
+  if(bs<Math.max(0,p.amortizadoMesBs)||usd<Math.max(0,p.amortizadoMesUsd))throw new Error('El monto acumulado no puede ser menor a lo ya contabilizado.');
+  const maxBs=red(p.amortizadoMesBs+p.saldoContableBs),maxUsd=red(p.amortizadoMesUsd+p.saldoContableUsd);
+  if(bs>maxBs||usd>maxUsd)throw new Error('El monto autorizado supera el saldo disponible del documento.');
+  const diferencia=bs>p.amortizadoMesBs||usd>p.amortizadoMesUsd;
+  const dist=reparto(cc,m);
+  if(diferencia&&(!dist||dist.some(x=>x.cc===NEUTRO)))throw new Error('Seleccione un centro o perfil válido y no neutro.');
+  if(diferencia&&!nota)throw new Error('Indique el soporte de Mercadeo o las unidades vendidas.');
+  if(nota.length>2000)throw new Error('La observación admite hasta 2000 caracteres.');
+  await q('INSERT INTO amortizaciones_mercadeo(empresa_id,periodo,clave,bs,usd,cc,nota,actualizado_por) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(empresa_id,periodo,clave) DO UPDATE SET bs=EXCLUDED.bs,usd=EXCLUDED.usd,cc=EXCLUDED.cc,nota=EXCLUDED.nota,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()',[id,per,p.clave,bs,usd,cc,nota,a.email]);
+  await bitacora(q,id,a.email,'MONTO MANUAL MERCADEO',per+' · '+p.clave+' · Bs. '+bs+' / USD '+usd+' · '+cc+' · '+nota);
+  const result=await calcularGuardado(q,id,d.entrada,ds,m);await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 export async function leerHistorialAmortizacion(q:Q,id:number,a:Acceso){exigir(a);return q('SELECT periodo,actualizado_por,actualizado_en,datos->>\'version\' AS version FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[id]);}
 // V60.4: las hojas de trabajo separan monedas y distinguen lo registrado de la propuesta.
@@ -798,6 +1081,7 @@ function crearVistasAuxiliar(wb:ExcelJS.Workbook,r:ReturnType<typeof calcularAmo
 export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:string,soloAuxiliar=false){
   exigir(a);const d=await proceso(q,id,per);if(![5917,6000].includes(d?.version))throw new Error('Procese nuevamente el período.');
   const result:ReturnType<typeof calcularAmortizacion>=soloAuxiliar?d.result:await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));
+  if(d.result.versionMercadeo!==612||d.result.versionTraspasos!==613)throw new Error('Abra el período y pulse Recalcular para actualizar las reglas y los controles de traspasos y Mercadeo.');
   if(d.result.reglaInicioVersion!==6003)throw new Error('Abra el período y pulse Recalcular para aplicar la regla de inicio y actualizar el auxiliar.');
   if(!soloAuxiliar){
     if(result.cuadre.diferenciaBs||result.cuadre.diferenciaUsd)throw new Error('El saldo no coincide con la base contable.');
@@ -837,6 +1121,11 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
   for(let i=2;i<=11;i++)cj.getColumn(i).numFmt='#,##0.0000';
   for(let i=2;i<=11;i++)cj.getRow(4).getCell(i).numFmt='#,##0.00';
   if(result.cruces.length){const sh=wb.addWorksheet('Cruces');sh.addRow(['ORIGEN','DESTINO','REGLA','NETO BS','NETO USD','ASIENTOS']);result.cruces.forEach(c=>sh.addRow([c.desde,c.hacia,c.regla,c.bs,c.usd,c.asientos.join(', ')]));sh.getColumn(4).numFmt='#,##0.00';sh.getColumn(5).numFmt='#,##0.00';}
+  const traspasos=result.partidas.filter(p=>p.traspaso);
+  if(traspasos.length){const sh=wb.addWorksheet('Traspasos');sh.addRow(['DOCUMENTO / NIT','PROVEEDOR','REFERENCIA ORIGINAL','ESTADO','SALDO BS','SALDO USD','ASIENTOS','VALIDACIÓN']);
+    for(const p of traspasos)sh.addRow([p.clave,p.proveedor,p.referencia,p.traspaso!.estado,p.saldoContableBs,p.saldoContableUsd,p.traspaso!.asientos.join(', '),p.traspaso!.motivo]);
+    sh.getColumn(5).numFmt='#,##0.00';sh.getColumn(6).numFmt='#,##0.00';sh.autoFilter={from:{row:1,column:1},to:{row:sh.rowCount,column:8}};
+  }
   if(result.semanal?.alcance){
     // Plan mensual informativo, recalculado con los cargos/ajustes conocidos al
     // corte. No supone que las cuotas históricas hayan sido registradas.
@@ -844,7 +1133,7 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
     const plan=wb.addWorksheet('Plan del ejercicio');plan.addRow(['CLAVE','NIT','REFERENCIA','CUENTA DESTINO','INICIO','MESES','ESTADO',...meses.flatMap(m=>[m+' PLAN BS',m+' PLAN USD'])]);
     for(const p of result.partidas){
       const valor=(m:string,neto:number)=>{
-        if(!p.clasificado||p.pendiente||p.esperaMercadeo||SIN.has(p.tipo)||!p.meses||neto<=0)return null;
+        if(!p.clasificado||p.pendiente||p.esperaMercadeo||p.traspaso?.estado==='CERRADO'||SIN.has(p.tipo)||!p.meses||neto<=0)return null;
         const acum=(d:string)=>red(neto*Math.min(p.meses,Math.max(0,diffMonths(d,p.inicio)+1))/p.meses);
         return red(acum(m)-acum(addMonths(m,-1)));
       };
@@ -858,26 +1147,29 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
 }
 
 // El cargador semanal es una fotografía inmutable. Descargarlo otra vez no crea un asiento.
-export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:string){
+export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:string,modo='todos'){
   exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
+  if(!['todos','mercadeo'].includes(modo))throw new Error('Modo inválido.');
   const d=await proceso(q,id,per);
   if(!d?.entrada?.semanal)throw new Error('Prepare el período semanal.');
-  if(d.result.reglaInicioVersion!==6003)throw new Error('Recalcule el período con la nueva regla de inicio antes de generar el cargador.');
+  if(d.result.reglaInicioVersion!==6003||d.result.versionMercadeo!==612||d.result.versionTraspasos!==613)throw new Error('Recalcule el período con las reglas vigentes antes de generar el cargador.');
   const r=await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));
   const [posterior]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,r.fecha]);if(posterior)throw new Error('No genere asientos anteriores a la última confirmación.');
   if(r.semanal?.historialVerificado===false)throw new Error('Historial de amortización pendiente de verificar. Revise los registros externos antes de emitir el cargador.');
   if(r.cuadre.diferenciaBs||r.cuadre.diferenciaUsd)throw new Error('El saldo no coincide con la base contable.');
-  if(r.pendientes||!r.lineas.length||!r.asiento)throw new Error('Resuelva las incidencias, indique el asiento y verifique que exista diferencia para registrar.');
+  const pp=modo==='mercadeo'?r.partidas.filter(p=>p.manualMercadeo):r.partidas;
+  const claves=new Set(pp.map(p=>p.clave)),lineas=r.lineas.filter(l=>claves.has(l.clave));
+  if(pp.some(p=>p.pendiente)||!lineas.length||!r.asiento)throw new Error('Resuelva las incidencias, indique el asiento y verifique que exista diferencia para registrar.');
   if(!/^CG[0-9]+$/i.test(r.asiento))throw new Error('Indique un número de asiento CG válido.');
   const firma=(ls:Linea[])=>JSON.stringify(ls.map(l=>[l.clave,l.cuenta,l.cc,l.nit,l.fuente,l.referencia,l.debeBs,l.debeUsd,l.haberBs,l.haberUsd]));
-  if(firma(r.lineas)!==firma(d.result.lineas))throw new Error('Recalcule y revise los importes antes de generar.');
-  for(const mon of ['Bs','Usd'] as const)if(red(r.lineas.reduce((s,l)=>s+l['debe'+mon as 'debeBs'|'debeUsd']-l['haber'+mon as 'haberBs'|'haberUsd'],0)))throw new Error('El asiento no cuadra en '+mon);
+  if(firma(lineas)!==firma((d.result.lineas as Linea[]).filter(l=>claves.has(l.clave))))throw new Error('Recalcule y revise los importes antes de generar.');
+  for(const mon of ['Bs','Usd'] as const)if(red(lineas.reduce((s,l)=>s+l['debe'+mon as 'debeBs'|'debeUsd']-l['haber'+mon as 'haberBs'|'haberUsd'],0)))throw new Error('El asiento no cuadra en '+mon);
   const [duplicado]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado<>'ANULADO' AND upper(asiento)=upper($2)",[id,r.asiento]);
   if(duplicado)throw new Error('El número de asiento ya existe en el historial semanal.');
-  const buffer=await cargadorXlsx({numero:r.asiento,fecha:r.fecha,paquete:'CG',tipo_asiento:'CG',contabilidad:'A'},r.lineas.map((l,i)=>({consecutivo:i+1,nit:l.nit,cc:l.cc,cuenta:l.cuenta,fuente:l.fuente,referencia:l.referencia,d_ves:l.debeBs,d_usd:l.debeUsd,c_ves:l.haberBs,c_usd:l.haberUsd})));
-  const registros:RegistroAmort[]=r.partidas.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.referencia,debBs:0,debUsd:0,creBs:p.propuestoBs,creUsd:p.propuestoUsd}));
-  const archivo={nombre:'AMORTIZACION_'+per.replace('-','')+'_S'+r.semanal!.semana+'_'+r.asiento+'.xlsx',base64:buffer.toString('base64')};
-  const [env]=await q("INSERT INTO amortizaciones_envios(empresa_id,periodo,fecha,asiento,semana,datos,creado_por) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING id",[id,per,r.fecha,r.asiento,r.semanal!.semana,JSON.stringify({archivo,registros,lineas:r.lineas,totals:{bs:r.totals.propuestoBs,usd:r.totals.propuestoUsd}}),a.email]);
+  const buffer=await cargadorXlsx({numero:r.asiento,fecha:r.fecha,paquete:'CG',tipo_asiento:'CG',contabilidad:'A'},lineas.map((l,i)=>({consecutivo:i+1,nit:l.nit,cc:l.cc,cuenta:l.cuenta,fuente:l.fuente,referencia:l.referencia,d_ves:l.debeBs,d_usd:l.debeUsd,c_ves:l.haberBs,c_usd:l.haberUsd})));
+  const registros:RegistroAmort[]=pp.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.referencia,debBs:0,debUsd:0,creBs:p.propuestoBs,creUsd:p.propuestoUsd}));
+  const archivo={nombre:(modo==='mercadeo'?'AMORTIZACION_MERCADEO_':'AMORTIZACION_')+per.replace('-','')+'_S'+r.semanal!.semana+'_'+r.asiento+'.xlsx',base64:buffer.toString('base64')};
+  const [env]=await q("INSERT INTO amortizaciones_envios(empresa_id,periodo,fecha,asiento,semana,datos,creado_por) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING id",[id,per,r.fecha,r.asiento,r.semanal!.semana,JSON.stringify({archivo,registros,lineas,modo,mercadeo:pp.filter(p=>p.manualMercadeo&&(p.propuestoBs||p.propuestoUsd)).map(p=>({clave:p.clave,bs:p.autorizadoMercadeoBs,usd:p.autorizadoMercadeoUsd,cc:p.cc,nota:p.notaMercadeo})),totals:{bs:red(registros.reduce((n,x)=>n+x.creBs,0)),usd:red(registros.reduce((n,x)=>n+x.creUsd,0))}}),a.email]);
   return {...archivo,id:env.id};
 }
 export async function descargarSemanaAmortizacion(q:Q,id:number,a:Acceso,envio:number){
@@ -912,7 +1204,170 @@ export async function correoAmortizacionSemanal(q:Q,id:number,appUrl:string,hoy=
     await q('INSERT INTO correos_salida(empresa_id,para,asunto,html) VALUES($1,$2,$3,$4)',[id,para.join(','),'Recordatorio amortización semanal S'+sem+' · '+em.codigo+' · '+per,'<p>Actualice los movimientos acumulados de anticipos, revise las excepciones y genere el cargador semanal pendiente desde Apartados Global.</p>']);
     await q('INSERT INTO config(empresa_id,clave,valor) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,clave,'SI']);return {encolado:true,motivo:'Recordatorio sin cargador'};
   }
-  const html='<p>Cargador de amortización semanal preparado para '+date+'. Objetivo acumulado: '+(r.semana*25)+'% del gasto mensual; nómina, BEE y alimentación al 100%. Registre el asiento '+r.asiento+' en Softland y confirme el registro en Amortización de cargos diferidos.</p><p>Importes del cargador: Bs. '+r.datos.totals.bs+' / USD '+r.datos.totals.usd+'.</p>';
+  const html='<p>Cargador de amortización semanal preparado para '+date+'. '+(r.datos.modo==='mercadeo'?'Monto manual autorizado por Mercadeo, independiente de la cuota semanal.':'Objetivo acumulado: '+(r.semana*25)+'% del gasto mensual; nómina, BEE y alimentación al 100%; Mercadeo según monto manual autorizado.')+' Registre el asiento '+r.asiento+' en Softland y confirme el registro en Amortización de cargos diferidos.</p><p>Importes del cargador: Bs. '+r.datos.totals.bs+' / USD '+r.datos.totals.usd+'.</p>';
   const [c]=await q('INSERT INTO correos_salida(empresa_id,para,asunto,html,adjuntos_json) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING id',[id,para.join(','),'Amortización semanal S'+r.semana+' · '+em.codigo+' · '+r.periodo+' · '+r.asiento,html,JSON.stringify([r.datos.archivo])]);
   await q('UPDATE amortizaciones_envios SET correo_id=$2 WHERE id=$1',[r.id,c.id]);return {encolado:true};
+}
+
+// V61 · catálogo guiado: el mayor es evidencia de movimientos, no de la
+// contrapartida de gasto. No se guardan las sugerencias ni los procesos.
+const CATALOGO_ASISTENTE='REVISION CONTABILIDAD ASISTENTE';
+export async function importarNitAmortizacion(q:Q,id:number,a:Acceso,filas:any[]){
+  exigir(a);const [e]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);
+  if(!Array.isArray(filas)||!filas.length||filas.length>1000)throw new Error('Envíe entre 1 y 1000 NIT de la casa seleccionada.');
+  const map=new Map<string,string>();
+  for(const r of filas){
+    if(norm(r.empresa)!==e?.codigo)throw new Error('El TXT contiene un registro de otra empresa.');
+    const n=nit(r.nit),nombre=str(r.nombre);
+    if(n==='ND'||!nombre||n.length>80||nombre.length>500)continue;
+    if(map.has(n)&&map.get(n)!==nombre)throw new Error('Razones sociales distintas para un NIT normalizado. Revise la tabla.');
+    map.set(n,nombre);
+  }
+  const preservados=await q(`SELECT DISTINCT regexp_replace(upper(nit),'[^A-Z0-9]','','g') AS nit FROM terceros
+       WHERE empresa_id=$1 AND btrim(razon_social)<>'' AND regexp_replace(upper(nit),'[^A-Z0-9]','','g') IN (SELECT jsonb_array_elements_text($2::jsonb))`,[id,JSON.stringify([...map.keys()])]);
+  const recibidos=map.size;for(const r of preservados)map.delete(r.nit);
+  const guardados=await q(`INSERT INTO terceros(empresa_id,nit,razon_social)
+    SELECT $1,k,v FROM jsonb_each_text($2::jsonb) AS x(k,v)
+    ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social
+    WHERE btrim(terceros.razon_social)='' RETURNING nit`,[id,JSON.stringify(Object.fromEntries(map))]);
+  return {recibidos,incorporados:guardados.length,conservados:recibidos-guardados.length};
+}
+const FAMILIAS_ASISTENTE=[
+  /TECNOLOGIA|INFRAESTRUCTURA/,/VIGILANCIA|SEGURIDAD FISICA/,/\bBOLSAS?\b/,/ETIQUETA/,/COMISION.*COBRANZA/,/LICENCIAS?|SUSCRIPCION/,/MONTACARG|CAUCHO|TREN DIRECCIONAL|POLIURETANO|CAMBIO DE RUEDAS/,/\bALQ\w*\b.*TRANSPALET/,/STRE?TCH\s+FILM/
+];
+function coincidenciasAsistente(g:Grupo,ds:Clasif[]){
+  if(g.nit==='ND')return [];
+  const c=concepto(g.referencia), propio=ds.filter(d=>d.nit===g.nit);
+  const exactos=c.length>=15?propio.filter(d=>concepto(d.referencia)===c):[];
+  if(exactos.length)return exactos;
+  const f=FAMILIAS_ASISTENTE.find(r=>r.test(norm(g.referencia)));
+  return f?propio.filter(d=>f.test(norm(d.referencia))):[];
+}
+function sugerirAsistente(g:Grupo,m:Maestro,ds:Clasif[],feb:Clasif[],grupos?:Grupo[]){
+  const ref=norm(g.referencia),p=plazoReferencia(g.referencia,g.fecha);
+  const mesOrigen=g.movs.filter(v=>v.cuenta===PREP&&(v.debBs>0||v.debUsd>0)).map(v=>v.periodo).sort()[0]||'';
+  const creditoAM=g.movs.filter(v=>v.cuenta===AMORT).reduce((s,v)=>s+v.creBs-v.debBs,0);
+  const creditoAU=g.movs.filter(v=>v.cuenta===AMORT).reduce((s,v)=>s+v.creUsd-v.debUsd,0);
+  const historiaAM=creditoAM>.01||creditoAU>.01;
+  const base={clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,fecha:g.fecha,mesOrigen,tipo:'',cuenta:'',cc:'',contrapartida:AMORT,inicio:p.inicio,meses:p.meses,origen:'Sin regla',motivo:p.motivo};
+  if(g.fecha>='2026-07-01'&&g.fecha<'2027-07-01'&&(PENDIENTES_AMORT[m.empresa]||[]).includes(g.clave))return {...base,motivo:'Pendiente de decisión de Contabilidad (revisión noviembre 2026)'};
+  const aprobada=reglaAprobada(g,m,grupos);
+  if(aprobada)return {...base,...aprobada.clasif,origen:aprobada.origen,motivo:aprobada.motivo||aprobada.nota||''};
+  if(g.incidenciaNomina)return {...base,motivo:g.incidenciaNomina};
+  const nom=g.nomina||reglaNomina(g.nit,g.referencia);
+  if(nom)return {...base,...nom,cc:nom.tipo==='GASTO'?'':NEUTRO,contrapartida:historiaAM?AMORT:PREP,meses:1,inicio:mesOrigen&&p.inicio<mesOrigen?addMonths(mesOrigen,1):p.meses===1?p.inicio:addMonths(g.fecha.slice(0,7),1),origen:'Reglas de nómina FEBECA · sugerencia',motivo:(p.motivo||'')+(historiaAM?'; hay créditos históricos en amortización: confirmar contrapartida':'; confirmar mes y centro')};
+  if(/\bGENERAD[AO]\s+PARA\s+EMBARQUE\b|\bEMBARQUE\s+E\d+\b/.test(ref))return {...base,tipo:'TRANSITO',cuenta:PREP,cc:NEUTRO,meses:1,origen:'Regla FEBECA · embarques',motivo:'Confirmar tratamiento de tránsito'};
+  if(/RECUPERACI[OÓ]N|RECOBRO|\bCXC\b/.test(ref)&&m.empresa==='PRISMA')return {...base,tipo:'TRANSITO',cuenta:PREP,cc:NEUTRO,meses:1,origen:'Recuperación intercompañía',motivo:'Confirmar que es tránsito/recuperación; no compensar entre NIT distintos'};
+  if(/\bPALETAS?\b|\bTOYO\b/.test(ref)||/HERRAGRO/.test(ref))return {...base,motivo:'Caso requiere criterio de Contabilidad; no trasladar decisiones automáticamente'};
+  if(/\bMEMBRESIA\b|\bAFILIACION\b/.test(ref))return {...base,tipo:'GASTO',cuenta:MEMBRESIA,origen:'Regla FEBECA · membresías',motivo:p.motivo||'Confirmar centro y período'};
+  if(/COMBUSTIBLE|GASOIL/.test(ref)&&!/COMISION/.test(ref))return {...base,tipo:'GASTO',cuenta:COMBUSTIBLE,origen:'Regla FEBECA · combustible',motivo:'Confirmar centro/distribución y período'};
+  for(const [nombre,datos] of [['Catálogo de la casa',ds],['Histórico FEBECA (NIT y concepto)',feb]] as const){
+    const candidatos=coincidenciasAsistente(g,datos);
+    const clases=new Set(candidatos.map(d=>[d.tipo,d.cuenta,d.contrapartida].join('|')));
+    if(clases.size>1)return {...base,motivo:'Histórico con varias clasificaciones; confirmar cuenta y tipo'};
+    if(clases.size===1){
+      const d=candidatos[0],ccs=new Set(candidatos.map(x=>x.cc)),cc=nombre==='Catálogo de la casa'&&ccs.size===1&&reparto(d.cc,m)?d.cc:'';
+      return {...base,tipo:d.tipo,cuenta:d.cuenta,cc,contrapartida:historiaAM?AMORT:d.contrapartida,meses:p.meses|| (p.motivo==='Sin plazo explícito'&&candidatos.every(x=>x.meses===1)?1:0),origen:nombre+' · sugerencia',motivo:p.motivo||'Confirmar centro y período'};
+    }
+  }
+  return base;
+}
+// Opcional: un mayor de contrapartidas CG con el mismo formato. Aprender
+// únicamente cuando asiento, fecha, fuente, NIT, referencia y los dos montos
+// coinciden. Una coincidencia no significa que un plazo esté probado.
+function evidenciaAsistente(g:Grupo,otros:Movimiento[],m:Maestro){
+  const llave=(v:Movimiento)=>[v.fecha,norm(v.asiento),doc(v.fuente),v.nit,token(v.ref)].join('|');
+  const abonos=g.movs.filter(v=>v.asiento&&v.fuente&&v.nit!=='ND'&&v.debBs===0&&v.debUsd===0&&(v.creBs>0||v.creUsd>0));
+  const claves=[...new Set(abonos.map(llave))];
+  const evidencia:{cuenta:string;cc:string;contra:string}[]=[];
+  for(const k of claves){
+    const src=abonos.filter(v=>llave(v)===k),dst=otros.filter(v=>llave(v)===k&&![PREP,AMORT].includes(v.cuenta));
+    if(!dst.length||dst.some(v=>v.creBs!==0||v.creUsd!==0||v.debBs<0||v.debUsd<0))continue;
+    const suma=(fs:Movimiento[],campo:'debBs'|'debUsd'|'creBs'|'creUsd')=>fs.reduce((s,v)=>s+v[campo],0);
+    if(Math.abs(suma(src,'creBs')-suma(dst,'debBs'))>.015||Math.abs(suma(src,'creUsd')-suma(dst,'debUsd'))>.015)continue;
+    const cuentas=new Set(dst.map(v=>v.cuenta)),contra=new Set(src.map(v=>v.cuenta)),ccs=new Set(dst.map(v=>v.cc||''));
+    if(cuentas.size!==1||contra.size!==1)continue;
+    const cc=ccs.size===1?dst[0].cc||'':'';
+    evidencia.push({cuenta:dst[0].cuenta,cc:cc&&reparto(cc,m)?cc:'',contra:src[0].cuenta});
+  }
+  if(!evidencia.length)return null;
+  if(new Set(evidencia.map(v=>v.cuenta+'|'+v.contra)).size!==1)return {conflicto:true,cuenta:'',cc:'',contra:'',cantidad:evidencia.length};
+  return {conflicto:false,cuenta:evidencia[0].cuenta,cc:new Set(evidencia.map(v=>v.cc)).size===1?evidencia[0].cc:'',contra:evidencia[0].contra,cantidad:evidencia.length};
+}
+async function datosAsistente(q:Q,id:number,input:any){
+  const per=str(input?.periodo);if(!periodoValido(per))throw new Error('Seleccione el mes de corte.');
+  if(input?.empresaConfirmada!==true)throw new Error('Confirme que el mayor corresponde a la casa seleccionada.');
+  const desde=(Number(per.slice(5))<7?Number(per.slice(0,4))-1:Number(per.slice(0,4)))+'-07';
+  const m=await maestros(q,id);if(m.empresa==='FEBECA')throw new Error('FEBECA ya tiene su catálogo y reglas vigentes. Use la importación de auxiliar revisado.');
+  const ds=await docs(q,id);
+  const [f]=await q("SELECT id FROM empresas WHERE codigo='FEBECA'");
+  // Sólo se exponen códigos y criterios sugeridos, no documentos de otra casa.
+  const feb:Clasif[]=f?await docs(q,Number(f.id)):[];
+  const b=await libro(str(input?.mayor));
+  const leido=leerMayor(b,per,desde,true);
+  if(!leido.movs.length)throw new Error('No se encontraron movimientos del ejercicio seleccionado.');
+  const otros=input?.asientos?leerMayor(await libro(str(input.asientos)),per,desde,true,true).movs:[];
+  const grupos=gruposCalculo(leido.movs,ds,m),map=new Map(ds.map(d=>[d.clave,d]));
+  const filas=grupos.map(g=>{
+    const s=sugerirAsistente(g,m,ds,feb,grupos),d=map.get(g.clave),saldo=netoGrupo(g),traspaso=controlarTraspaso(g);
+    const ev=evidenciaAsistente(g,otros,m),reg=g.nomina||reglaNomina(g.nit,g.referencia);
+    if(ev&&(!traspaso||traspaso.estado==='INTERNO')&&!g.incidenciaNomina&&!s.origen.startsWith('Regla aprobada')&&!(PENDIENTES_AMORT[m.empresa]||[]).includes(g.clave)){
+      if(ev.conflicto||reg&&ev.cuenta!==reg.cuenta){s.motivo='Contrapartidas históricas distintas o incompatibles con nómina: revisar';s.origen='Asientos históricos · conflicto';s.cuenta='';s.cc='';}
+      else {s.tipo=reg?.tipo||(ev.cuenta.startsWith('7.')?'GASTO':'');s.cuenta=ev.cuenta;s.cc=ev.cc;s.contrapartida=ev.contra;s.origen='Asiento histórico conciliado · '+ev.cantidad+' cruce(s)';s.motivo='Confirmar inicio, plazo y centro; cuenta histórica conciliada en ambas monedas.';}
+    }
+    const neto=(ac:string,k:'Bs'|'Usd')=>g.movs.filter(v=>v.cuenta===ac).reduce((sum,v)=>sum+(k==='Bs'?v.creBs-v.debBs:v.creUsd-v.debUsd),0);
+    const amortizadoBs=neto(AMORT,'Bs'),amortizadoUsd=neto(AMORT,'Usd');
+    const sinSaldo=Math.abs(saldo.bs)<=.01&&Math.abs(saldo.usd)<=.01;
+    const negativos=saldo.bs<-.01||saldo.usd<-.01;
+    const bloqueada=!!g.incidenciaNomina||negativos||!s.mesOrigen||!!traspaso&&traspaso.estado!=='INTERNO';
+    const periodoOrigen=s.mesOrigen||g.fecha.slice(0,7);
+    // Si la referencia apunta al origen, no proponer amortizar un gasto diferido
+    // en el mismo mes. Se conserva la fecha de origen visible.
+    if(!s.origen.startsWith('Regla aprobada')&&s.tipo==='GASTO'&&s.contrapartida===AMORT&&s.inicio<=periodoOrigen){s.inicio=addMonths(periodoOrigen,1);s.motivo=(s.motivo?s.motivo+'; ':'')+'Inicio posterior al cargo: confirmar plazo';}
+    const origen=s.origen;
+    return {...s,...(d||{}),proveedor:m.terceros.get(g.nit)||d?.proveedor||s.proveedor,origen:d?'Catálogo aprobado':origen,traspaso,estado:traspaso?.estado==='PENDIENTE'?'REVISAR':traspaso?.estado==='CERRADO'?'SIN SALDO':d?'CATALOGADO':bloqueada?'REVISAR':sinSaldo?'SIN SALDO':s.cuenta?'SUGERENCIA':'PENDIENTE',bloqueada:bloqueada||!!d,negativos,sinSaldo,saldoBs:saldo.bs,saldoUsd:saldo.usd,amortizadoBs,amortizadoUsd,creditosPrepBs:neto(PREP,'Bs'),asientos:[...new Set(g.movs.map(v=>v.asiento).filter(Boolean))].length,motivo:traspaso?.estado==='PENDIENTE'||traspaso?.estado==='CERRADO'?[traspaso.motivo,g.incidenciaNomina].filter(Boolean).join('; '):g.incidenciaNomina|| (negativos?'Saldo negativo: revisar cruces y registro original':!s.mesOrigen?'No se encontró cargo original en el mayor':s.motivo)};
+  });
+  const netoMov=(k:'Bs'|'Usd')=>red(leido.movs.reduce((sum,v)=>sum+(k==='Bs'?v.debBs-v.creBs:v.debUsd-v.creUsd),0));
+  const saldoBs=netoMov('Bs'),saldoUsd=netoMov('Usd');
+  if(red(filas.reduce((s,x)=>s+x.saldoBs,0))!==saldoBs||red(filas.reduce((s,x)=>s+x.saldoUsd,0))!==saldoUsd)throw new Error('El agrupamiento no cuadra con el mayor.');
+  return {m,ds,filas,info:{empresa:m.empresa,desde,periodo:per,movimientos:leido.movs.length,posteriores:leido.posteriores,saldoBs,saldoUsd,nombres:filas.filter(x=>x.proveedor).length,sinNombres:filas.filter(x=>!x.proveedor).length,amortizacionIncluida:leido.movs.some(x=>x.cuenta===AMORT),crucesAsientos:filas.filter(x=>x.origen.startsWith('Asiento histórico conciliado')).length}};
+}
+export async function previaAsistenteAmortizacion(q:Q,id:number,a:Acceso,input:any){
+  exigir(a);const {filas,info}=await datosAsistente(q,id,input);return {...info,filas};
+}
+export async function guardarAsistenteAmortizacion(q:Q,id:number,a:Acceso,input:any,aprobadas:any[]){
+  exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
+  if(!Array.isArray(aprobadas)||!aprobadas.length)throw new Error('Seleccione al menos un documento para aprobar.');
+  const {m,ds,filas}=await datosAsistente(q,id,input);
+  const map=new Map(filas.map(r=>[r.clave,r])),usadas=new Set<string>(),cambios:Clasif[]=[];
+  for(const f of aprobadas){
+    const r=map.get(str(f.clave));if(!r||r.bloqueada||usadas.has(r.clave))throw new Error('Documento no disponible para aprobar: '+str(f.clave)+'. Actualice la vista.');
+    usadas.add(r.clave);
+    const c:Clasif={clave:r.clave,nit:r.nit,proveedor:r.proveedor,referencia:r.referencia,tipo:norm(f.tipo),cuenta:str(f.cuenta),cc:str(f.cc),contrapartida:str(f.contrapartida),inicio:str(f.inicio),meses:Number(f.meses)};
+    const errors=validar(c);
+    if(!m.cuentas.has(c.cuenta)||!m.cuentas.has(c.contrapartida))errors.push('Cuenta no registrada en el plan de la casa');
+    if(!SIN.has(c.tipo)&&!reparto(c.cc,m))errors.push(explicarCentro(c.cc,m));
+    if(c.tipo==='GASTO'&&c.cc===NEUTRO)errors.push('Seleccione centro o distribución de gasto');
+    if(c.tipo==='GASTO'&&c.contrapartida===AMORT&&r.mesOrigen&&c.inicio<=r.mesOrigen)errors.push('El inicio debe ser posterior al cargo original');
+    if(c.inicio<r.mesOrigen)errors.push('Inicio anterior al cargo original');
+    if(!SIN.has(c.tipo)&&c.contrapartida===PREP&&(r.amortizadoBs>.01||r.amortizadoUsd>.01))errors.push('La partida tiene créditos en amortización; revise contrapartida antes de confirmar');
+    const reg=reglaNomina(r.nit,r.referencia);
+    if(reg&&(c.tipo!==reg.tipo||c.cuenta!==reg.cuenta||c.meses!==1))errors.push('Respete el concepto de nómina/comisión según la línea original');
+    if(errors.length)throw new Error(c.clave+': '+errors.join('; '));cambios.push(c);
+  }
+  // No cambiar claves asociadas a confirmaciones existentes ni generar asientos.
+  const registros=await q("SELECT datos FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO'",[id]);
+  const bases=new Set(cambios.map(c=>c.clave.replace(/\|CTA:[^|]+$/,'')));
+  if(registros.some(x=>(x.datos?.registros||[]).some((r:any)=>bases.has(str(r.clave).replace(/\|CTA:[^|]+$/,'')))))throw new Error('Hay historial confirmado para una partida seleccionada. Revise desde Amortización semanal.');
+  await guardarDocs(q,id,a,cambios,CATALOGO_ASISTENTE);
+  return {guardados:cambios.length,total:ds.length+cambios.length};
+}
+export async function exportarCatalogoAsistente(q:Q,id:number,a:Acceso){
+  exigir(a);const m=await maestros(q,id),ds=await docs(q,id),wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('AMORTIZACION BS');
+  ws.addRow(['EMPRESA: '+m.empresa]);ws.addRow(['CLAVE','NIT','NOMBRE DE NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES A AMORTIZAR']);
+  for(const d of ds)ws.addRow([d.clave,d.nit,m.terceros.get(d.nit)||d.proveedor,d.referencia,d.tipo,d.cuenta,d.cc,d.contrapartida,d.inicio,d.meses]);
+  ws.columns.forEach((c,i)=>{c.width=[30,17,35,65,28,22,24,22,15,21][i];});
+  ws.getRow(2).font={bold:true,color:{argb:'FFFFFFFF'}};ws.getRow(2).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF333333'}};
+  ws.views=[{state:'frozen',ySplit:2}];ws.autoFilter={from:'A2',to:'J2'};
+  return {nombre:'CATALOGO_AMORTIZACIONES_'+m.empresa+'.xlsx',base64:Buffer.from(await wb.xlsx.writeBuffer()).toString('base64')};
 }

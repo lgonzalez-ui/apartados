@@ -1,0 +1,23 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const nodes=new Map(),editBtn={dataset:{amEdit:'0'}};
+const $=s=>{if(!nodes.has(s))nodes.set(s,{value:'',style:{},dataset:{},classList:{toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll(sel){return s==='#amPartidas'&&sel==='[data-am-edit]'?[editBtn]:[]},scrollIntoView(){}});return nodes.get(s)};
+const cat={tipos:['GASTO'],plan:[],centros:['00.00.000.00','01.01.080.01'],perfiles:['INTELIX'],detallePerfiles:[{codigo:'INTELIX',valida:true,filas:[{cc:'01.01.080.01',pct:100}]}]};
+const p={clave:'CICOMP001414|J000033927',nit:'J000033927',proveedor:'HERRAGRO',referencia:'OBSEQUIO HERRAGRO',tipo:'GASTO',cuenta:'7.1.3.19.1.012',cc:'01.01.080.01',saldoContableBs:5000,saldoContableUsd:50,amortizadoMesBs:1000,amortizadoMesUsd:10,autorizadoMercadeoBs:1000,autorizadoMercadeoUsd:10,propuestoBs:0,propuestoUsd:0,saldoProyectadoBs:5000,saldoProyectadoUsd:50,estado:'ESPERA MERCADEO',esperaMercadeo:true,manualMercadeo:true,clasificado:true,motivo:'Esperando ventas'};
+const r={semanal:{semana:3,origen:'Historial interno',historialVerificado:true},envios:[],periodo:'2026-12',fecha:'2026-12-21',asiento:'CG123',partidas:[p],lineas:[],enEspera:1,pendientes:0,clasificados:1,totals:{propuestoBs:0,propuestoUsd:0},warnings:[],cuadre:{cuentas:[],total:{},diferenciaBs:0,diferenciaUsd:0},reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004};
+const calls=[],window={addEventListener(){},scrollTo(){},__rpc:async(emp,op,args)=>{calls.push([emp,op,args]);return {ok:true,r:{...r,partidas:[{...p,propuestoBs:500,propuestoUsd:5,esperaMercadeo:false}],lineas:[{}]}}}};
+const context={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>true,console};
+const src=fs.readFileSync(require('node:path').join(__dirname,'../public/portal-v6103.js'),'utf8');
+vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, "S.emp='FEBECA';S.amortTab='mensual';S.amortPeriodo='2026-12';window.testMerc=(r,cat)=>pintarAmResultado(r,cat,S.emp);})();"),context);
+(async()=>{
+ window.testMerc(r,cat);assert.match($('#amPartidas').innerHTML,/Monto manual/);assert.match($('#amResultado').innerHTML,/Cargador solo Mercadeo/);
+ editBtn.onclick();assert.match($('#amEdicion').innerHTML,/TOTAL autorizado del mes/);assert.doesNotMatch($('#amEdicion').innerHTML,/ameMeses/);assert.match($('#amEdicion').innerHTML,/value="1000"/);assert.match($('#amEdicion').innerHTML,/INTELIX/);
+ $('#ammBs').value='1500';$('#ammUsd').value='15';$('#ammCc').value='01.01.080.01';$('#ammNota').value='20 unidades';$('#ammBs').oninput();assert.match($('#ammDif').textContent,/500/);await $('#ammGuardar').onclick();
+ const c=calls.find(x=>x[1]==='amortizarMercadeoGuardar');assert.equal(c[0],'FEBECA');assert.equal(c[2][0],'2026-12');assert.equal(c[2][1].bs,'1500');assert.equal(c[2][1].nota,'20 unidades');assert.equal($('#amFiltro').value,'espera');assert.match($('#amPartidas').innerHTML,/Monto manual/);assert.doesNotMatch($('#amResultado').innerHTML,/id="amSflMerc" disabled/);
+ const tr={...p,clave:'868|E851599364',referencia:'NORD SECURITY F/868',manualMercadeo:false,esperaMercadeo:false,pendiente:true,estado:'REVISAR TRASPASO',traspaso:{estado:'PENDIENTE',motivo:'Traspaso pendiente de conciliación',asientos:['CG00003492']}};
+ window.testMerc({...r,partidas:[tr],pendientes:1,versionTraspasos:613},cat);
+ $('#amFiltro').value='traspasos';$('#amFiltro').onchange();
+ assert.match($('#amPartidas').innerHTML,/Ver traspaso/);assert.match($('#amPartidas').innerHTML,/NORD SECURITY/);assert.match($('#amResultado').innerHTML,/id="amSfl" disabled/);
+ editBtn.onclick();assert.match($('#amEdicion').innerHTML,/No se debe modificar el saldo/);assert.doesNotMatch($('#amEdicion').innerHTML,/ameCuenta/);
+ console.log('V61.3 UI: filtro traspasos, revisión sin edición de gasto y bloqueo SFL: OK');
+ console.log('V61.2 UI: filtro, monto acumulado, reparto, diferencia, guardado RPC y cargador Mercadeo: OK');
+})().catch(e=>{console.error(e);process.exitCode=1});

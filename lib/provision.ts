@@ -281,9 +281,9 @@ export async function reversoDelMes(q: Q, ctx: Ctx): Promise<{ aps: (Apartado & 
 
 /** Correo de los lunes a Contabilidad con los montos de la semana. */
 export async function correoSemanal(q: Q, empresaId: number, appUrl: string, forzar = false) {
-  const ctx = await contexto(q, empresaId);
   const hoy = ahoraCaracas();
   if (!forzar && hoy.getDay() !== 1) return { enviado: false, motivo: 'solo los lunes' };
+  const ctx = await contexto(q, empresaId);
   const sem = semanaActual(ctx), clave = `${ctx.per}-S${sem}`;
   if (!forzar && String(ctx.cfg.PROV_SEM_ULTIMO_CORREO || '') === clave) return { enviado: false, motivo: 'ya se envió ' + clave };
   const p = await provisionSemanal(q, empresaId, { conta: true, areas: [], email: 'robot' } as any, sem);

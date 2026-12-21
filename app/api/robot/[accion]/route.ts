@@ -19,7 +19,9 @@ const no = () => Response.json({ ok: false, error: 'No autorizado' }, { status: 
 
 export async function GET(req: Request, ctx: { params: Promise<{ accion: string }> }) {
   if (!esRobot(req)) return no();
-  const accion = (await ctx.params).accion, d = await db();
+  const accion = (await ctx.params).accion;
+  if (!['salida','remitentes'].includes(accion)) return Response.json({ ok: false, error: 'Acción desconocida' }, { status: 404 });
+  const d = await db();
   if (accion === 'salida') {
     const filas = await d.q('SELECT c.*, e.codigo AS empresa FROM correos_salida c LEFT JOIN empresas e ON e.id = c.empresa_id WHERE enviado_en IS NULL AND error = \'\' ORDER BY id LIMIT 20');
     const out = [];
@@ -37,8 +39,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ accion: string 
     const es = await d.q('SELECT id, codigo, prefijo FROM empresas WHERE activo AND preparada ORDER BY id');
     const out = [];
     for (const e of es) {
-      const ctxE = await S.contexto(d.q, e.id);
-      out.push({ empresa: e.codigo, prefijo: e.prefijo, remitentes: await S.remitentesAutorizados(d.q, e.id), dias: num(ctxE.cfg.CORREO_DIAS) || 30, busquedaExtra: ctxE.cfg.CORREO_BUSQUEDA_EXTRA || '' });
+      const cfg = await S.configCorreoRobot(d.q, e.id);
+      out.push({ empresa: e.codigo, prefijo: e.prefijo, remitentes: await S.remitentesAutorizados(d.q, e.id, cfg), dias: num(cfg.CORREO_DIAS) || 30, busquedaExtra: cfg.CORREO_BUSQUEDA_EXTRA || '' });
     }
     return Response.json({ ok: true, empresas: out });
   }
@@ -47,9 +49,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ accion: string 
 
 export async function POST(req: Request, ctx: { params: Promise<{ accion: string }> }) {
   if (!esRobot(req)) return no();
-  const accion = (await ctx.params).accion, d = await db();
+  const accion = (await ctx.params).accion;
   const body = await req.json().catch(() => ({}));
+  if (!['salida','correo','diario'].includes(accion)) return Response.json({ ok: false, error: 'Acción desconocida' }, { status: 404 });
+  if (accion === 'correo' && Array.isArray(body.mensajes) && !body.mensajes.length) return Response.json({ ok: true, revisados: 0, resultado: {} });
   try {
+    const d = await db();
     if (accion === 'salida') {
       await d.q('UPDATE correos_salida SET enviado_en = CASE WHEN $2 = \'\' THEN now() ELSE NULL END, error = $2, gmail_message_id = CASE WHEN $3 <> \'\' THEN $3 ELSE gmail_message_id END WHERE id = $1', [body.id, String(body.error || ''), String(body.messageId || '')]);
       return Response.json({ ok: true });
@@ -58,6 +63,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ accion: string
       const mensajes = (body.mensajes || []) as { id: string; de: string; asunto: string; cuerpo: string; fecha: string }[];
       const vistos = new Set((await d.q('SELECT mensaje_id FROM correos_revisados WHERE mensaje_id = ANY($1)', [mensajes.map(m => String(m.id))])).map(r => r.mensaje_id));
       const nuevos = mensajes.filter(m => !vistos.has(String(m.id)));
+      if (!nuevos.length) return Response.json({ ok: true, revisados: 0, resultado: {} });
       const res: Record<string, unknown> = {};
       for (const e of await d.q('SELECT id, codigo FROM empresas WHERE activo AND preparada ORDER BY id')) {
         res[e.codigo] = await d.tx(q => S.procesarCorreos(q, e.id, nuevos));

@@ -1059,9 +1059,15 @@ export async function confirmarCargaERP(q: Q, empresaId: number, id: number, usu
  * Correo de pagos: el robot envía los mensajes de remitentes autorizados; se marcan ☑ los apartados cuyo ID Registro aparezca.
  * Si LIBERAR_AUTOMATICO_CORREO = SI, se genera la liberación de una vez.
  */
-export async function remitentesAutorizados(q: Q, empresaId: number): Promise<string[]> {
-  const ctx = await contexto(q, empresaId);
-  const p = new Set(ctx.correosContabilidad.concat(listaCorreos(ctx.cfg.CORREO_REMITENTES_EXTRA)));
+/** Solo la configuración de correo: no releer terceros, cuentas, catálogo ni centros de costo. */
+export async function configCorreoRobot(q: Q, empresaId: number): Promise<Record<string, string>> {
+  const datos = await q("SELECT clave, valor FROM config WHERE empresa_id = $1 AND clave IN ('CORREOS_CONTABILIDAD','CORREO_REMITENTES_EXTRA','CORREO_DIAS','CORREO_BUSQUEDA_EXTRA')", [empresaId]);
+  return Object.fromEntries(datos.map(r => [r.clave, r.valor]));
+}
+
+export async function remitentesAutorizados(q: Q, empresaId: number, configCorreo?: Record<string, string>): Promise<string[]> {
+  const cfg = configCorreo || await configCorreoRobot(q, empresaId);
+  const p = new Set(listaCorreos(cfg.CORREOS_CONTABILIDAD).concat(listaCorreos(cfg.CORREO_REMITENTES_EXTRA)));
   (await q('SELECT correos, usuarios FROM responsables WHERE empresa_id = $1', [empresaId])).forEach(r => listaCorreos(r.usuarios).concat(listaCorreos(r.correos)).forEach(x => p.add(x)));
   return Array.from(p);
 }
@@ -1069,7 +1075,7 @@ export async function remitentesAutorizados(q: Q, empresaId: number): Promise<st
 export async function procesarCorreos(q: Q, empresaId: number, mensajes: { id: string; de: string; asunto: string; cuerpo: string; fecha: string }[]) {
   const ctx = await contexto(q, empresaId);
   const pref = ctx.prefijo + '-';
-  const permitidos = await remitentesAutorizados(q, empresaId);
+  const permitidos = await remitentesAutorizados(q, empresaId, ctx.cfg);
   const marcados: string[] = [], ids: string[] = [];
   for (const m of mensajes) {
     const de = (String(m.de).match(/[\w.+-]+@[\w.-]+/) || [''])[0].toLowerCase();

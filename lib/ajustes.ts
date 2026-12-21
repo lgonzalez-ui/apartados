@@ -236,6 +236,7 @@ export async function eliminarDistribucion(q: Q, empresaId: number, a: Acceso, c
   if (!it) throw new Error('No existe la distribución ' + codigo + '.');
   if (it.usos.length) throw new Error('No se puede eliminar: la usan ' + it.usos.join(', ') + '.');
   if((await q('SELECT 1 FROM amortizaciones_documentos WHERE empresa_id=$1 AND cc=$2 LIMIT 1',[empresaId,codigo])).length)throw new Error('No se puede eliminar: la usa Amortización.');
+  if((await q("SELECT 1 FROM amortizaciones_reglas WHERE empresa_id=$1 AND cambios->>'cc'=$2 AND COALESCE(cambios->>'activo','true')='true' UNION ALL SELECT 1 FROM amortizaciones_mercadeo WHERE empresa_id=$1 AND cc=$2 LIMIT 1",[empresaId,codigo])).length)throw new Error('No se puede eliminar: la usa una regla o autorización de Amortización.');
   if('mixta' in it && it.mixta)await q('DELETE FROM config WHERE empresa_id=$1 AND clave=$2',[empresaId,PREFIJO_MIXTO+codigo]);
   else await q('DELETE FROM distribuciones WHERE empresa_id = $1 AND codigo = $2', [empresaId, codigo]);
   await bitacora(q, empresaId, a.email, 'DISTRIBUCION', 'Eliminó ' + codigo);

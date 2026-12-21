@@ -520,3 +520,23 @@ CREATE TABLE IF NOT EXISTS amortizaciones_envios (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS amortizaciones_envios_asiento ON amortizaciones_envios(empresa_id,asiento) WHERE estado <> 'ANULADO';
 CREATE UNIQUE INDEX IF NOT EXISTS amortizaciones_envios_abierto ON amortizaciones_envios(empresa_id) WHERE estado='GENERADO';
+
+-- V61.1: reglas de amortización por empresa, configuraciones editables.
+CREATE TABLE IF NOT EXISTS amortizaciones_reglas (
+  empresa_id int NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+  codigo text NOT NULL,
+  cambios jsonb NOT NULL DEFAULT '{}'::jsonb,
+  actualizado_por text NOT NULL DEFAULT '',
+  actualizado_en timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (empresa_id,codigo)
+);
+
+-- V61.2: autorización manual acumulada por documento y período, sin cuota automática.
+CREATE TABLE IF NOT EXISTS amortizaciones_mercadeo (
+ empresa_id integer NOT NULL REFERENCES empresas(id) ON DELETE CASCADE,
+ periodo text NOT NULL CHECK (periodo ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+ clave text NOT NULL, bs numeric(20,2) NOT NULL CHECK (bs>=0),
+ usd numeric(20,2) NOT NULL CHECK (usd>=0), cc text NOT NULL DEFAULT '',
+ nota text NOT NULL DEFAULT '', actualizado_por text NOT NULL DEFAULT '',
+ actualizado_en timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (empresa_id,periodo,clave)
+);
