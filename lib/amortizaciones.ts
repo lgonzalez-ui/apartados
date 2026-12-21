@@ -213,17 +213,31 @@ async function docs(q:Q,id:number):Promise<Clasif[]>{const rows:Clasif[]=await q
 export async function previaCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){exigir(a);return resumen(await leerArchivo(q,id,b64),await maestros(q,id));}
 export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){
   exigir(a);
-  const ds=await leerArchivo(q,id,b64);
-  const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]))];
-  const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
-  await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r,'Cuenta '||r||' - descripción pendiente de validar'
-       FROM jsonb_array_elements_text($2::jsonb) r ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
-  await q(`INSERT INTO terceros(empresa_id,nit,razon_social) SELECT $1,k,v FROM jsonb_each_text($2::jsonb) AS kv(k,v)
-       ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
-  await guardarDocs(q,id,a,ds,'AMORTIZACION BS');
-  const result=await leerCatalogoAmortizacion(q,id,a);
-  if(result.cuentasFaltantes.length)throw new Error('No se pudo verificar el guardado de las cuentas.');
-  return result;
+  let etapa='lectura y validación del Excel';
+  try{
+    const ds=await leerArchivo(q,id,b64);
+    if(!ds.length)throw new Error('El archivo no contiene documentos para importar.');
+    const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(Boolean))];
+    const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
+    etapa='incorporación de cuentas';
+    await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r,'Cuenta '||r||' - descripción pendiente de validar'
+         FROM jsonb_array_elements_text($2::jsonb) r ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
+    etapa='incorporación de proveedores';
+    await q(`INSERT INTO terceros(empresa_id,nit,razon_social) SELECT $1,k,v FROM jsonb_each_text($2::jsonb) AS kv(k,v)
+         ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
+    etapa='guardado de documentos';
+    await guardarDocs(q,id,a,ds,'AMORTIZACION BS');
+    etapa='verificación del catálogo guardado';
+    const result=await leerCatalogoAmortizacion(q,id,a);
+    const guardadas=new Set((result.documentos||[]).map(d=>d.clave));
+    const faltantes=ds.filter(d=>!guardadas.has(d.clave));
+    if(faltantes.length)throw new Error('No se verificaron '+faltantes.length+' documentos.');
+    if(result.cuentasFaltantes.length)throw new Error('Quedaron cuentas sin incorporar: '+result.cuentasFaltantes.join(', '));
+    return result;
+  }catch(e:any){
+    const detalle=e?.message||String(e);
+    throw new Error('No se pudo completar la importación del catálogo durante '+etapa+'. '+detalle);
+  }
 }
 export async function leerCatalogoAmortizacion(q:Q,id:number,a:Acceso){exigir(a);const ds=await docs(q,id);return resumen(ds,await maestros(q,id));}
 

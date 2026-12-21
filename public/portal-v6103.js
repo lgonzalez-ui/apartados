@@ -1769,7 +1769,42 @@ function pintarAmCatalogo(cat,emp){
   const b=$('#amPrevia');b.disabled=true;
   try{const data=await archivoBase64(f),r=await call(emp,'amortizarCatalogoPrevia',data);if(S.emp!==emp||S.amortTab!=='catalogo')return;
    $('#amPreviaResultado').innerHTML=`<div class="msg info">Archivo válido: ${r.total} documentos, ${r.proveedores.length} NIT y ${r.cuentas.length} cuentas destino. ${r.cuentasFaltantes.length?'Cuentas a incorporar (descripción pendiente de validar): '+r.cuentasFaltantes.map(esc).join(', '):'Todas las cuentas existen en el plan.'} ${r.pendientesCentro.length?'Centros/perfiles pendientes: '+r.pendientesCentro.map(esc).join(', '):''}</div><button class="btn pri" id="amConfirmarImport">Confirmar y guardar catálogo</button>`;
-   $('#amConfirmarImport').onclick=async()=>{const c=$('#amConfirmarImport');c.disabled=true;try{const saved=await call(emp,'amortizarCatalogoImportar',data);if(S.emp!==emp)return;S.amortResultado=null;await verAmort();msg('Catálogo verificado en base de datos: '+saved.total+' documentos y '+saved.cuentas.length+' cuentas destino.');}catch(e){fallo(e);c.disabled=false;}};
+   $('#amConfirmarImport').onclick=async()=>{
+    const c=$('#amConfirmarImport');c.disabled=true;
+    const comprobarGuardado=async()=>{
+      const actual=await call(emp,'amortizarCatalogoLeer');
+      const claves=new Set((actual.documentos||[]).map(x=>String(x.clave||'')));
+      const esperadas=(r.documentos||[]).map(x=>String(x.clave||''));
+      const faltan=esperadas.filter(k=>!claves.has(k));
+      if(faltan.length)return {ok:false,actual,faltan};
+      S.amortCat=actual;S.amortResultado=null;
+      try{await verAmort();}catch(refresco){
+        // La escritura puede haber terminado aunque falle el repintado posterior.
+        S.amortCat=actual;
+        const panel=$('#amPanel');
+        if(panel) pintarAmCatalogo(actual,emp);
+        msg('El catálogo quedó guardado ('+esperadas.length+' documentos). La actualización de pantalla tuvo un error; recargue con F5.','info');
+      }
+      return {ok:true,actual};
+    };
+    try{
+      await call(emp,'amortizarCatalogoImportar',data);
+      if(S.emp!==emp)return;
+      const verificado=await comprobarGuardado();
+      if(!verificado.ok)throw new Error('El guardado no quedó completo. Faltan '+verificado.faltan.length+' documentos; no vuelva a importar hasta revisar el detalle.');
+      msg('Catálogo guardado y verificado: '+(verificado.actual.total||0)+' documentos, '+(verificado.actual.cuentas||[]).length+' cuentas destino.');
+    }catch(e){
+      // Antes de permitir un segundo intento, comprobar si la transacción sí quedó confirmada.
+      try{
+        const verificado=await comprobarGuardado();
+        if(verificado.ok){msg('El catálogo sí quedó guardado y verificado. La respuesta de confirmación tuvo un error posterior; no necesita volver a importarlo.','info');return;}
+      }catch(verificacion){
+        fallo(new Error((e.message||String(e))+' Además, no se pudo comprobar el estado del guardado: '+(verificacion.message||String(verificacion))));
+        return;
+      }
+      fallo(e);
+    }finally{c.disabled=false;}
+   };
   }catch(e){fallo(e);}finally{b.disabled=false;}
  };
 }

@@ -8,9 +8,9 @@
  *
  *  Hace tres cosas por la app de Vercel, que no tiene acceso a Gmail:
  *   1. Envía los correos que la app deja en cola (cargadores SFL adjuntos,
- *      recordatorios, avisos).                                   → cada 10 minutos
+ *      recordatorios, avisos).                    → cada 10 min (30 en modo ahorro)
  *   2. Lee el correo de pagos: si Tesorería, un área o Contabilidad
- *      menciona un ID Registro (ej. FEB-2611-0003), la app lo marca ☑.  → cada hora
+ *      menciona un ID Registro (ej. FEB-2611-0003), la app lo marca ☑.  → cada hora (horario restringido en modo ahorro)
  *   3. Tarea diaria: prepara el mes, libera nómina el último día y
  *      deja los recordatorios en cola.                           → cada día ~8:00
  *
@@ -103,17 +103,62 @@ function tareaDiaria() {
   enviarCorreos();
 }
 
+/* ---------------------------------------------------------------- Ahorro Neon: únicamente los sondeos programados */
+/** Si el horario no es válido, se conserva el sondeo para no perder una operación. */
+function modoAhorroNeon_() {
+  return String(PropertiesService.getScriptProperties().getProperty('MODO_AHORRO_NEON') || '').trim().toUpperCase() === 'SI';
+}
+function horarioNeon_(props) {
+  function hora_(nombre, defecto, max) {
+    var x = String(props.getProperty(nombre) || '').trim();
+    if (!x) return defecto;
+    return /^\d{1,2}$/.test(x) && Number(x) <= max ? Number(x) : NaN;
+  }
+  var inicio = hora_('NEON_HORA_INICIO', 7, 23), fin = hora_('NEON_HORA_FIN', 19, 24);
+  function fechas_(nombre) {
+    return String(props.getProperty(nombre) || '').split(/[,;\s]+/).filter(function (x) { return /^\d{4}-\d{2}-\d{2}$/.test(x); });
+  }
+  return { valido: inicio < fin, inicio: inicio, fin: fin,
+    sin: fechas_('NEON_DIAS_SIN_SONDEO'), con: fechas_('NEON_DIAS_CON_SONDEO') };
+}
+function sondeoPermitidoNeon_(ahora) {
+  if (!modoAhorroNeon_()) return true; // comportamiento histórico
+  var h = horarioNeon_(PropertiesService.getScriptProperties());
+  if (!h.valido) { Logger.log('Horario de ahorro inválido: sondeo permitido para no interrumpir el cierre.'); return true; }
+  var fecha = Utilities.formatDate(ahora || new Date(), 'America/Caracas', 'yyyy-MM-dd');
+  var hora = Number(Utilities.formatDate(ahora || new Date(), 'America/Caracas', 'HH'));
+  var dia = new Date(fecha + 'T12:00:00Z').getUTCDay();
+  if (h.sin.indexOf(fecha) >= 0) return false; // la pausa expresa prevalece
+  if ((dia === 0 || dia === 6) && h.con.indexOf(fecha) < 0) return false;
+  return hora >= h.inicio && hora < h.fin;
+}
+function enviarCorreosProgramado() {
+  if (sondeoPermitidoNeon_(new Date())) enviarCorreos();
+}
+function revisarCorreoProgramado() {
+  if (sondeoPermitidoNeon_(new Date())) revisarCorreo();
+}
+// La tarea diaria de nómina, provisión y amortización NO usa el horario de ahorro.
+// enviarCorreos y revisarCorreo ejecutados manualmente tampoco están restringidos.
+function estadoAhorroNeon() {
+  var h = horarioNeon_(PropertiesService.getScriptProperties());
+  Logger.log(JSON.stringify({ ahorro: modoAhorroNeon_(), zona: 'America/Caracas',
+    horario: h, sondeoAhora: sondeoPermitidoNeon_(new Date()),
+    activadores: ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); }) }));
+}
+
 /* ---------------------------------------------------------------- activadores */
 function activarRobot() {
+  var ahorro = modoAhorroNeon_();
   desactivarRobot();
-  ScriptApp.newTrigger('enviarCorreos').timeBased().everyMinutes(10).create();
-  ScriptApp.newTrigger('revisarCorreo').timeBased().everyHours(1).create();
-  ScriptApp.newTrigger('tareaDiaria').timeBased().everyDays(1).atHour(8).create();
-  Logger.log('Robot activado: correos cada 10 min, revisión del correo cada hora y tarea diaria ~8:00.');
+  ScriptApp.newTrigger('enviarCorreosProgramado').timeBased().everyMinutes(ahorro ? 30 : 10).create();
+  ScriptApp.newTrigger('revisarCorreoProgramado').timeBased().everyHours(1).create();
+  ScriptApp.newTrigger('tareaDiaria').timeBased().everyDays(1).atHour(8).inTimezone('America/Caracas').create();
+  Logger.log(ahorro ? 'Ahorro Neon: salida cada 30 min en horario autorizado, revisión cada hora; tarea diaria SIEMPRE.' : 'Robot normal: salida cada 10 min, revisión cada hora, tarea diaria ~8:00 Caracas.');
 }
 function desactivarRobot() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (['enviarCorreos', 'revisarCorreo', 'tareaDiaria'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
+    if (['enviarCorreos', 'revisarCorreo', 'enviarCorreosProgramado', 'revisarCorreoProgramado', 'tareaDiaria'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
 }
 

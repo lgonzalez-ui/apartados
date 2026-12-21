@@ -6,6 +6,7 @@
  */
 import path from 'node:path';
 import { ESQUEMA } from './esquema';
+import { asegurarEsquema } from './db-init';
 
 export type Q = (text: string, params?: unknown[]) => Promise<any[]>;
 export interface Db {
@@ -15,11 +16,11 @@ export interface Db {
 }
 
 // Una sola conexión por proceso (las rutas y las acciones del servidor se empaquetan por separado).
-const G = globalThis as unknown as { __apartadosDb?: Promise<Db> | null };
+const G = globalThis as unknown as { __apartadosDbOpt?: Promise<Db> | null };
 
 export function db(): Promise<Db> {
-  if (!G.__apartadosDb) G.__apartadosDb = crear().catch(e => { G.__apartadosDb = null; throw e; });
-  return G.__apartadosDb;
+  if (!G.__apartadosDbOpt) G.__apartadosDbOpt = crear().catch(e => { G.__apartadosDbOpt = null; throw e; });
+  return G.__apartadosDbOpt;
 }
 
 async function crear(): Promise<Db> {
@@ -42,9 +43,27 @@ async function crearNeon(url: string): Promise<Db> {
   const limpia = segura.replace(/([?&])channel_binding=[^&]*&?/i, '$1').replace(/[?&]$/, '');
   const pool = new Pool({ connectionString: limpia, max: 3, idleTimeoutMillis: 10000, connectionTimeoutMillis: 15000 });
   pool.on('error', () => { /* conexión inactiva cerrada por el servidor: el pool abre otra */ });
-  // Al arrancar, crea las tablas que falten (las versiones nuevas de la app pueden agregar tablas). Si falla, sigue igual.
-  try { await pool.query(esquema()); } catch { /* otra instancia la está creando al mismo tiempo */ }
   const q: Q = async (text, params = []) => (await pool.query(text, params as any[])).rows;
+  // La instalación histórica se ejecuta una vez, no en cada arranque frío de Vercel.
+  // Una instalación incompleta se revierte y no recibe marcador de éxito.
+  try {
+    await asegurarEsquema(q, async fn => {
+      const c = await pool.connect();
+      let descartar = false;
+      try {
+        await c.query('BEGIN');
+        await fn(async (t, p = []) => (await c.query(t, p as any[])).rows, async sql => { await c.query(sql); });
+        const fin = await c.query('COMMIT');
+        if (fin.command !== 'COMMIT') throw new Error('No se pudo completar la instalación de la base.');
+      } catch (e) {
+        try { await c.query('ROLLBACK'); } catch { descartar = true; }
+        throw e;
+      } finally { c.release(descartar); }
+    }, esquema());
+  } catch (e) {
+    await pool.end().catch(() => {});
+    throw e;
+  }
   return {
     q,
     tx: async fn => {
@@ -74,7 +93,7 @@ async function crearPglite(dir: string): Promise<Db> {
   const { PGlite } = await import(/* webpackIgnore: true */ nombre);
   const pg = dir === 'memoria' ? new PGlite() : new PGlite(path.resolve(dir));
   await pg.waitReady;
-  await pg.exec(esquema());   // crea lo que falte
+  await pg.exec(esquema());   // crea lo que falte en pruebas locales
   return {
     q: async (t, p = []) => (await pg.query(t, p as any[])).rows as any[],
     tx: fn => pg.transaction(async (tx: any) => fn(async (t: string, p: unknown[] = []) => (await tx.query(t, p)).rows)),

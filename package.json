@@ -12,7 +12,8 @@
     "test:unidades": "tsx tests/unidades.test.ts",
     "test:amortizaciones": "node --import tsx tests/amortizaciones.test.ts",
     "test:amortizaciones-semanales": "node --import tsx tests/amortizaciones-semanales.test.ts",
-    "test:amortizaciones-diciembre": "node --import tsx tests/amortizaciones-diciembre.test.ts"
+    "test:amortizaciones-diciembre": "node --import tsx tests/amortizaciones-diciembre.test.ts",
+    "test:neon": "node --import tsx tests/neon-ahorro-db.test.ts && node tests/neon-ahorro-robot.test.cjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",
