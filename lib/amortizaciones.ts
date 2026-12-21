@@ -220,20 +220,38 @@ export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:st
     const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(Boolean))];
     const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
     etapa='incorporación de cuentas';
-    await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r,'Cuenta '||r||' - descripción pendiente de validar'
-         FROM jsonb_array_elements_text($2::jsonb) r ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
+    await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion)
+         SELECT $1, x.cuenta, 'Cuenta '||x.cuenta||' - descripción pendiente de validar'
+         FROM jsonb_array_elements_text($2::jsonb) AS x(cuenta)
+         ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
     etapa='incorporación de proveedores';
-    await q(`INSERT INTO terceros(empresa_id,nit,razon_social) SELECT $1,k,v FROM jsonb_each_text($2::jsonb) AS kv(k,v)
-         ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
+    await q(`INSERT INTO terceros(empresa_id,nit,razon_social)
+         SELECT $1, kv.key, kv.value FROM jsonb_each_text($2::jsonb) AS kv(key,value)
+         ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social
+         WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
     etapa='guardado de documentos';
     await guardarDocs(q,id,a,ds,'AMORTIZACION BS');
-    etapa='verificación del catálogo guardado';
-    const result=await leerCatalogoAmortizacion(q,id,a);
-    const guardadas=new Set((result.documentos||[]).map(d=>d.clave));
-    const faltantes=ds.filter(d=>!guardadas.has(d.clave));
-    if(faltantes.length)throw new Error('No se verificaron '+faltantes.length+' documentos.');
-    if(result.cuentasFaltantes.length)throw new Error('Quedaron cuentas sin incorporar: '+result.cuentasFaltantes.join(', '));
-    return result;
+    // Verificación deliberadamente ligera dentro de la transacción. No llamar aquí
+    // a leerCatalogoAmortizacion/maestros/contexto: una incidencia en centros,
+    // distribuciones o reglas no debe revertir la importación del catálogo.
+    etapa='verificación directa de documentos';
+    const claves=ds.map(d=>d.clave);
+    const guardadas=await q(`SELECT clave FROM amortizaciones_documentos
+      WHERE empresa_id=$1 AND clave = ANY($2::text[])`,[id,claves]);
+    const setGuardadas=new Set(guardadas.map((r:any)=>String(r.clave)));
+    const faltantes=claves.filter(k=>!setGuardadas.has(k));
+    if(faltantes.length)throw new Error('No se verificaron '+faltantes.length+' documentos: '+faltantes.slice(0,10).join(', '));
+    etapa='verificación directa de cuentas';
+    const cuentasGuardadas=await q(`SELECT cuenta FROM plan_cuentas
+      WHERE empresa_id=$1 AND cuenta = ANY($2::text[])`,[id,cuentas]);
+    const setCuentas=new Set(cuentasGuardadas.map((r:any)=>String(r.cuenta)));
+    const cuentasFaltantes=cuentas.filter(c=>!setCuentas.has(c));
+    if(cuentasFaltantes.length)throw new Error('Quedaron cuentas sin incorporar: '+cuentasFaltantes.join(', '));
+    const proveedoresGuardados=await q(`SELECT nit FROM terceros
+      WHERE empresa_id=$1 AND nit = ANY($2::text[])`,[id,[...proveedores.keys()]]);
+    return {total:ds.length,documentos:ds.map(d=>({clave:d.clave,nit:d.nit})),
+      proveedores:proveedoresGuardados.length,cuentas:cuentasGuardadas.length,
+      faltantes:[],cuentasFaltantes:[]};
   }catch(e:any){
     const detalle=e?.message||String(e);
     throw new Error('No se pudo completar la importación del catálogo durante '+etapa+'. '+detalle);
