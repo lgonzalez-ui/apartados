@@ -227,20 +227,13 @@ export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:st
          ON CONFLICT(empresa_id,nit) DO UPDATE SET razon_social=EXCLUDED.razon_social WHERE terceros.razon_social=''`,[id,JSON.stringify(Object.fromEntries(proveedores))]);
     etapa='guardado de documentos';
     await guardarDocs(q,id,a,ds,'AMORTIZACION BS');
-    etapa='verificación directa de documentos guardados';
-    // No reconstruir aquí toda la vista del catálogo (maestros, perfiles y reglas)
-    // dentro de la transacción. La importación solo verifica persistencia por clave;
-    // la interfaz consulta y pinta el catálogo después del COMMIT.
-    const claves=ds.map(d=>d.clave);
-    const guardadas=await q('SELECT clave FROM amortizaciones_documentos WHERE empresa_id=$1 AND clave=ANY($2::text[])',[id,claves]);
-    const presentes=new Set(guardadas.map((d:any)=>String(d.clave)));
-    const faltantes=claves.filter(k=>!presentes.has(k));
-    if(faltantes.length)throw new Error('No se verificaron '+faltantes.length+' documentos: '+faltantes.slice(0,10).join(', '));
-    const [cuentasActuales,proveedoresActuales]=await Promise.all([
-      q('SELECT COUNT(DISTINCT cuenta)::int AS n FROM amortizaciones_documentos WHERE empresa_id=$1',[id]),
-      q('SELECT COUNT(DISTINCT nit)::int AS n FROM amortizaciones_documentos WHERE empresa_id=$1',[id])
-    ]);
-    return {total:claves.length,documentos:claves.length,cuentas:Number(cuentasActuales[0]?.n||0),proveedores:Number(proveedoresActuales[0]?.n||0),clavesVerificadas:true};
+    etapa='verificación del catálogo guardado';
+    const result=await leerCatalogoAmortizacion(q,id,a);
+    const guardadas=new Set((result.documentos||[]).map(d=>d.clave));
+    const faltantes=ds.filter(d=>!guardadas.has(d.clave));
+    if(faltantes.length)throw new Error('No se verificaron '+faltantes.length+' documentos.');
+    if(result.cuentasFaltantes.length)throw new Error('Quedaron cuentas sin incorporar: '+result.cuentasFaltantes.join(', '));
+    return result;
   }catch(e:any){
     const detalle=e?.message||String(e);
     throw new Error('No se pudo completar la importación del catálogo durante '+etapa+'. '+detalle);

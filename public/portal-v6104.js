@@ -1788,17 +1788,11 @@ function pintarAmCatalogo(cat,emp){
       return {ok:true,actual};
     };
     try{
-      const resultado=await call(emp,'amortizarCatalogoImportar',data);
+      await call(emp,'amortizarCatalogoImportar',data);
       if(S.emp!==emp)return;
-      // La escritura se confirmó en el servidor. La consulta posterior es solo lectura;
-      // si falla la reconstrucción visual, no se repite la importación.
-      try{
-        const verificado=await comprobarGuardado();
-        if(!verificado.ok)throw new Error('Faltan '+verificado.faltan.length+' documentos al verificar.');
-        msg('Catálogo guardado y verificado: '+(verificado.actual.total||resultado.total||0)+' documentos, '+(verificado.actual.cuentas||[]).length+' cuentas destino.');
-      }catch(refresco){
-        msg('El servidor confirmó el guardado de '+(resultado.total||0)+' documentos. La actualización de la vista falló: '+(refresco.message||String(refresco))+'. No vuelva a importar; recargue la página y consulte el catálogo.','info');
-      }
+      const verificado=await comprobarGuardado();
+      if(!verificado.ok)throw new Error('El guardado no quedó completo. Faltan '+verificado.faltan.length+' documentos; no vuelva a importar hasta revisar el detalle.');
+      msg('Catálogo guardado y verificado: '+(verificado.actual.total||0)+' documentos, '+(verificado.actual.cuentas||[]).length+' cuentas destino.');
     }catch(e){
       // Antes de permitir un segundo intento, comprobar si la transacción sí quedó confirmada.
       try{
