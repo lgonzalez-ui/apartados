@@ -485,3 +485,18 @@ header.top h1 { letter-spacing: -.015em; }
 #amEdicionError:empty{display:none}
 @media(max-width:1100px){.am-edit-fields{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:580px){.am-edit-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Corrección de líneas del mayor guardado: importación, no reverso. */
+.modal:has(.am-corr){max-width:1120px}
+.am-corr h3{margin-top:0}
+.am-corr-controls{display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px}
+.am-corr-controls label,.am-corr-motivo{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;min-width:0}
+.am-corr-controls input,.am-corr-controls select{width:100%;min-width:0}
+.am-corr #amCorrTabla .tw{max-height:36vh}
+.am-corr #amCorrTabla td{white-space:normal;overflow-wrap:anywhere;padding:7px 8px;font-size:12px}
+.am-corr #amCorrTabla td input[type=checkbox]{width:16px;min-width:16px;height:16px}
+.am-corr #amCorrTabla td.num{white-space:nowrap}
+.am-corr-resumen{margin:12px 0}
+.am-corr-motivo{margin:10px 0}
+.am-corr .am-check input{flex:none}
+@media(max-width:650px){.am-corr-controls{grid-template-columns:1fr}.am-corr #amCorrTabla table{min-width:650px}}

@@ -1093,7 +1093,7 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
       if(actual?.entrada?.semanal&&mismoEjercicio(actual)){
         const firma=(v:Movimiento)=>JSON.stringify([v.asiento,v.fecha,v.cuenta,v.fuente,v.nit,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd]);
         const cuentaMovs=new Map<string,number>();for(const v of movs){const k=firma(v);cuentaMovs.set(k,(cuentaMovs.get(k)||0)+1);}
-        for(const v of actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per)){const k=firma(v),n=cuentaMovs.get(k)||0;if(!n)throw new Error('Faltan movimientos de la última carga acumulada: '+v.asiento+' / '+v.fuente+'. Revise el mayor actualizado antes de continuar.');cuentaMovs.set(k,n-1);}
+        for(const v of actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per)){const k=firma(v),n=cuentaMovs.get(k)||0;if(!n)throw new Error('Faltan movimientos de la última carga acumulada: '+v.asiento+' / '+v.fuente+'. Cargue el mayor completo acumulado del mes (no solo líneas adicionales). Si importó líneas de otra casa por error, use Corregir líneas importadas en la revisión guardada.');cuentaMovs.set(k,n-1);}
       }
       // Una carga mensual no puede certificar un histórico preliminar incompleto.
       // Para resolverlo, reconstruir el ejercicio o confirmarlo explícitamente.
@@ -1110,6 +1110,65 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
   await asegurarCuentasFebeca(q,id);const result=await calcularGuardado(q,id,entrada,ds,await maestros(q,id));await guardarProceso(q,id,a,entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 async function proceso(q:Q,id:number,per:string){const [r]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[id,per]);return r?.datos;}
+// Corrección de una importación equivocada (no es reverso contable ni asiento SFL).
+// Siempre opera sobre la base más reciente del ejercicio; no cambia el catálogo
+// ni sobrescribe los cargadores confirmados. Identidad de fila: posición dentro
+// de una instantánea exacta, sellada para evitar modificar otra carga concurrente.
+async function datosCorreccionMayor(q:Q,id:number,a:Acceso,per:string){
+  exigir(a);if(!periodoValido(per))throw new Error('Seleccione un período válido.');
+  await bloquearSemana(q,id);await sinAbierto(q,id);
+  const d=await proceso(q,id,per);
+  if(d?.version!==6000||!d.entrada?.semanal||!Array.isArray(d.entrada.movs))throw new Error('Procese el mayor semanal antes de corregir una importación.');
+  const entrada:Entrada=d.entrada;
+  const [posterior]=await q('SELECT periodo FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo>$2 ORDER BY periodo DESC LIMIT 1',[id,per]);
+  if(posterior)throw new Error('Abra el período más reciente guardado ('+posterior.periodo+') para corregir las líneas de su base acumulada.');
+  const [futuro]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,entrada.fecha]);
+  if(futuro)throw new Error('Hay amortizaciones confirmadas posteriores al corte; no puede cambiar esta base.');
+  const ds=await docs(q,id),m=await maestros(q,id),registros=await registrosSemana(q,id,per,entrada.desde,entrada.fecha);
+  const clavesConfirmadas=new Set(registros.map(v=>v.clave.replace(/\|CTA:[^|]+$/,'')));
+  const asientosConfirmados=new Set(registros.map(v=>v.periodo+'|'+norm(v.asiento)));
+  const protegidos=new Set<Movimiento>();
+  // Protege también los cargos/documentos asociados a un asiento confirmado,
+  // aunque la línea original provenga de otro asiento o haya sido cruzada.
+  for(const g of gruposCalculo(entrada.movs,ds,m,registros)){
+    if(clavesConfirmadas.has(g.clave.replace(/\|CTA:[^|]+$/,''))||g.cruces.some(c=>clavesConfirmadas.has(c.desde.replace(/\|CTA:[^|]+$/,''))||clavesConfirmadas.has(c.hacia.replace(/\|CTA:[^|]+$/,''))))for(const v of g.movs)protegidos.add(v);
+  }
+  const bloqueos=entrada.movs.map(v=>!v.asiento?'Movimiento agregado de auxiliar: corrija su archivo de apertura.':protegidos.has(v)||asientosConfirmados.has(v.periodo+'|'+norm(v.asiento))?'Documento o asiento asociado a amortización confirmada.':'');
+  const huella=createHash('sha256').update(JSON.stringify([id,per,entrada.fecha,entrada.asiento,entrada.movs,registros,bloqueos])).digest('hex');
+  const calculado=await calcularGuardado(q,id,entrada,ds,m);
+  if(calculado.cuadre.diferenciaBs||calculado.cuadre.diferenciaUsd)throw new Error('La base ya presenta diferencias de cuadre: revise el mayor antes de corregir líneas.');
+  return {entrada,ds,m,huella,bloqueos,calculado};
+}
+export async function leerCorreccionMayorAmortizacion(q:Q,id:number,a:Acceso,per:string){
+  const x=await datosCorreccionMayor(q,id,a,per);
+  return {huella:x.huella,periodo:per,desde:x.entrada.desde,fecha:x.entrada.fecha,cuentas:x.calculado.cuadre.cuentas.map(c=>({cuenta:c.cuenta,bs:c.contableBs,usd:c.contableUsd})),movimientos:x.entrada.movs.map((v,i)=>({...v,i,bloqueo:x.bloqueos[i]}))};
+}
+export async function corregirMayorAmortizacion(q:Q,id:number,a:Acceso,per:string,f:any){
+  exigir(a);
+  if(f?.confirmar!==true)throw new Error('Confirme que las líneas fueron importadas por error y no pertenecen al mayor de esta casa.');
+  const motivo=str(f.motivo);
+  if(motivo.length<8||motivo.length>500)throw new Error('Indique el motivo de la corrección (entre 8 y 500 caracteres).');
+  if(!Array.isArray(f.indices)||!f.indices.length||f.indices.length>50||!f.indices.every((i:unknown)=>typeof i==='number'&&Number.isSafeInteger(i)&&i>=0)||new Set(f.indices).size!==f.indices.length)throw new Error('Seleccione entre 1 y 50 líneas distintas.');
+  const x=await datosCorreccionMayor(q,id,a,per);
+  if(f.huella!==x.huella)throw new Error('La base cambió desde que abrió la revisión. Cierre y vuelva a consultar las líneas.');
+  const indices=new Set<number>(f.indices);
+  for(const i of indices){if(i>=x.entrada.movs.length)throw new Error('Línea no encontrada en la base.');if(x.bloqueos[i])throw new Error(x.bloqueos[i]);}
+  const excluidas=x.entrada.movs.filter((_,i)=>indices.has(i));
+  const entrada:Entrada={...x.entrada,movs:x.entrada.movs.filter((_,i)=>!indices.has(i))};
+  const result=await calcularGuardado(q,id,entrada,x.ds,x.m);
+  // Validación independiente por cuenta y moneda. Cualquier cambio indirecto
+  // del histórico confirmado bloquea toda la operación; no se escribe a medias.
+  for(const anterior of x.calculado.cuadre.cuentas){
+    const nueva=result.cuadre.cuentas.find(c=>c.cuenta===anterior.cuenta)!;
+    const neto=(mon:'Bs'|'Usd')=>excluidas.filter(v=>v.cuenta===anterior.cuenta).reduce((n,v)=>n+v['deb'+mon as 'debBs'|'debUsd']-v['cre'+mon as 'creBs'|'creUsd'],0);
+    if(Math.abs(red(anterior.contableBs-neto('Bs'))-red(nueva.contableBs))>.011||Math.abs(red(anterior.contableUsd-neto('Usd'))-red(nueva.contableUsd))>.011||Math.abs(anterior.confirmadosBs-nueva.confirmadosBs)>.000001||Math.abs(anterior.confirmadosUsd-nueva.confirmadosUsd)>.000001)
+      throw new Error('La corrección alteraría el histórico confirmado o el saldo de '+anterior.cuenta+'. Revise las líneas seleccionadas.');
+  }
+  if(result.cuadre.diferenciaBs||result.cuadre.diferenciaUsd)throw new Error('La corrección no cuadra en ambas monedas. No se guardaron cambios.');
+  await guardarProceso(q,id,a,entrada,result);
+  for(const v of excluidas)await bitacora(q,id,a.email,'CORRECCION MAYOR AMORTIZACION',JSON.stringify({periodo:per,motivo,fecha:v.fecha,asiento:v.asiento,cuenta:v.cuenta,fuente:v.fuente,nit:v.nit,referencia:v.ref,debBs:v.debBs,creBs:v.creBs,debUsd:v.debUsd,creUsd:v.creUsd}));
+  return {...result,envios:await estadoEnvios(q,id,per),correccion:{excluidas:excluidas.length,antes:{bs:x.calculado.totals.saldoContableBs,usd:x.calculado.totals.saldoContableUsd},despues:{bs:result.totals.saldoContableBs,usd:result.totals.saldoContableUsd}}};
+}
 export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string){
   exigir(a);await bloquearSemana(q,id);const d=await proceso(q,id,per);if(![5912,5913,5914,5915,5916,5917,6000].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');
   await asegurarCuentasFebeca(q,id);

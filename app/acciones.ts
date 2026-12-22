@@ -94,6 +94,8 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   amortizarRecalcular: { tx: true, fn: (q,id,a,[periodo]) => AM.recalcularAmortizacion(q,id,a,String(periodo)) },
   amortizarCatalogoImportar: { tx: true, fn: (q,id,a,[archivo,opciones]) => AM.importarCatalogoAmortizacion(q,id,a,String(archivo||''),opciones) },
   amortizarProcesar: { tx: true, fn: (q, id, a, [datos]) => AM.procesarAmortizacion(q, id, a, datos || {}) },
+  amortizarMayorCorreccionLeer: { tx:true, fn:(q,id,a,[periodo])=>AM.leerCorreccionMayorAmortizacion(q,id,a,String(periodo)) },
+  amortizarMayorCorregir: { tx:true, fn:(q,id,a,[periodo,f])=>AM.corregirMayorAmortizacion(q,id,a,String(periodo),f) },
   amortizarGuardarClasificacion: { tx: true, fn: (q, id, a, [periodo, filas]) => AM.guardarClasificacionAmortizacion(q, id, a, String(periodo), filas || []) },
   amortizarHistorial: { fn: (q, id, a) => AM.leerHistorialAmortizacion(q, id, a) },
   amortizarAjusteResidualGuardar: { tx:true, fn:(q,id,a,[periodo,f])=>AM.guardarAjusteResidualBs(q,id,a,String(periodo),f) },
