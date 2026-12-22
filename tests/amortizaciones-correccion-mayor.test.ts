@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ExcelJS from 'exceljs';
+import {PGlite} from '@electric-sql/pglite';
+import type {Q} from '../lib/db';
+import * as AM from '../lib/amortizaciones';
+const a={conta:true,areas:[],email:'pruebas@example.test'};
+const PREP='1.2.1.01.1.006',AC='1.2.1.01.2.006',G='7.1.3.18.1.006',CC='01.01.080.01',p='2026-12';
+const headers=['Fecha','Cuenta Contable','Asiento','Fuente','Referencia','Nit','Débito VES','Crédito VES','Débito Dólar','Crédito Dólar'];
+async function mayor(rows:any[][]){const w=new ExcelJS.Workbook();const s=w.addWorksheet('Mayor');s.addRow(headers);rows.forEach(r=>s.addRow(r));return Buffer.from(await w.xlsx.writeBuffer()).toString('base64');}
+async function main(){
+ const pg=new PGlite();await pg.exec(fs.readFileSync(new URL('../db/schema.sql',import.meta.url),'utf8'));
+ const q:Q=async(t,p=[]) => (await pg.query(t,p as any[])).rows as any[];
+ const tx=<T>(f:(t:Q)=>Promise<T>)=>pg.transaction(async t=>f(async(s,p=[]) => (await t.query(s,p as any[])).rows as any[]));
+ const [e]=await q("INSERT INTO empresas(codigo,prefijo) VALUES('SILLACA','SIL') RETURNING id"),id=Number(e.id);
+ const [other]=await q("INSERT INTO empresas(codigo,prefijo) VALUES('BEVAL','BEV') RETURNING id"),otro=Number(other.id);
+ for(const cuenta of [PREP,AC,G])await q('INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,cuenta,'Prueba']);
+ await q('INSERT INTO centros_costo(empresa_id,cc) VALUES($1,$2)',[id,CC]);
+ const real=process.argv[2];const rows:any[][]=[];
+ if(real){const wb=new ExcelJS.Workbook();await wb.xlsx.load(fs.readFileSync(real) as any);const {movs}=AM.leerMayor(wb,'2026-11','2026-07',true);
+ for(const v of movs)rows.push([v.fecha,v.cuenta,v.asiento,v.fuente,v.ref,v.nit,v.debBs,v.creBs,v.debUsd,v.creUsd]);}
+ const util=['2026-11-10',PREP,'CP7777','FAC7777','PRUEBA SERVICIO','J99234567',800,0,80,0];
+ const legitDec=['2026-12-02',PREP,'CP8888','FAC8888','PRUEBA SERVICIO DICIEMBRE','J99234568',90,0,9,0];
+ rows.push(util,legitDec);
+ const bad1=['2026-11-17',PREP,'CG99999981','FAC99999981','PRUEBA CONTABILIDAD CORPORATIVA CARGO','J99999981',123456.78,0,123.45,0];
+ const bad2=['2026-12-03',AC,'CG99999982','FAC99999982','PRUEBA CONTABILIDAD CORPORATIVA ABONO','J99999982',0,3210.20,0,3.21];
+ const proc=async(per:string,date:string,rs:any[][],alcance:'mes'|'ejercicio'='ejercicio')=>{const b=await mayor(rs);return tx(t=>AM.procesarAmortizacion(t,id,a,{periodo:per,fecha:date,asiento:'CG9555',mayor:b,semanal:true,alcanceMayor:alcance,historialConfirmado:true}));};
+ const limpio=await proc(p,'2026-12-21',rows);
+ const antes=await proc(p,'2026-12-21',[...rows,bad1,bad2]);
+ const f=antes.partidas.find(v=>v.clave==='7777|J99234567')!;
+ const edit={clave:f.clave,tipo:'GASTO',cuenta:G,cc:CC,contrapartida:AC,inicio:p,meses:2,confirmarPlazo:true};
+ await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,p,[edit]));
+ // Subir la reversa aislada no equivale a cargar el acumulado mensual.
+ const rev=['2026-12-03',PREP,'CG99999983','FAC99999981','REVERSO PRUEBA','J99999981',0,123456.78,0,123.45];
+ await assert.rejects(proc(p,'2026-12-21',[rev],'mes'),/mayor completo acumulado del mes/);
+ // Guardar un proceso anterior no permite corregirlo si existe diciembre.
+ await proc('2026-11','2026-11-30',[...rows,bad1]);
+ await assert.rejects(tx(t=>AM.leerCorreccionMayorAmortizacion(t,id,a,'2026-11')),/más reciente/);
+ const previo=await tx(t=>AM.leerCorreccionMayorAmortizacion(t,id,a,p));
+ const indices=previo.movimientos.filter(v=>v.asiento==='CG99999981'||v.asiento==='CG99999982').map(v=>v.i);
+ assert.equal(indices.length,2);assert.equal(previo.movimientos.length,rows.length+2);
+ const solicitud={huella:previo.huella,indices,motivo:'Dos líneas corporativas de prueba',confirmar:true};
+ await assert.rejects(tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,{...solicitud,confirmar:false})),/Confirme/);
+ await assert.rejects(tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,{...solicitud,indices:[indices[0],indices[0]]})),/distintas/);
+ await assert.rejects(tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,{...solicitud,huella:'otro'})),/base cambió/);
+ await assert.rejects(tx(t=>AM.corregirMayorAmortizacion(t,id,{...a,conta:false},p,solicitud)),/Solo Contabilidad/);
+ assert.equal((await tx(t=>AM.leerCorreccionMayorAmortizacion(t,id,a,p))).movimientos.length,rows.length+2);
+ const res=await tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,solicitud));
+ assert.equal(res.correccion.excluidas,2);
+ assert.equal(res.totals.saldoContableBs,limpio.totals.saldoContableBs);
+ assert.equal(res.totals.saldoContableUsd,limpio.totals.saldoContableUsd);
+ assert.deepEqual(res.cuadre.cuentas.map(c=>[c.contableBs,c.contableUsd]),limpio.cuadre.cuentas.map(c=>[c.contableBs,c.contableUsd]));
+ assert.equal(res.cuadre.diferenciaBs,0);assert.equal(res.cuadre.diferenciaUsd,0);
+ assert.equal(res.partidas.find(v=>v.clave===f.clave)?.meses,2);
+ const audit=await q("SELECT detalle FROM bitacora WHERE empresa_id=$1 AND accion='CORRECCION MAYOR AMORTIZACION'",[id]);
+ assert.equal(audit.length,2);assert.deepEqual(audit.map(v=>JSON.parse(v.detalle).asiento).sort(),['CG99999981','CG99999982']);
+ assert.equal((await q('SELECT count(*)::int n FROM amortizaciones_envios WHERE empresa_id=$1',[id]))[0].n,0);
+ assert.equal((await q('SELECT count(*)::int n FROM amortizaciones_procesos WHERE empresa_id=$1',[otro]))[0].n,0);
+ await assert.rejects(tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,solicitud)),/base cambió/);
+ assert.equal((await tx(t=>AM.recalcularAmortizacion(t,id,a,p))).totals.saldoContableBs,limpio.totals.saldoContableBs);
+ const re=await proc(p,'2026-12-21',[legitDec],'mes');assert.equal(re.totals.saldoContableBs,limpio.totals.saldoContableBs);assert.equal(re.totals.saldoContableUsd,limpio.totals.saldoContableUsd);
+ console.log('SILLACA:',real?'mayor real histórico + dos líneas erróneas simuladas':'mayor sintético',JSON.stringify({antes:res.correccion.antes,despues:res.correccion.despues,excluidas:2,documentos:res.partidas.length,cuadre:[res.cuadre.diferenciaBs,res.cuadre.diferenciaUsd]}));
+ // Separar el escenario de confirmado, con base íntegramente sintética.
+ await q('DELETE FROM amortizaciones_procesos WHERE empresa_id=$1',[id]);
+ await q('DELETE FROM amortizaciones_documentos WHERE empresa_id=$1',[id]);
+ const valid=await proc(p,'2026-12-07',[util]);
+ await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,p,[{...edit,clave:valid.partidas[0].clave}]));
+ const env=await tx(t=>AM.generarSemanaAmortizacion(t,id,a,p));
+ await assert.rejects(tx(t=>AM.leerCorreccionMayorAmortizacion(t,id,a,p)),/cargador pendiente/);
+ await tx(t=>AM.confirmarSemanaAmortizacion(t,id,a,env.id,'CONFIRMADO'));
+ const confirmarAntes=(await q("SELECT datos,estado FROM amortizaciones_envios WHERE id=$1",[env.id]))[0];
+ const conError=await proc(p,'2026-12-21',[util,bad1,bad2]);
+ const lista=await tx(t=>AM.leerCorreccionMayorAmortizacion(t,id,a,p));
+ const prot=lista.movimientos.find(v=>v.asiento==='CP7777')!;
+ assert.match(prot.bloqueo,/confirmada/);
+ const req={huella:lista.huella,indices:[prot.i],motivo:'Importación de prueba',confirmar:true};
+ await assert.rejects(tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,req)),/confirmada/);
+ const ids=lista.movimientos.filter(v=>v.asiento?.startsWith('CG9999998')).map(v=>v.i);
+ const corregido=await tx(t=>AM.corregirMayorAmortizacion(t,id,a,p,{...req,indices:ids}));
+ assert.equal(corregido.totals.saldoContableBs,700);assert.equal(corregido.totals.saldoContableUsd,70);
+ assert.equal(corregido.totals.amortizadoBs,100);assert.equal(corregido.totals.propuestoBs,200);assert.equal(conError.totals.amortizadoBs,3310.2);
+ assert.deepEqual((await q("SELECT datos,estado FROM amortizaciones_envios WHERE id=$1",[env.id]))[0],confirmarAntes);
+ console.log('Confirmaciones: bloqueo de cargador abierto y de documentos confirmados, conservación del asiento confirmado, saldo y cuota pendientes correctos.');
+ await pg.close();
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
