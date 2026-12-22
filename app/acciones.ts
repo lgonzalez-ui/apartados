@@ -96,6 +96,7 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   amortizarProcesar: { tx: true, fn: (q, id, a, [datos]) => AM.procesarAmortizacion(q, id, a, datos || {}) },
   amortizarGuardarClasificacion: { tx: true, fn: (q, id, a, [periodo, filas]) => AM.guardarClasificacionAmortizacion(q, id, a, String(periodo), filas || []) },
   amortizarHistorial: { fn: (q, id, a) => AM.leerHistorialAmortizacion(q, id, a) },
+  amortizarAjusteResidualGuardar: { tx:true, fn:(q,id,a,[periodo,f])=>AM.guardarAjusteResidualBs(q,id,a,String(periodo),f) },
   amortizarMercadeoGuardar: { tx:true, fn:(q,id,a,[periodo,f])=>AM.guardarMercadeoManual(q,id,a,String(periodo),f) },
   amortizarGenerarSemana: { tx: true, fn: (q,id,a,[periodo,modo]) => AM.generarSemanaAmortizacion(q,id,a,String(periodo),String(modo||"todos")) },
   amortizarDescargarSemana: { fn: (q,id,a,[envio]) => AM.descargarSemanaAmortizacion(q,id,a,Number(envio)) },
@@ -127,7 +128,7 @@ export async function rpc(empresa: string, op: string, args: any[] = []): Promis
         'distribuciones','guardarDistribucion','guardarDistribucionMixta','eliminarDistribucion','guardarCentrosCosto',
         'catalogo','guardarItem','crearSimple','eliminarItem','simularItem',
         'cuentas','guardarCuenta','eliminarCuenta','terceros','guardarTercero','eliminarTercero',
-        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision','amortizarNitImportar','amortizarAsistentePrevia','amortizarAsistenteGuardar','amortizarCatalogoExportar','amortizarCatalogoLeer','amortizarCuentasReglas','amortizarReglaGuardar','amortizarCatalogoPrevia','amortizarLeerProceso','amortizarRecalcular','amortizarCatalogoImportar','amortizarProcesar','amortizarGuardarClasificacion','amortizarMercadeoGuardar','amortizarHistorial','amortizarExportar'
+        'parametros','guardarParametros','responsables','guardarResponsables','guardarConfig','provision','amortizarNitImportar','amortizarAsistentePrevia','amortizarAsistenteGuardar','amortizarCatalogoExportar','amortizarCatalogoLeer','amortizarCuentasReglas','amortizarReglaGuardar','amortizarCatalogoPrevia','amortizarLeerProceso','amortizarRecalcular','amortizarCatalogoImportar','amortizarProcesar','amortizarGuardarClasificacion','amortizarMercadeoGuardar','amortizarAjusteResidualGuardar','amortizarHistorial','amortizarExportar'
       ].includes(op)) throw new Error('Unidad en parametrización: operación contable o automática aún no habilitada.');
       if (op.startsWith('recup') && e.codigo !== 'PRISMA') throw new Error('Recuperaciones solo para PRISMA.');
       return o.fn(q, e.id, a, args || []);

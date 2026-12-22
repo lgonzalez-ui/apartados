@@ -1,0 +1,28 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const nodes=new Map(),btn={dataset:{amEdit:'0'}};
+const $=s=>{if(!nodes.has(s))nodes.set(s,{value:'',style:{},dataset:{},classList:{toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll(sel){return s==='#amPartidas'&&sel==='[data-am-edit]'?[btn]:[];},scrollIntoView(){}});return nodes.get(s)};
+const cat={tipos:['GASTO'],plan:[],centros:['01.01.080.01'],perfiles:[],detallePerfiles:[]};
+const p={clave:'573|J408081997',nit:'J408081997',proveedor:'DIESELECTRIC',referencia:'F/573 MTTO PLANTA',tipo:'GASTO',cuenta:'7.1.3.11.3.002',cc:'01.01.080.01',saldoContableBs:-33.4925,saldoContableUsd:.0002,propuestoBs:0,propuestoUsd:0,saldoProyectadoBs:-33.4925,saldoProyectadoUsd:.0002,estado:'AJUSTE BS PENDIENTE',pendiente:true,clasificado:true,motivo:'Exceso de amortización en Bs.',ajusteResidual:{monto:33.49,cuenta:'7.1.3.55.1.001',cc:'01.01.080.01',huella:'firma',cuentaEnPlan:false,autorizado:false}};
+const r={versionResidualBs:6139,semanal:{semana:3,origen:'Mayor',historialVerificado:true},envios:[],periodo:'2026-12',fecha:'2026-12-21',asiento:'CG123',partidas:[p],lineas:[],enEspera:0,pendientes:1,clasificados:1,totals:{propuestoBs:0,propuestoUsd:0},warnings:[],cuadre:{cuentas:[],total:{},diferenciaBs:0,diferenciaUsd:0},reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004};
+const calls=[],window={addEventListener(){},scrollTo(){},__rpc:async(emp,op,args)=>{calls.push([emp,op,args]);return {ok:true,r:{...r,pendientes:0,partidas:[{...p,pendiente:false,propuestoBs:-33.49,saldoProyectadoBs:-.0025,estado:'AJUSTE BS AUTORIZADO',ajusteResidual:{...p.ajusteResidual,cuentaEnPlan:true,autorizado:true,nota:'Exceso verificado',usuario:'prueba'}}],lineas:[{},{}]}}}};
+const ctx={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>true,console};
+const page=fs.readFileSync('app/page.tsx','utf8'),src=fs.readFileSync('public/'+page.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1],'utf8');
+vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, "S.emp='BEVAL'; S.amortTab='mensual'; S.amortPeriodo='2026-12'; window.testResidual=(r,cat)=>pintarAmResultado(r,cat,S.emp);})();"),ctx);
+(async()=>{
+ window.testResidual(r,cat);
+ assert.match($('#amResultado').innerHTML,/id="amSfl" disabled/);
+ assert.match($('#amPartidas').innerHTML,/Ajustar saldo Bs\./);
+ btn.onclick();
+ assert.match($('#amEdicion').innerHTML,/7\.1\.3\.55\.1\.001/);
+ assert.match($('#amEdicion').innerHTML,/33\.49/);
+ assert.match($('#amEdicion').innerHTML,/amrPlan/);
+ assert.doesNotMatch($('#amEdicion').innerHTML,/ameMeses/);
+ $('#amrNota').value='Exceso verificado';$('#amrPlan').checked=true;$('#amrConfirmar').checked=true;
+ await $('#amrGuardar').onclick();
+ assert.equal(calls[0][0],'BEVAL');assert.equal(calls[0][1],'amortizarAjusteResidualGuardar');assert.equal(calls[0][2][1].confirmarPlan,true);assert.equal(calls[0][2][1].huella,'firma');
+ assert.match($('#amPartidas').innerHTML,/Ver ajuste Bs\./);
+ assert.doesNotMatch($('#amResultado').innerHTML,/id="amSfl" disabled/);
+ assert.doesNotMatch($('#amPartidas').innerHTML,/-0\.00/);
+ btn.onclick();assert.match($('#amEdicion').innerHTML,/Retirar autorización/);
+ console.log('V61.3.9 UI: vista del ajuste, confirmación, cuenta fija, RPC, estado habilitado y retiro OK');
+})().catch(e=>{console.error(e);process.exitCode=1});

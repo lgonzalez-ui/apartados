@@ -431,3 +431,57 @@ header.top h1 { letter-spacing: -.015em; }
 .logos-entrar { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin: 28px 0; }
 .logos-entrar img { width: 100%; height: 56px; object-fit: contain; }
 @media (prefers-reduced-motion: reduce) { .unidades-grid .casa-card { transition: none; } .unidades-grid .casa-card:hover { transform: none; } }
+
+/* Amortizaciones: revisión compacta y edición múltiple (61.3.10) */
+.am-revision{min-width:0}
+.am-revision-toolbar input{flex:1 1 150px;min-width:120px;max-width:240px}
+.am-revision-toolbar .btn{padding:7px 12px}
+.am-selection-bar{display:flex;align-items:center;gap:9px;flex-wrap:wrap;padding:9px 10px;margin:8px 0;background:var(--gray-50);border:1px solid var(--gray-200);border-radius:var(--radius)}
+#amSeleccionInfo{font-weight:600;font-size:13px}
+.am-selection-hint{font-size:12px;flex:1 1 220px}
+.am-revision-table{width:100%;overflow:auto}
+.am-revision-table table{table-layout:fixed;width:100%;min-width:880px;border-collapse:separate;border-spacing:0;font-size:13px;line-height:1.35}
+.am-revision-table .am-col-accion{width:10%}
+.am-revision-table .am-col-documento{width:23%}
+.am-revision-table .am-col-cuenta{width:15%}
+.am-revision-table .am-col-monto{width:12%}
+.am-revision-table .am-col-estado{width:16%}
+.am-revision-table th,.am-revision-table td{white-space:normal;overflow-wrap:anywhere;padding:8px 7px;vertical-align:top}
+.am-revision-table th{font-size:11px;letter-spacing:.025em}
+.am-revision-table .am-accion{position:sticky;left:0;z-index:2;background:var(--white);border-right:1px solid var(--gray-200)}
+.am-revision-table th.am-accion{top:0;z-index:3;background:var(--gray-50)}
+.am-revision-table .am-selected td{background:var(--acento-suave)}
+.am-row-actions{display:flex;gap:5px;align-items:center;flex-wrap:wrap}
+.am-row-actions .btn{font-size:12px;padding:5px 8px;white-space:normal;line-height:1.2;text-align:center}
+.am-revision-table input[type=checkbox],.am-editor input[type=checkbox]{width:16px;height:16px;min-width:16px;margin:0;flex:none}
+.am-check{display:flex;gap:5px;align-items:center}
+.am-referencia{margin-top:4px;font-size:13px}
+.am-tipo{font-size:11px;color:var(--gray-600)}
+.am-moneda{display:flex;justify-content:space-between;align-items:baseline;gap:4px;font-variant-numeric:tabular-nums;line-height:1.45;white-space:normal}
+.am-moneda small{font-size:10px;color:var(--gray-600);flex:none}
+.am-moneda span{text-align:right;overflow-wrap:anywhere;min-width:0}
+.am-moneda+.am-moneda{margin-top:3px}
+.am-origen,.am-motivo{font-size:12px;margin-top:3px;line-height:1.35}
+.am-origen{color:var(--gray-600)}
+.am-revision-table .pill{white-space:normal;display:inline-block;max-width:100%;font-size:10px}
+.am-editor{border:1px solid var(--gray-300);border-radius:var(--radius);margin:10px 0;padding:12px;background:var(--white)}
+.am-editor h3{margin:0 0 4px}
+.am-editor-title p{margin:0 0 10px}
+.am-bulk-common{display:flex;align-items:end;gap:8px;flex-wrap:wrap;background:var(--gray-50);padding:9px;border-radius:var(--radius);margin-bottom:10px}
+.am-bulk-common label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;min-width:180px;max-width:320px}
+.am-bulk-common select{max-width:100%}
+.am-editor-list{max-height:max(330px,calc(100vh - 270px));overflow:auto;padding:2px;display:grid;gap:8px}
+.am-edit-item{border:1px solid var(--gray-200);border-radius:var(--radius);padding:10px;min-width:0}
+.am-edit-heading{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;font-size:13px;margin-bottom:8px;overflow-wrap:anywhere}
+.am-edit-heading>div:first-child{flex:1 1 220px}
+.am-edit-saldo{min-width:135px;font-size:12px}
+.am-edit-fields{display:grid;grid-template-columns:1fr 1.2fr 1.5fr 1.2fr 1fr .55fr;gap:8px}
+.am-edit-fields label{display:flex;flex-direction:column;min-width:0;font-size:12px;font-weight:600;gap:4px}
+.am-edit-fields input,.am-edit-fields select{width:100%;min-width:0;font-size:13px;padding:7px 6px}
+.am-confirm{margin-top:9px;font-size:12px}
+.am-distribucion{font-size:12px;margin-top:7px}
+.am-editor-footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:10px}
+#amEdicionError{color:var(--status-bad);font-size:13px;flex-basis:100%}
+#amEdicionError:empty{display:none}
+@media(max-width:1100px){.am-edit-fields{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:580px){.am-edit-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -8,6 +8,7 @@ import { cargadorXlsx } from './sfl';
 import { ahoraCaracas, listaCorreos } from './util';
 
 const PREP = '1.2.1.01.1.006', AMORT = '1.2.1.01.2.006', NEUTRO = '00.00.000.00';
+const CUENTA_RESIDUAL_BS='7.1.3.55.1.001';
 const COMBUSTIBLE='7.1.3.35.1.001', HERRAGRO='7.1.3.19.1.012', MEMBRESIA='7.1.3.24.1.001', AUT_MERCADEO='REVISION CONTABILIDAD MERCADEO', AUT_ICT='confirmado por Contabilidad (V59.13)';
 const TIPOS = ['GASTO','ACTIVO FIJO','TRANSITO','BENEFICIO ALIMENTACION','BEE (BONIFICACION ESPECIAL)','NOMINA'];
 const SIN = new Set(['TRANSITO','ACTIVO FIJO']);
@@ -16,7 +17,7 @@ const norm = (v: unknown) => str(v).normalize('NFD').replace(/[\u0300-\u036f]/g,
 const token = (v: unknown) => norm(v).replace(/[^A-Z0-9]/g,'');
 const cuentaValida = (v: string) => /^\d+(\.\d+){4,5}$/.test(v);
 const periodoValido = (v: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
-const red = (v:number) => Math.round((v + Number.EPSILON)*100)/100;
+const red = (v:number) => {const n=Math.round((v + Number.EPSILON)*100)/100;return Object.is(n,-0)?0:n;};
 const periodo = (d:Date) => d.toISOString().slice(0,7);
 const addMonths = (p:string,k:number) => {const [y,m]=p.split('-').map(Number);return periodo(new Date(Date.UTC(y,m-1+k,1)));};
 const diffMonths = (a:string,b:string) => {const [y,m]=a.split('-').map(Number),[z,n]=b.split('-').map(Number);return (y-z)*12+m-n;};
@@ -780,7 +781,9 @@ export function referenciaAsientoAmortizacion(ref:string,per:string){
   return base?base+' '+etiqueta:etiqueta;
 }
 
-type RegistroAmort=Movimiento & {clave:string};
+type RegistroAmort=Movimiento & {clave:string;ajusteResidual?:boolean};
+type AutorizacionResidual={clave:string;huella:string;nota:string;usuario:string;fecha:string};
+type ResidualBs={monto:number;cuenta:string;cc:string;huella:string;cuentaEnPlan:boolean;autorizado:boolean;nota?:string;usuario?:string};
 export function semanaAmortizacion(date:string){
   const d=new Date(date+'T00:00:00Z');
   if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)throw new Error('Fecha semanal inválida.');
@@ -792,9 +795,9 @@ export function semanaAmortizacion(date:string){
 type Semanal={semana:number;origen:string;alcance?:"ejercicio"|"mes";historialVerificado?:boolean;baseMayorVerificada?:boolean};
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
 type ManualMercadeo={clave:string;bs:number;usd:number;cc:string;nota:string};
-type Partida=Clasif&{traspaso?:EstadoTraspaso;manualMercadeo?:boolean;autorizadoMercadeoBs?:number;autorizadoMercadeoUsd?:number;notaMercadeo?:string;saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
+type Partida=Clasif&{ajusteResidual?:ResidualBs;traspaso?:EstadoTraspaso;manualMercadeo?:boolean;autorizadoMercadeoBs?:number;autorizadoMercadeoUsd?:number;notaMercadeo?:string;saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
-export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[];manuales?:ManualMercadeo[]},ds:Clasif[],m:Maestro){
+export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[];manuales?:ManualMercadeo[];residuales?:AutorizacionResidual[]},ds:Clasif[],m:Maestro){
   ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
   const per=qdata.periodo,grupos=gruposCalculo(qdata.movs,ds,m,qdata.registros),catalogo=new Map(ds.map(d=>[d.clave,d])),partidas:Partida[]=[],lineas:Linea[]=[];
   // Las confirmaciones se aplican DESPUÉS de clasificar/cruzar los movimientos.
@@ -820,7 +823,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     if(!g||(criterio&&g.nomina?.cuenta!==criterio.cuenta)){perdidos.push(h.clave);continue;}
     const existentes=g.movs.filter(v=>norm(v.asiento)===norm(h.asiento)&&v.cuenta===h.cuenta&&v.periodo===h.periodo);
     const b=red(existentes.reduce((sum,v)=>sum+v.creBs-v.debBs,0)),u=red(existentes.reduce((sum,v)=>sum+v.creUsd-v.debUsd,0));
-    if(existentes.length&&(Math.abs(b-h.creBs)>.01||Math.abs(u-h.creUsd)>.01))throw new Error('El mayor no coincide con el asiento confirmado '+h.asiento+' / '+h.clave+'. Revise antes de continuar.');
+    if(existentes.length&&(Math.abs(b-red(h.creBs-h.debBs))>.01||Math.abs(u-red(h.creUsd-h.debUsd))>.01))throw new Error('El mayor no coincide con el asiento confirmado '+h.asiento+' / '+h.clave+'. Revise antes de continuar.');
     if(!existentes.length){
       if(visibles.has(claveAsiento(h)))throw new Error('El mayor no coincide con el asiento confirmado '+h.asiento+' / '+h.clave+'. El asiento está en el mayor pero no se identifica la partida: revise fuente, NIT y referencia.');
       g.movs.push(h);confirmacionesAgregadas.push(h);
@@ -927,17 +930,53 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     // Documentos nuevos sin saldo no necesitan asiento, pero permanecen visibles para revisión.
     const netoReal=netoGrupo(g);
     const cerradaRegla=!!auto?.origen.startsWith('Regla aprobada')&&Math.abs(netoReal.bs)<=.01&&Math.abs(netoReal.usd)<=.01;
-    const pendiente=traspaso?.estado==='PENDIENTE'?true:traspaso?.estado==='CERRADO'?false:espera?!!manual&&errs.length>0:!cerradaRegla&&errs.length>0&&(!sinSaldo||clasificado&&!noAmort);
+    // V61.3.9: un exceso de amortización en Bs., con USD cancelado, no
+    // es una cuota ni exige inventar un plazo. No cambiar el mayor ni el catálogo.
+    // Exigir historial verificado, origen identificable, cuenta/CC válidos y
+    // ningún otro problema de clasificación, traspaso, nómina o cruce.
+    const erroresResidual=new Set(['Plazo inválido (1 a 120 meses)','Saldo negativo: revisar cruce o saldo inicial','Saldo negativo en Bs.; conciliar exceso de aplicación antes de amortizar.']);
+    const cargoOriginal=g.movs.filter(v=>v.cuenta===PREP&&(v.debBs>0||v.debUsd>0));
+    const aplicaciones=g.movs.filter(v=>v.cuenta===AMORT);
+    const baseResidual=red(netoReal.bs);
+    const netoAmortUsd=aplicaciones.reduce((n,v)=>n+v.creUsd-v.debUsd,0);
+    let ajusteResidual:ResidualBs|undefined;
+    if(qdata.semanal?.historialVerificado===true&&qdata.semanal.baseMayorVerificada===true&&
+      ['FEBECA','BEVAL','SILLACA','PRISMA'].includes(m.empresa)&&clasificado&&!noAmort&&
+      clasif.tipo==='GASTO'&&clasif.contrapartida===AMORT&&!g.nomina&&!traspaso&&!g.cruces.length&&
+      g.nit!=='ND'&&!g.clave.startsWith('REF|')&&!!g.fuente&&cargoOriginal.length>0&&
+      cargoOriginal.every(v=>v.asiento&&v.debBs>=0&&v.debUsd>=0)&&
+      g.movs.every(v=>v.asiento&&[PREP,AMORT].includes(v.cuenta))&&
+      !g.movs.some(v=>v.cuenta===PREP&&(v.creBs!==0||v.creUsd!==0))&&
+      cargoOriginal.reduce((n,v)=>n+v.debUsd,0)>.01&&netoAmortUsd>.01&&
+      m.cuentas.has(AMORT)&&m.cuentas.has(clasif.cuenta)&&distribución?.length&&
+      !distribución.some(d=>d.cc===NEUTRO)&&
+      baseResidual<0&&red(netoReal.usd)===0&&
+      errs.every(e=>erroresResidual.has(e))){
+      const huella=createHash('sha256').update(JSON.stringify([m.empresa,per,g.clave,baseResidual,clasif,distribución,g.movs.map(v=>JSON.stringify([v.fecha,v.periodo,v.asiento,v.cuenta,v.nit,v.fuente,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd])).sort()])).digest('hex');
+      const aut=qdata.residuales?.find(x=>x.clave===g.clave&&x.huella===huella);
+      const cuentaEnPlan=m.cuentas.has(CUENTA_RESIDUAL_BS);
+      ajusteResidual={monto:-baseResidual,cuenta:CUENTA_RESIDUAL_BS,cc:clasif.cc,huella,cuentaEnPlan,autorizado:!!aut&&cuentaEnPlan,nota:aut?.nota,usuario:aut?.usuario};
+    }
+    let pendiente=traspaso?.estado==='PENDIENTE'?true:traspaso?.estado==='CERRADO'?false:espera?!!manual&&errs.length>0:!cerradaRegla&&errs.length>0&&(!sinSaldo||clasificado&&!noAmort);
     if(errs.length||cerradaRegla||traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'){propuestoBs=0;propuestoUsd=0;}
+    if(ajusteResidual){
+      propuestoBs=ajusteResidual.autorizado?-ajusteResidual.monto:0;propuestoUsd=0;
+      pendiente=!ajusteResidual.autorizado;
+    }
     const enEspera=espera&&traspaso?.estado!=='CERRADO'&&!pendiente&&!sinSaldo&&!propuestoBs&&!propuestoUsd;
-    const estado=traspaso?.estado==='CERRADO'?'TRASPASO CONCILIADO':traspaso?.estado==='PENDIENTE'?'REVISAR TRASPASO':espera?(pendiente?'REVISAR MERCADEO':propuestoBs||propuestoUsd?'MANUAL MERCADEO':sinSaldo?'AMORTIZADO':'ESPERA MERCADEO'):pendiente?'REVISAR':noAmort?'NO AMORTIZA':cerradaRegla?'AMORTIZADO':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
+    const estado=ajusteResidual?(ajusteResidual.autorizado?'AJUSTE BS AUTORIZADO':'AJUSTE BS PENDIENTE'):traspaso?.estado==='CERRADO'?'TRASPASO CONCILIADO':traspaso?.estado==='PENDIENTE'?'REVISAR TRASPASO':espera?(pendiente?'REVISAR MERCADEO':propuestoBs||propuestoUsd?'MANUAL MERCADEO':sinSaldo?'AMORTIZADO':'ESPERA MERCADEO'):pendiente?'REVISAR':noAmort?'NO AMORTIZA':cerradaRegla?'AMORTIZADO':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
     // El saldo contable viene de los movimientos, no de la cuota teórica ni
     // de componentes redondeados a centavos. Las propuestas son una proyección.
     const prevReal=netoGrupo({...g,movs:g.movs.filter(v=>v.periodo<per)});
     const movMes=g.movs.filter(v=>v.periodo===per);
-    const p:Partida={...clasif,traspaso,...(espera?{manualMercadeo:true,autorizadoMercadeoBs:manual?.bs??Math.max(0,bs.mes),autorizadoMercadeoUsd:manual?.usd??Math.max(0,usd.mes),notaMercadeo:manual?.nota||''}:{}),saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red(saldoBs-propuestoBs),saldoUsd:red(saldoUsd-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'?traspaso.motivo:espera?(errs.join('; ')||(propuestoBs||propuestoUsd?'Monto manual autorizado; solo diferencia pendiente'+(manual?.nota?' · '+manual.nota:''):sinSaldo?'Sin saldo disponible':'Sin diferencia autorizada; esperar ventas de Mercadeo')):[errs.join('; ')||('nota' in (auto||{})?(auto as {nota?:string}).nota||'':''),traspaso?.motivo].filter(Boolean).join('; '),clasificado,pendiente,esperaMercadeo:enEspera,origen:espera?'Regla Contabilidad · Mercadeo manual':rf&&campos.length?'Regla FEBECA · '+rf.nombre:c?'Catálogo aprobado':auto?.origen||(traspaso?'Control de traspasos':'Sin clasificación'),cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
+    const p:Partida={...clasif,traspaso,ajusteResidual,...(espera?{manualMercadeo:true,autorizadoMercadeoBs:manual?.bs??Math.max(0,bs.mes),autorizadoMercadeoUsd:manual?.usd??Math.max(0,usd.mes),notaMercadeo:manual?.nota||''}:{}),saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red((ajusteResidual?netoReal.bs:saldoBs)-propuestoBs),saldoUsd:red((ajusteResidual?netoReal.usd:saldoUsd)-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:ajusteResidual?(ajusteResidual.autorizado?'Ajuste residual solo Bs. autorizado · '+CUENTA_RESIDUAL_BS+' · '+ajusteResidual.nota+' · '+ajusteResidual.usuario:'Exceso de amortización en Bs. con USD conciliado. Confirme ajuste residual; no requiere plazo.')+(ajusteResidual.cuentaEnPlan?'':' · Cuenta '+CUENTA_RESIDUAL_BS+' pendiente en plan local.'):traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'?traspaso.motivo:espera?(errs.join('; ')||(propuestoBs||propuestoUsd?'Monto manual autorizado; solo diferencia pendiente'+(manual?.nota?' · '+manual.nota:''):sinSaldo?'Sin saldo disponible':'Sin diferencia autorizada; esperar ventas de Mercadeo')):[errs.join('; ')||('nota' in (auto||{})?(auto as {nota?:string}).nota||'':''),traspaso?.motivo].filter(Boolean).join('; '),clasificado,pendiente,esperaMercadeo:enEspera,origen:espera?'Regla Contabilidad · Mercadeo manual':rf&&campos.length?'Regla FEBECA · '+rf.nombre:c?'Catálogo aprobado':auto?.origen||(traspaso?'Control de traspasos':'Sin clasificación'),cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
     partidas.push(p);
-    if((propuestoBs||propuestoUsd)&&distribución){
+    if(ajusteResidual?.autorizado&&distribución){
+      const b=distribuir(ajusteResidual.monto,distribución);
+      const base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)+' (AJUSTE RESIDUAL BS)'};
+      lineas.push({...base,cuenta:AMORT,cc:NEUTRO,debeBs:ajusteResidual.monto,debeUsd:0,haberBs:0,haberUsd:0});
+      distribución.forEach((d,i)=>{if(b[i])lineas.push({...base,cuenta:CUENTA_RESIDUAL_BS,cc:d.cc,debeBs:0,debeUsd:0,haberBs:b[i],haberUsd:0});});
+    }else if((propuestoBs||propuestoUsd)&&distribución){
       const b=distribuir(propuestoBs,distribución),u=distribuir(propuestoUsd,distribución),base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)};
       distribución.forEach((d,i)=>{if(b[i]||u[i])lineas.push({...base,cuenta:clasif.cuenta,cc:d.cc,debeBs:b[i],debeUsd:u[i],haberBs:0,haberUsd:0});});
       lineas.push({...base,cuenta:clasif.contrapartida,cc:NEUTRO,debeBs:0,debeUsd:0,haberBs:propuestoBs,haberUsd:propuestoUsd});
@@ -962,7 +1001,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
   if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
-  return {reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  return {versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
@@ -1083,8 +1122,10 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
   if(d.result.reglaInicioVersion!==6003||d.result.versionTraspasos!==613)throw new Error('Recalcule el período antes de editar la clasificación con las reglas vigentes.');
   const m=await maestros(q,id), ds=await docs(q,id), prev=new Map<string,Clasif>(ds.map(x=>[x.clave,x])), actuales=new Map<string,Partida>(d.result.partidas.map((p:Partida)=>[p.clave,p]));
   if(!Array.isArray(filas)||!filas.length)throw new Error('Seleccione una clasificación para guardar.');
-  const cambios:Clasif[]=[];
-  for(const f of filas){const p=actuales.get(str(f.clave));if(!p)throw new Error('Documento ajeno a este período.');
+  const cambios:Clasif[]=[], vistos=new Set<string>();
+  for(const f of filas){const clave=str(f?.clave);if(vistos.has(clave))throw new Error(clave+': documento duplicado en la selección.');vistos.add(clave);const p=actuales.get(clave);if(!p)throw new Error(clave+': Documento ajeno a este período.');
+    try{
+    if(p.ajusteResidual)throw new Error('Ajuste residual: utilice la autorización individual de saldo Bs.');
     if(p.traspaso?.estado==='PENDIENTE'||p.traspaso?.estado==='CERRADO')throw new Error('Traspaso: revise el mayor y recalcule; no se resuelve cambiando una cuenta de gasto.');
     const firma=firmaCargo(p.cruces||[]);if(firma&&!p.cruces.some(c=>c.regla.includes(AUT_ICT))&&prev.get(p.clave)?.origenGuardado!==firma&&f.confirmarCruce!==true)throw new Error('Confirme expresamente los cargos vinculados antes de guardar.');
     if(m.empresa==='FEBECA'&&(p.manualMercadeo||p.esperaMercadeo||prev.get(p.clave)?.origenGuardado===AUT_MERCADEO))throw new Error('Mercadeo: utilice Monto manual, no un plazo fijo.');
@@ -1101,9 +1142,12 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
     if(m.empresa!=='FEBECA'&&c.tipo==='GASTO'&&c.cc===NEUTRO)errors.push('Seleccione centro o distribución de gasto no neutra');
     if(m.empresa==='FEBECA'&&c.cuenta===COMBUSTIBLE&&reparto(c.cc,m)?.some(d=>d.cc===NEUTRO))errors.push('Indique un centro o distribución no neutra autorizada');
     if(p.cruces.some(c=>c.regla.includes(AUT_ICT))&&c.tipo!=='ACTIVO FIJO')errors.push('Los dos cargos I.C.T. fueron confirmados como activo fijo');
-    if(errors.length)throw new Error(c.clave+': '+errors.join('; '));cambios.push(c);prev.set(c.clave,c);
+    if(errors.length)throw new Error(errors.join('; '));cambios.push(c);prev.set(c.clave,c);
+    }catch(e){throw new Error(clave+': '+(e instanceof Error?e.message:String(e)));}
   }
-  for(const c of cambios)await guardarDocs(q,id,a,[c],c.origenGuardado!);
+  const porOrigen=new Map<string,Clasif[]>();
+  for(const c of cambios){const origen=c.origenGuardado!;const lote=porOrigen.get(origen)||[];lote.push(c);porOrigen.set(origen,lote);}
+  for(const [origen,lote] of porOrigen)await guardarDocs(q,id,a,lote,origen);
   const result=await calcularGuardado(q,id,d.entrada,[...prev.values()],m);await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 // Monto ACUMULADO del mes, no una nueva cuota. Las confirmaciones no se editan.
@@ -1129,6 +1173,34 @@ export async function guardarMercadeoManual(q:Q,id:number,a:Acceso,per:string,f:
   await q('INSERT INTO amortizaciones_mercadeo(empresa_id,periodo,clave,bs,usd,cc,nota,actualizado_por) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(empresa_id,periodo,clave) DO UPDATE SET bs=EXCLUDED.bs,usd=EXCLUDED.usd,cc=EXCLUDED.cc,nota=EXCLUDED.nota,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()',[id,per,p.clave,bs,usd,cc,nota,a.email]);
   await bitacora(q,id,a.email,'MONTO MANUAL MERCADEO',per+' · '+p.clave+' · Bs. '+bs+' / USD '+usd+' · '+cc+' · '+nota);
   const result=await calcularGuardado(q,id,d.entrada,ds,m);await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
+}
+// Autorización por documento y corte; no se altera el plazo ni la regla.
+export async function guardarAjusteResidualBs(q:Q,id:number,a:Acceso,per:string,f:any){
+  exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
+  const d=await proceso(q,id,per);
+  if(!d?.entrada?.semanal||d.result.versionResidualBs!==6139)throw new Error('Recalcule el período semanal antes de autorizar un ajuste.');
+  const [post]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,d.entrada.fecha]);
+  if(post)throw new Error('Existen asientos confirmados posteriores al corte.');
+  const ds=await docs(q,id),m=await maestros(q,id),r=await calcularGuardado(q,id,d.entrada,ds,m);
+  const p=r.partidas.find(x=>x.clave===str(f?.clave)),aj=p?.ajusteResidual;
+  if(!p||!aj||aj.huella!==str(f?.huella))throw new Error('El saldo o la clasificación cambió. Recalcule y revise el ajuste.');
+  if(r.cuadre.diferenciaBs||r.cuadre.diferenciaUsd)throw new Error('El saldo no coincide con la base contable.');
+  const entrada:Entrada={...d.entrada,residuales:(d.entrada.residuales||[]).filter((x:AutorizacionResidual)=>x.clave!==p.clave)};
+  const retirar=f?.retirar===true;
+  if(!retirar){
+    const nota=str(f?.nota);
+    if(f?.confirmar!==true||!nota||nota.length>1000)throw new Error('Confirme el ajuste e indique un soporte u observación (hasta 1000 caracteres).');
+    if(!aj.cuentaEnPlan){
+      if(f?.confirmarPlan!==true)throw new Error('Confirme que la cuenta '+CUENTA_RESIDUAL_BS+' existe en SFL para incorporarla al plan local.');
+      await q('INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,CUENTA_RESIDUAL_BS,'Ajustes residuales de amortización (Bs.)']);
+      m.cuentas.set(CUENTA_RESIDUAL_BS,'Ajustes residuales de amortización (Bs.)');
+    }
+    entrada.residuales!.push({clave:p.clave,huella:aj.huella,nota,usuario:a.email,fecha:new Date().toISOString()});
+  }
+  const result=await calcularGuardado(q,id,entrada,ds,m);
+  if(!retirar&&!result.partidas.find(x=>x.clave===p.clave)?.ajusteResidual?.autorizado)throw new Error('No se pudo aplicar la autorización; revise el saldo.');
+  await bitacora(q,id,a.email,retirar?'RETIRAR AJUSTE RESIDUAL BS':'AUTORIZAR AJUSTE RESIDUAL BS',per+' · '+p.clave+' · Bs. '+aj.monto+' · '+CUENTA_RESIDUAL_BS+' · '+aj.cc+(retirar?'':' · '+str(f?.nota)));
+  await guardarProceso(q,id,a,entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 export async function leerHistorialAmortizacion(q:Q,id:number,a:Acceso){exigir(a);return q('SELECT periodo,actualizado_por,actualizado_en,datos->>\'version\' AS version FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[id]);}
 // V60.4: las hojas de trabajo separan monedas y distinguen lo registrado de la propuesta.
@@ -1156,7 +1228,7 @@ function crearVistasAuxiliar(wb:ExcelJS.Workbook,r:ReturnType<typeof calcularAmo
     ['− Créditos del mes','creditosMes','Aplicaciones, amortizaciones y demás abonos registrados.'],
     ['= Saldo contable al corte','saldoContable','Saldo anterior + débitos − créditos; incluye confirmaciones internas.'],
     ['Amortización / aplicación reconocida este mes','amortizadoMes','Ya incluida en los créditos: no se vuelve a restar.'],
-    ['Diferencia pendiente por registrar','propuesto','Cuota del período/semana menos lo ya registrado. No es un asiento.'],
+    ['Diferencia pendiente por registrar','propuesto','Diferencia neta del período/semana; incluye ajustes residuales autorizados con signo negativo. No es un asiento.'],
     ['Saldo proyectado luego de registrar','saldoProyectado','Saldo contable al corte menos la diferencia propuesta.']
   ];
   conceptos.forEach(([et,k,n],i)=>{const row=resumen.addRow([et,r.totals[k+'Bs'],r.totals[k+'Usd'],n]);body(row,i%2===0);row.height=30;row.getCell(4).alignment={wrapText:true,vertical:'middle'};for(const j of [2,3])row.getCell(j).numFmt=money;if(i===3||i===5||i===6){row.eachCell(c=>{c.fill=fill(pale);c.font={bold:true,color:{argb:dark},size:11};});}});
@@ -1240,6 +1312,12 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
   for(let i=2;i<=11;i++)cj.getColumn(i).numFmt='#,##0.0000';
   for(let i=2;i<=11;i++)cj.getRow(4).getCell(i).numFmt='#,##0.00';
   if(result.cruces.length){const sh=wb.addWorksheet('Cruces');sh.addRow(['ORIGEN','DESTINO','REGLA','NETO BS','NETO USD','ASIENTOS']);result.cruces.forEach(c=>sh.addRow([c.desde,c.hacia,c.regla,c.bs,c.usd,c.asientos.join(', ')]));sh.getColumn(4).numFmt='#,##0.00';sh.getColumn(5).numFmt='#,##0.00';}
+  const residuales=result.partidas.filter(p=>p.ajusteResidual);
+  if(residuales.length){
+    const sh=wb.addWorksheet('Ajustes residuales Bs');sh.addRow(['DOCUMENTO / NIT','REFERENCIA','ESTADO','DÉBITO AMORTIZACIÓN','CRÉDITO AJUSTE','CENTRO / PERFIL','IMPORTE BS','USD','AUTORIZADO POR','SOPORTE']);
+    for(const p of residuales){const aj=p.ajusteResidual!;sh.addRow([p.clave,p.referencia,p.estado,AMORT,aj.cuenta,aj.cc,aj.monto,0,aj.usuario||'',aj.nota||'']);}
+    sh.getColumn(7).numFmt='#,##0.00';sh.getColumn(8).numFmt='#,##0.00';
+  }
   const traspasos=result.partidas.filter(p=>p.traspaso);
   if(traspasos.length){const sh=wb.addWorksheet('Traspasos');sh.addRow(['DOCUMENTO / NIT','PROVEEDOR','REFERENCIA ORIGINAL','ESTADO','SALDO BS','SALDO USD','ASIENTOS','VALIDACIÓN']);
     for(const p of traspasos)sh.addRow([p.clave,p.proveedor,p.referencia,p.traspaso!.estado,p.saldoContableBs,p.saldoContableUsd,p.traspaso!.asientos.join(', '),p.traspaso!.motivo]);
@@ -1252,7 +1330,7 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
     const plan=wb.addWorksheet('Plan del ejercicio');plan.addRow(['CLAVE','NIT','REFERENCIA','CUENTA DESTINO','INICIO','MESES','ESTADO',...meses.flatMap(m=>[m+' PLAN BS',m+' PLAN USD'])]);
     for(const p of result.partidas){
       const valor=(m:string,neto:number)=>{
-        if(!p.clasificado||p.pendiente||p.esperaMercadeo||p.traspaso?.estado==='CERRADO'||SIN.has(p.tipo)||!p.meses||neto<=0)return null;
+        if(!p.clasificado||p.pendiente||p.ajusteResidual||p.esperaMercadeo||p.traspaso?.estado==='CERRADO'||SIN.has(p.tipo)||!p.meses||neto<=0)return null;
         const acum=(d:string)=>red(neto*Math.min(p.meses,Math.max(0,diffMonths(d,p.inicio)+1))/p.meses);
         return red(acum(m)-acum(addMonths(m,-1)));
       };
@@ -1286,9 +1364,9 @@ export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:strin
   const [duplicado]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado<>'ANULADO' AND upper(asiento)=upper($2)",[id,r.asiento]);
   if(duplicado)throw new Error('El número de asiento ya existe en el historial semanal.');
   const buffer=await cargadorXlsx({numero:r.asiento,fecha:r.fecha,paquete:'CG',tipo_asiento:'CG',contabilidad:'A'},lineas.map((l,i)=>({consecutivo:i+1,nit:l.nit,cc:l.cc,cuenta:l.cuenta,fuente:l.fuente,referencia:l.referencia,d_ves:l.debeBs,d_usd:l.debeUsd,c_ves:l.haberBs,c_usd:l.haberUsd})));
-  const registros:RegistroAmort[]=pp.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.referencia,debBs:0,debUsd:0,creBs:p.propuestoBs,creUsd:p.propuestoUsd}));
+  const registros:RegistroAmort[]=pp.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.ajusteResidual?.autorizado?lineas.find(l=>l.clave===p.clave&&l.cuenta===AMORT)!.referencia:p.referencia,debBs:Math.max(0,-p.propuestoBs),debUsd:Math.max(0,-p.propuestoUsd),creBs:Math.max(0,p.propuestoBs),creUsd:Math.max(0,p.propuestoUsd),...(p.ajusteResidual?.autorizado?{ajusteResidual:true}:{})}));
   const archivo={nombre:(modo==='mercadeo'?'AMORTIZACION_MERCADEO_':'AMORTIZACION_')+per.replace('-','')+'_S'+r.semanal!.semana+'_'+r.asiento+'.xlsx',base64:buffer.toString('base64')};
-  const [env]=await q("INSERT INTO amortizaciones_envios(empresa_id,periodo,fecha,asiento,semana,datos,creado_por) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING id",[id,per,r.fecha,r.asiento,r.semanal!.semana,JSON.stringify({archivo,registros,lineas,modo,mercadeo:pp.filter(p=>p.manualMercadeo&&(p.propuestoBs||p.propuestoUsd)).map(p=>({clave:p.clave,bs:p.autorizadoMercadeoBs,usd:p.autorizadoMercadeoUsd,cc:p.cc,nota:p.notaMercadeo})),totals:{bs:red(registros.reduce((n,x)=>n+x.creBs,0)),usd:red(registros.reduce((n,x)=>n+x.creUsd,0))}}),a.email]);
+  const [env]=await q("INSERT INTO amortizaciones_envios(empresa_id,periodo,fecha,asiento,semana,datos,creado_por) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING id",[id,per,r.fecha,r.asiento,r.semanal!.semana,JSON.stringify({archivo,registros,lineas,modo,mercadeo:pp.filter(p=>p.manualMercadeo&&(p.propuestoBs||p.propuestoUsd)).map(p=>({clave:p.clave,bs:p.autorizadoMercadeoBs,usd:p.autorizadoMercadeoUsd,cc:p.cc,nota:p.notaMercadeo})),residuales:pp.filter(p=>p.ajusteResidual?.autorizado).map(p=>({clave:p.clave,...p.ajusteResidual})),totals:{bs:red(registros.reduce((n,x)=>n+x.creBs-x.debBs,0)),usd:red(registros.reduce((n,x)=>n+x.creUsd-x.debUsd,0))}}),a.email]);
   return {...archivo,id:env.id};
 }
 export async function descargarSemanaAmortizacion(q:Q,id:number,a:Acceso,envio:number){
@@ -1303,7 +1381,14 @@ export async function confirmarSemanaAmortizacion(q:Q,id:number,a:Acceso,envio:n
   if(accion==='ANULADO'&&r.correo_id&&!r.enviado_en)throw new Error('El correo está en cola. Resuelva su envío antes de anular.');
   await q('UPDATE amortizaciones_envios SET estado=$3,confirmado_por=$4,confirmado_en=now() WHERE empresa_id=$1 AND id=$2',[id,envio,accion,a.email]);
   const d=await proceso(q,id,r.periodo);
-  if(d?.entrada?.semanal){const result=await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));await guardarProceso(q,id,a,d.entrada,result);}
+  if(d?.entrada?.semanal){
+    const entrada:Entrada=d.entrada;
+    if(accion==='CONFIRMADO'){
+      const aplicados=new Set((r.datos.registros||[]).filter((h:RegistroAmort)=>h.ajusteResidual).map((h:RegistroAmort)=>h.clave));
+      entrada.residuales=(entrada.residuales||[]).filter(x=>!aplicados.has(x.clave));
+    }
+    const result=await calcularGuardado(q,id,entrada,await docs(q,id),await maestros(q,id));await guardarProceso(q,id,a,entrada,result);
+  }
   return {ok:true};
 }
 export async function correoAmortizacionSemanal(q:Q,id:number,appUrl:string,hoy=ahoraCaracas()){
