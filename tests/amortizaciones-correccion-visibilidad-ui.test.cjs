@@ -1,0 +1,36 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const p=fs.readFileSync('app/page.tsx','utf8'),asset=p.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1];
+assert.equal(asset,'portal-v61312.js');assert.match(p,/data-portal-version="61\.3\.12"/);
+const src=fs.readFileSync('public/'+asset,'utf8');
+const nodes=new Map(),$=s=>{if(!nodes.has(s))nodes.set(s,{value:'',style:{},dataset:{},classList:{toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll(){return []},scrollIntoView(){}});return nodes.get(s)};
+const cat={total:1,tipos:['GASTO'],plan:[],centros:[],perfiles:[]};
+const r={periodo:'2026-12',fecha:'2026-12-21',asiento:'CG123',warnings:[],partidas:[],clasificados:0,pendientes:0,envios:[],lineas:[],totals:{propuestoBs:0,propuestoUsd:0},semanal:{semana:3,origen:'Mayor',historialVerificado:true},versionResidualBs:6139,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,reglaInicioVersion:6003};
+const data={huella:'h-sillaca',periodo:'2026-12',desde:'2026-07',fecha:'2026-12-21',cuentas:[{cuenta:'1.2.1.01.1.006',bs:1000,usd:100}],movimientos:[]};
+let saved=r,readError='',calls=[];
+const window={addEventListener(){},scrollTo(){},__rpc:async(emp,op,args)=>{
+ calls.push([emp,op,args]);
+ if(op==='amortizarCatalogoLeer')return {ok:true,r:cat};
+ if(op==='amortizarHistorial')return {ok:true,r:[]};
+ if(op==='amortizarLeerProceso')return {ok:true,r:saved};
+ if(op==='amortizarMayorCorreccionLeer')return readError?{ok:false,error:readError}:{ok:true,r:data};
+ return {ok:false,error:'Operación inesperada'};
+}};
+const ctx={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>true,console};
+vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, `S.emp='SILLACA';S.emps=[{empresa:'SILLACA',conta:true}];S.amortEmp=S.emp;S.amortPeriodo='2026-12';S.amortTab='mensual';window.renderAmort=()=>{S.amortResultado=null;return verAmort();};})();`),ctx);
+(async()=>{
+ await window.renderAmort();
+ assert.match($('#v-amort').innerHTML,/id="amVersion">v61\.3\.12/);
+ assert.match($('#amPanel').innerHTML,/id="amCorrPreparar"[^>]*>Corregir líneas importadas/);
+ assert.match($('#amResultado').innerHTML,/id="amCorregirMayor"[^>]*>Corregir líneas importadas/);
+ await $('#amCorrPreparar').onclick();assert.equal(calls.at(-1)[1],'amortizarMayorCorreccionLeer');assert.equal(calls.at(-1)[0],'SILLACA');assert.match($('#modal').innerHTML,/Corregir líneas importadas · SILLACA · 2026-12/);$('#amCorrCancelar').onclick();
+ await $('#amCorregirMayor').onclick();assert.match($('#modal').innerHTML,/id="amCorrGuardar"/);$('#amCorrCancelar').onclick();
+ saved=null;readError='Procese el mayor semanal antes de corregir una importación.';await window.renderAmort();
+ assert.match($('#amPanel').innerHTML,/id="amCorrPreparar"/);assert.doesNotMatch($('#amResultado').innerHTML,/id="amCorregirMayor"/);
+ await $('#amCorrPreparar').onclick();assert.match($('#modal').innerHTML,/role="alert">Procese el mayor semanal/);$('#amCorrCerrar').onclick();
+ saved={...r,semanal:undefined};await window.renderAmort();assert.match($('#amResultado').innerHTML,/id="amCorregirMayor"/);await $('#amCorregirMayor').onclick();assert.match($('#modal').innerHTML,/role="alert">Procese el mayor semanal/);$('#amCorrCerrar').onclick();
+ saved={...r,envios:[{id:1,estado:'GENERADO',periodo:'2026-12',semana:3,fecha:r.fecha,asiento:r.asiento,totals:{bs:0,usd:0}}]};readError='Hay un cargador pendiente; confirme o anule.';await window.renderAmort();
+ assert.match($('#amPanel').innerHTML,/id="amCorrPreparar" type="button"/);assert.match($('#amResultado').innerHTML,/id="amCorregirMayor" type="button"/);
+ await $('#amCorrPreparar').onclick();assert.match($('#modal').innerHTML,/role="alert">Hay un cargador pendiente/);
+ assert.equal(calls.filter(c=>c[1]==='amortizarMayorCorregir').length,0);
+ console.log('Bundle activo: versión visible, acceso superior y revisión semanal, proceso antiguo/sin proceso, bloqueo explicado por modal y RPC de SILLACA: OK');
+})().catch(e=>{console.error(e);process.exitCode=1});

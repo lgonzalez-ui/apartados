@@ -500,3 +500,9 @@ header.top h1 { letter-spacing: -.015em; }
 .am-corr-motivo{margin:10px 0}
 .am-corr .am-check input{flex:none}
 @media(max-width:650px){.am-corr-controls{grid-template-columns:1fr}.am-corr #amCorrTabla table{min-width:650px}}
+
+/* Acceso visible en Preparar período, independientemente del resultado guardado. */
+.am-preparar-titulo{justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.am-preparar-titulo h3{margin:0}
+.btn.am-correccion-acceso{border:1px solid var(--acento);color:var(--texto-acento);font-weight:600;background:var(--acento-suave);white-space:normal}
+.btn.am-correccion-acceso:hover:not(:disabled){border-color:var(--acento-hover)}

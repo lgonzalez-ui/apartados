@@ -15,7 +15,7 @@ export default async function Inicio() {
   return (<>
     <div className="loading" id="loading">Procesando…</div>
     {pruebas && <div className="ambiente">Ambiente de pruebas · los datos son una copia y los correos no se envían</div>}
-    <div className="app">
+    <div className="app" data-portal-version="61.3.12">
       <aside className="side">
         <button type="button" id="btnMenu" className="side-toggle" aria-controls="nav" aria-expanded="true" title="Plegar menú" aria-label="Plegar menú">‹</button>
         <div className="side-marca">
@@ -78,6 +78,6 @@ export default async function Inicio() {
     <div className="bar" id="bar" style={{ display: 'none' }}></div>
     <div className="modal-bg" id="modalBg"><div className="modal" id="modal"></div></div>
     <Puente />
-    <Script src="/portal-v61311.js?v=61311" strategy="afterInteractive" />
+    <Script src="/portal-v61312.js?v=61312" strategy="afterInteractive" />
   </>);
 }

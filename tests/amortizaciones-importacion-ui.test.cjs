@@ -1,7 +1,7 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const page=fs.readFileSync('app/page.tsx','utf8');
 const script=page.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1];
-assert.equal(script,'portal-v61311.js');
+assert.equal(script,'portal-v61312.js');
 const src=fs.readFileSync('public/'+script,'utf8');
 assert.match(src,/v61\.3\.8/);
 // Ejecutar literalmente el manejador servido a Vercel, con acciones y DOM simulados.
