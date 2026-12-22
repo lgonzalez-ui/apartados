@@ -191,8 +191,8 @@ function resolverCentro(cc:string,m:Maestro){
 function explicarCentro(cc:string,m:Maestro){
   return m.perfiles.has(cc)?'Perfil '+cc+' inválido: revise centros y suma al 100% en Distribuciones':'Centro/perfil '+(cc||'(sin seleccionar)')+' no existe en '+m.empresa;
 }
-async function leerArchivo(q:Q,id:number,b64:string){
-  const b=await libro(b64,true),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
+async function leerArchivo(q:Q,id:number,b64:string,workbook?:ExcelJS.Workbook){
+  const b=workbook||await libro(b64,true),ws=b.getWorksheet('AMORTIZACION BS');if(!ws)throw new Error('Seleccione el auxiliar revisado con la hoja AMORTIZACION BS.');
   const r=leerHojaCatalogo(ws);
   const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);
   // Los tres catálogos importables identifican la casa en LEEME, no sobre sus encabezados.
@@ -201,6 +201,46 @@ async function leerArchivo(q:Q,id:number,b64:string){
   if(r.empresa&&emp&&!token(r.empresa.replace(/^EMPRESA\s*:/i,'')).startsWith(token(emp.codigo)))throw new Error('El auxiliar corresponde a '+r.empresa+', no a '+emp.codigo+'.');
   if(casaLeeme&&emp&&casaLeeme!==emp.codigo)throw new Error('El auxiliar corresponde a '+casaLeeme+', no a '+emp.codigo+'.');
   return emp?.codigo==='FEBECA'?r.documentos.map(tipoComisionHistorica):r.documentos;
+}
+// Una copia exacta de la regla semilla importada desde los Excel anteriores no
+// es una decisión individual nueva. Dejar la regla editable como fuente única.
+function copiaReglaBase(empresa:string,d:Clasif){
+  if(d.origenGuardado!=='AMORTIZACION BS')return false;
+  const coincidencias=(REGLAS_AMORT[empresa]||[]).filter(r=>Object.hasOwn(r.documentos,d.clave));
+  if(coincidencias.length!==1)return false;
+  const r=coincidencias[0],x=r.documentos[d.clave];
+  return !x.revision&&r.tipo===d.tipo&&r.cuenta===d.cuenta&&r.cc===d.cc&&r.contrapartida===d.contrapartida&&x.inicio===d.inicio&&(r.meses||x.meses)===d.meses;
+}
+function coberturaReglas(ds:Clasif[],m:Maestro){
+  const importados=new Map(ds.map(d=>[d.clave,d]));
+  const claves=new Set<string>();
+  const reglas=(m.reglas||[]).map(r=>{
+    const detalle=Object.entries(r.documentos).map(([clave,x])=>{
+      claves.add(clave);
+      const d=importados.get(clave),n=clave.replace(/\|CTA:[^|]+$/,'').split('|').at(-1)||'ND';
+      const copia=d&&copiaReglaBase(m.empresa,d);
+      return {clave,nit:n,proveedor:m.terceros.get(n)||d?.proveedor||'',referencia:d?.referencia||'',inicio:x.inicio,meses:r.meses||x.meses,revision:x.revision,
+        fuente:d?(m.empresa==='FEBECA'?'Catálogo histórico':copia?'Regla · copia importada':'Registro individual'):'Regla incorporada'};
+    });
+    return {...r,documentosCount:detalle.length,validacion:validacionRegla(r,m),detalle};
+  });
+  const pendientes=(PENDIENTES_AMORT[m.empresa]||[]).map(clave=>({clave,nit:clave.split('|').at(-1)||'ND'})).map(x=>({...x,proveedor:m.terceros.get(x.nit)||'',registroIndividual:importados.has(x.clave)}));
+  const cuentasFaltantes=[...new Set(reglas.filter(r=>r.tipo).flatMap(r=>[r.cuenta,r.contrapartida]).filter(c=>cuentaValida(c)&&!m.cuentas.has(c)))].sort();
+  return {reglas,cobertura:{reglas:reglas.length,vinculados:claves.size,importados:ds.length,coincidentes:ds.filter(d=>claves.has(d.clave)).length,soloReglas:[...claves].filter(k=>!importados.has(k)).length,
+    soloIndividuales:ds.filter(d=>!claves.has(d.clave)).length,pendientes,cuentasFaltantes}};
+}
+// Incorporar únicamente códigos ya confirmados; nunca inventar CC ni modificar
+// descripciones oficiales del plan. Operación voluntaria, idempotente por casa.
+export async function incorporarCuentasReglasAmortizacion(q:Q,id:number,a:Acceso){
+  exigir(a);const m=await maestros(q,id);
+  if(!Object.hasOwn(REGLAS_AMORT,m.empresa))throw new Error('Esta función corresponde a BEVAL, SILLACA o PRISMA.');
+  const cuentas=coberturaReglas([],m).cobertura.cuentasFaltantes;
+  if(cuentas.length)await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion)
+    SELECT $1,x.cuenta,'Cuenta '||x.cuenta||' - descripción pendiente de validar'
+    FROM jsonb_array_elements_text($2::jsonb) AS x(cuenta)
+    ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(cuentas)]);
+  if(cuentas.length)await bitacora(q,id,a.email,'CUENTAS REGLAS AMORTIZACION',cuentas.join(', '));
+  return {incorporadas:cuentas.length};
 }
 function resumen(ds:Clasif[],m:Maestro){
   ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
@@ -211,7 +251,7 @@ function resumen(ds:Clasif[],m:Maestro){
     p.documentos++;p.cuentas.add(d.cuenta);proveedores.set(d.nit,p);
     const ns=cuentas.get(d.cuenta)||new Set<string>();ns.add(d.nit);cuentas.set(d.cuenta,ns);
   }
-  return {reglas:(m.reglas||[]).map(r=>({...r,documentosCount:Object.keys(r.documentos).length,validacion:validacionRegla(r,m)})),total:ds.length,proveedores:[...proveedores.values()].map(p=>({...p,cuentas:p.cuentas.size})).sort((a,b)=>a.proveedor.localeCompare(b.proveedor)),
+  return {...coberturaReglas(ds,m),total:ds.length,proveedores:[...proveedores.values()].map(p=>({...p,cuentas:p.cuentas.size})).sort((a,b)=>a.proveedor.localeCompare(b.proveedor)),
     cuentas:[...cuentas.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([cuenta,ns])=>({cuenta,descripcion:m.cuentas.get(cuenta)||'Pendiente de incorporar',proveedores:ns.size,registrada:m.cuentas.has(cuenta)})),
     documentos:ds.sort((a,b)=>a.nit.localeCompare(b.nit)||a.clave.localeCompare(b.clave)),pendientesCentro:[...new Set(ds.filter(d=>!SIN.has(d.tipo)&&!reparto(d.cc,m)).map(d=>d.cc))],
     cuentasFaltantes:[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(c=>!m.cuentas.has(c)))].sort(),centros:[...m.centros],perfiles:[...m.perfiles.keys()],detallePerfiles:[...m.perfiles].map(([codigo,filas])=>{const p=reparto(codigo,m),total=filas.reduce((sum,x)=>sum+x.pct,0);return {codigo,valida:!!p,filas:p?p.map(x=>({...x,pct:x.pct*100})):filas.map(x=>({...x,pct:total<=1.01?x.pct*100:x.pct})),motivo:p?'':explicarCentro(codigo,m)};}),plan:[...m.cuentas].map(([cuenta,descripcion])=>({cuenta,descripcion})),tipos:TIPOS};
@@ -224,12 +264,90 @@ async function guardarDocs(q:Q,id:number,a:Acceso,ds:Clasif[],fuente:string){
     WHERE EXCLUDED.fuente <> 'REVISION CONTABILIDAD ASISTENTE' AND (EXCLUDED.fuente <> 'AMORTIZACION BS' OR amortizaciones_documentos.fuente NOT LIKE 'REVISION CONTABILIDAD%')`,[id,JSON.stringify(ds),fuente,a.email]);
 }
 async function docs(q:Q,id:number):Promise<Clasif[]>{const rows:Clasif[]=await q('SELECT clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,fuente AS "origenGuardado" FROM amortizaciones_documentos WHERE empresa_id=$1 ORDER BY clave',[id]);const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);return emp?.codigo==='FEBECA'?rows.map(tipoComisionHistorica):rows;}
-export async function previaCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){exigir(a);return resumen(await leerArchivo(q,id,b64),await maestros(q,id));}
-export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){
+// El auxiliar de salida es un reporte, no un catálogo revisado. Usarlo como
+// lista de claves para incorporar códigos respaldados por el catálogo vigente,
+// sin guardar clasificaciones, montos, plazos ni asientos desde un reporte.
+type MaestroAuxiliar={empresa:string;periodo:string;filas:number;vinculadas:number;sinCoincidencia:number;diferencias:number;cuentas:string[];centros:string[];perfilesPendientes:string[];centroSinDefinir:number;huella:string};
+const ccFijo=(cc:string)=>/^\d{2}\.\d{2}\.\d{3}\.\d{2}$/.test(cc)&&cc!==NEUTRO;
+async function maestrosDesdeAuxiliar(q:Q,id:number,b:ExcelJS.Workbook,m:Maestro):Promise<MaestroAuxiliar|null>{
+  if(b.getWorksheet('AMORTIZACION BS'))return null;
+  const sh=b.getWorksheet('Auxiliar'),summary=b.getWorksheet('Resumen');
+  if(!sh||!summary||norm(cell(summary.getCell('A1').value))!=='AMORTIZACION DE CARGOS DIFERIDOS')return null;
+  const match=str(cell(summary.getCell('A2').value)).match(/^\s*([^|]+?)\s*\|\s*(\d{4}-\d{2})\s*\|/);
+  if(!match||!periodoValido(match[2]))throw new Error('No se pudo identificar la casa y período del auxiliar generado.');
+  if(norm(match[1])!==norm(m.empresa))throw new Error('El auxiliar corresponde a '+match[1]+', no a '+m.empresa+'.');
+  const rows=filas(sh),h=rows[0]?.map(norm)||[],ix=(k:string)=>h.indexOf(k);
+  if(!['CLAVE','NIT','FECHA','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','ESTADO'].every(k=>h.includes(k)))throw new Error('La hoja Auxiliar no contiene las columnas originales de la aplicación.');
+  const cat=new Map((await docs(q,id)).map(d=>[d.clave,d])),rs=m.reglas||[];
+  const cuentas=new Set<string>(),centros=new Set<string>(),perfilesPendientes=new Set<string>(),vistas=new Set<string>();
+  let vinculadas=0,sinCoincidencia=0,diferencias=0,centroSinDefinir=0;
+  for(const row of rows.slice(1)){
+    const key=normalizarClave(row[ix('CLAVE')]),n=nit(row[ix('NIT')]),ref=str(row[ix('REFERENCIA')]);
+    if(!key||!key.replace(/\|CTA:[^|]+$/,'').endsWith('|'+n))throw new Error('Clave/NIT inválido en Auxiliar: '+str(row[ix('CLAVE')]));
+    if(vistas.has(key))throw new Error('Clave repetida en Auxiliar: '+key);vistas.add(key);
+    const f=str(row[ix('FECHA')]),ejercicio=f>='2026-07-01'&&f<'2027-07-01';
+    if(ejercicio&&(PENDIENTES_AMORT[m.empresa]||[]).includes(key)){sinCoincidencia++;continue;}
+    const base=key.replace(/\|CTA:[^|]+$/,''),nom=reglaNomina(n,ref);
+    const exact=rs.filter(r=>(ejercicio||m.empresa==='FEBECA')&&(Object.hasOwn(r.documentos,key)||Object.hasOwn(r.documentos,base)&&!r.nomina));
+    const recurrentes=rs.filter(r=>r.recurrente&&(r.nomina?nom?.cuenta===r.nomina:m.empresa!=='FEBECA'&&r.nits.includes(n)&&r.terminos.every(t=>norm(ref).includes(t))));
+    const candidates=exact.length?exact:recurrentes;
+    const guardada=cat.get(key);
+    // La misma prioridad que el motor de las otras casas. Para FEBECA
+    // sólo se aceptan documentos históricos o coincidencias inequívocas de nómina.
+    const c=guardada&&!(ejercicio&&copiaReglaBase(m.empresa,guardada))&&m.empresa!=='FEBECA'?guardada:
+      candidates.length===1&&candidates[0].activo?candidates[0]:m.empresa==='FEBECA'&&!candidates.length?guardada:undefined;
+    if(!c||!TIPOS.includes(c.tipo)||!cuentaValida(c.cuenta)||![PREP,AMORT].includes(c.contrapartida)){sinCoincidencia++;continue;}
+    const cc=resolverCentro(c.cc,m).codigo;
+    vinculadas++;
+    // Las cuentas y centros provienen de c (catálogo), jamás de una celda
+    // desconocida del reporte. Diferencias sólo se informan en la vista previa.
+    if(str(row[ix('CUENTA DESTINO')])!==c.cuenta||centro(row[ix('CENTRO DE COSTOS')])!==cc||str(row[ix('CONTRAPARTIDA')])!==c.contrapartida)diferencias++;
+    for(const cuenta of [c.cuenta,c.contrapartida])if(!m.cuentas.has(cuenta))cuentas.add(cuenta);
+    if(!cc){if(!SIN.has(c.tipo))centroSinDefinir++;}
+    else if(m.perfiles.has(cc)){if(!reparto(cc,m))perfilesPendientes.add(cc);}
+    else if(ccFijo(cc)){if(!m.centros.has(cc))centros.add(cc);}
+    else if(cc!==NEUTRO&&!reparto(cc,m))perfilesPendientes.add(cc);
+  }
+  if(!vistas.size)throw new Error('El auxiliar no contiene partidas.');
+  const datos={empresa:m.empresa,periodo:match[2],filas:vistas.size,vinculadas,sinCoincidencia,diferencias,cuentas:[...cuentas].sort(),centros:[...centros].sort(),perfilesPendientes:[...perfilesPendientes].sort(),centroSinDefinir};
+  return {...datos,huella:createHash('sha256').update(JSON.stringify(datos)).digest('hex')};
+}
+async function guardarMaestrosAuxiliar(q:Q,id:number,a:Acceso,x:MaestroAuxiliar,opciones:any){
+  if(opciones?.huella!==x.huella)throw new Error('La vista previa no está vigente. Valide el auxiliar nuevamente antes de confirmar.');
+  const centros=opciones?.incorporarCentros===true?x.centros:[];
+  await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion)
+    SELECT $1,c,'Cuenta '||c||' - descripción pendiente de validar'
+    FROM jsonb_array_elements_text($2::jsonb) AS v(c)
+    ON CONFLICT(empresa_id,cuenta) DO NOTHING`,[id,JSON.stringify(x.cuentas)]);
+  // No activar centros nuevos para distribuciones de personal sin conocer
+  // colaboradores reales ni atributos. Sólo quedan disponibles como CC directos.
+  await q(`INSERT INTO centros_costo(empresa_id,cc,descripcion,colaboradores,es_logistica,participa)
+    SELECT $1,c,'Centro '||c||' - descripción pendiente de validar',0,false,false
+    FROM jsonb_array_elements_text($2::jsonb) AS v(c)
+    ON CONFLICT(empresa_id,cc) DO NOTHING`,[id,JSON.stringify(centros)]);
+  const cuentasOk=await q('SELECT cuenta FROM plan_cuentas WHERE empresa_id=$1 AND cuenta=ANY($2::text[])',[id,x.cuentas]);
+  const centrosOk=await q('SELECT cc FROM centros_costo WHERE empresa_id=$1 AND cc=ANY($2::text[])',[id,centros]);
+  if(cuentasOk.length!==x.cuentas.length||centrosOk.length!==centros.length)throw new Error('No se verificó la incorporación de todos los códigos.');
+  await bitacora(q,id,a.email,'MAESTROS DESDE AUXILIAR AMORTIZACION',x.periodo+' · cuentas '+x.cuentas.join(', ')+' · centros '+centros.join(', '));
+  return {total:0,documentos:[],proveedores:0,cuentas:cuentasOk.length,faltantes:[],cuentasFaltantes:[],tipoImportacion:'maestrosAuxiliar',centrosIncorporados:centrosOk.length};
+}
+export async function previaCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string){
+  exigir(a);const b=await libro(b64,true),m=await maestros(q,id);
+  const x=await maestrosDesdeAuxiliar(q,id,b,m);
+  if(x)return {...resumen([],m),tipoImportacion:'maestrosAuxiliar',maestrosAuxiliar:x};
+  return {...resumen(await leerArchivo(q,id,b64,b),m),tipoImportacion:'catalogo',maestrosAuxiliar:undefined};
+}
+export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:string,opciones?:any){
   exigir(a);
   let etapa='lectura y validación del Excel';
   try{
-    const ds=await leerArchivo(q,id,b64);
+    const libroExcel=await libro(b64,true);
+    if(!libroExcel.getWorksheet('AMORTIZACION BS')){
+      await bloquearSemana(q,id);
+      const x=await maestrosDesdeAuxiliar(q,id,libroExcel,await maestros(q,id));
+      if(x){etapa='incorporación de maestros a partir del auxiliar';await sinAbierto(q,id);return await guardarMaestrosAuxiliar(q,id,a,x,opciones);}
+    }
+    const ds=await leerArchivo(q,id,b64,libroExcel);
     if(!ds.length)throw new Error('El archivo no contiene documentos para importar.');
     const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(Boolean))];
     const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
@@ -719,7 +837,8 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const anterior=catalogo.get(g.claveOriginal||g.clave);
     const r=m.empresa==='FEBECA'?g.nomina:undefined;
     const compatible=r?[guardada,anterior].find(x=>x?.cuenta===r.cuenta&&x.contrapartida===PREP):undefined;
-    const c=r?undefined:guardada;
+    const copia=guardada&&g.fecha>='2026-07-01'&&g.fecha<'2027-07-01'&&copiaReglaBase(m.empresa,guardada);
+    const c=r||copia?undefined:guardada;
     const espera=m.empresa==='FEBECA'&&esperaMercadeo(g);
     const manual=espera?qdata.manuales?.find(x=>x.clave===g.clave):undefined;
     const ict=m.empresa==='FEBECA'&&c?.tipo==='ACTIVO FIJO'&&autorizadoICT(g);

@@ -1,9 +1,9 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const page=fs.readFileSync('app/page.tsx','utf8');
 const script=page.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1];
-assert.equal(script,'portal-v6136.js');
+assert.equal(script,'portal-v6138.js');
 const src=fs.readFileSync('public/'+script,'utf8');
-assert.match(src,/v61\.3\.6/);
+assert.match(src,/v61\.3\.8/);
 // Ejecutar literalmente el manejador servido a Vercel, con acciones y DOM simulados.
 const ini=src.indexOf("$('#amConfirmarImport').onclick=async()=>{");
 const fin=src.indexOf("\n  }catch(e){fallo(e);}",ini);
@@ -23,7 +23,7 @@ async function caso(tipo){
  },pintarAmCatalogo:(a,e)=>renders.push([a,e]),msg:(m,t)=>msgs.push([m,t]),fallo:e=>msgs.push([e.message,'err'])};
  vm.runInNewContext(handler,ctx);
  await btn.onclick();assert.equal(btn.disabled,false);
- if(tipo==='ok'){assert.equal(S.amortCat,actual);assert.equal(S.amortCatTab,'documentos');assert.deepEqual(ops,['amortizarCatalogoImportar','amortizarCatalogoLeer']);assert.match(msgs[0][0],/guardado y verificado/);assert.equal(renders.length,1);}
+ if(tipo==='ok'){assert.equal(S.amortCat,actual);assert.equal(S.amortCatTab,'reglas');assert.deepEqual(ops,['amortizarCatalogoImportar','amortizarCatalogoLeer']);assert.match(msgs[0][0],/guardado y verificado/);assert.equal(renders.length,1);}
  if(tipo==='refresco'){assert.match(msgs[0][0],/confirmó el guardado/);assert.equal(msgs[0][1],'info');assert.equal(renders.length,0);}
  if(tipo==='error'){assert.match(msgs[0][0],/No se confirmó el guardado/);assert.equal(msgs[0][1],'err');assert.deepEqual(ops,['amortizarCatalogoImportar']);}
 }
