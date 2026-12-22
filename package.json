@@ -15,6 +15,7 @@
     "test:amortizaciones-diciembre": "node --import tsx tests/amortizaciones-diciembre.test.ts",
     "test:neon": "node --import tsx tests/neon-ahorro-db.test.ts && node tests/neon-ahorro-robot.test.cjs",
     "test:catalogo-importacion": "node --import tsx tests/amortizaciones-importacion-catalogo.test.ts",
+    "test:amortizaciones-residual-usd": "node --import tsx tests/amortizaciones-residual-usd.test.ts && node tests/amortizaciones-residual-usd-ui.test.cjs",
     "test:amortizaciones-residual": "node --import tsx tests/amortizaciones-residual-bs.test.ts && node tests/amortizaciones-residual-bs-ui.test.cjs"
   },
   "dependencies": {

@@ -8,7 +8,7 @@ import { cargadorXlsx } from './sfl';
 import { ahoraCaracas, listaCorreos } from './util';
 
 const PREP = '1.2.1.01.1.006', AMORT = '1.2.1.01.2.006', NEUTRO = '00.00.000.00';
-const CUENTA_RESIDUAL_BS='7.1.3.55.1.001';
+const CUENTA_RESIDUAL_BS='7.1.3.55.1.001', CUENTA_RESIDUAL_USD='6.1.1.12.1.001';
 const COMBUSTIBLE='7.1.3.35.1.001', HERRAGRO='7.1.3.19.1.012', MEMBRESIA='7.1.3.24.1.001', AUT_MERCADEO='REVISION CONTABILIDAD MERCADEO', AUT_ICT='confirmado por Contabilidad (V59.13)';
 const TIPOS = ['GASTO','ACTIVO FIJO','TRANSITO','BENEFICIO ALIMENTACION','BEE (BONIFICACION ESPECIAL)','NOMINA'];
 const SIN = new Set(['TRANSITO','ACTIVO FIJO']);
@@ -432,7 +432,7 @@ function agrupar(movs:Movimiento[],ds:Clasif[]):Grupo[]{
     const k=generica&&refs.has(kref)?kref:generica?kref:d+'|'+m.nit;
     const g=map.get(k)||inicial(m,k);g.movs.push(m);
     if(m.fecha<g.fecha)g.fecha=m.fecha;
-    if(m.cuenta===PREP&&(m.debBs>0||m.debUsd>0)){g.fuente=m.fuente;g.referencia=m.ref;}
+    if(m.cuenta===PREP&&(m.debBs>0||m.debUsd>0)&&!/AJUSTE RESIDUAL USD/.test(norm(m.ref))){g.fuente=m.fuente;g.referencia=m.ref;}
     map.set(k,g);
   }
   return [...map.values()];
@@ -783,7 +783,7 @@ export function referenciaAsientoAmortizacion(ref:string,per:string){
 
 type RegistroAmort=Movimiento & {clave:string;ajusteResidual?:boolean};
 type AutorizacionResidual={clave:string;huella:string;nota:string;usuario:string;fecha:string};
-type ResidualBs={monto:number;cuenta:string;cc:string;huella:string;cuentaEnPlan:boolean;autorizado:boolean;nota?:string;usuario?:string};
+type ResidualBs={moneda?:'USD';saldo?:number;cuentaOrigen?:string;bloqueo?:string;monto:number;cuenta:string;cc:string;huella:string;cuentaEnPlan:boolean;autorizado:boolean;nota?:string;usuario?:string};
 export function semanaAmortizacion(date:string){
   const d=new Date(date+'T00:00:00Z');
   if(!Number.isFinite(d.getTime())||d.toISOString().slice(0,10)!==date)throw new Error('Fecha semanal inválida.');
@@ -878,7 +878,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const bs=valores('Bs'),usd=valores('Usd');
     const errs=espera?[]:clasificado?validar(clasif):['Clasificación pendiente'];
     if(rf&&campos.includes('contrapartida')&&rf.febecaBase?.contrapartida!==clasif.contrapartida&&g.movs.some(v=>v.cuenta===rf.febecaBase?.contrapartida&&(v.creBs>0||v.creUsd>0)))errs.push('Contrapartida histórica con créditos registrados: revisar la reclasificación.');
-    if(qdata.registros?.some(h=>h.clave===g.clave&&h.cuenta!==clasif.contrapartida))errs.push('La contrapartida cambió después de registrar un asiento; revise el historial antes de continuar.');
+    if(qdata.registros?.some(h=>h.clave===g.clave&&!h.ajusteResidual&&h.cuenta!==clasif.contrapartida))errs.push('La contrapartida cambió después de registrar un asiento; revise el historial antes de continuar.');
     if(rf&&!rf.activo)errs.push('Regla FEBECA inactiva: '+rf.nombre);
     if(auto?.motivo&&!(rf?.activo&&campos.includes('meses')&&rf.meses>0&&auto.clasif.meses===0))errs.push(auto.motivo);
     if(m.empresa!=='FEBECA'&&g.nomina&&clasificado&&(clasif.cuenta!==g.nomina.cuenta||clasif.tipo!==g.nomina.tipo||clasif.meses!==1))errs.push('Nómina/comisión incompatible con referencia original');
@@ -957,21 +957,56 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
       const cuentaEnPlan=m.cuentas.has(CUENTA_RESIDUAL_BS);
       ajusteResidual={monto:-baseResidual,cuenta:CUENTA_RESIDUAL_BS,cc:clasif.cc,huella,cuentaEnPlan,autorizado:!!aut&&cuentaEnPlan,nota:aut?.nota,usuario:aut?.usuario};
     }
+    // V61.3.13: diferencia cambiaria en USD con Bs. conciliado.
+    // No reclasificar activos ni inventar cuotas; usar la cuenta real del abono.
+    const saldoUSD=red(netoReal.usd);
+    const cargosUSD=cargoOriginal.filter(v=>v.debBs>0&&v.debUsd>0);
+    const creditosUSD=g.movs.filter(v=>v.creBs>0||v.creUsd>0);
+    const cuentasAbono=[...new Set(creditosUSD.map(v=>v.cuenta))];
+    const cuentaOrigenUSD=cuentasAbono.length===1?cuentasAbono[0]:'';
+    const activo=clasif.tipo==='ACTIVO FIJO'&&cuentaOrigenUSD===PREP&&
+      creditosUSD.every(v=>/^AF[0-9]+$/i.test(v.asiento||'')&&/^ACTIVO\s*:/i.test(v.ref))&&
+      g.movs.every(v=>v.cuenta===PREP)&&
+      new Set(creditosUSD.map(v=>norm(v.ref))).size===creditosUSD.length;
+    const gasto=clasif.tipo==='GASTO'&&cuentaOrigenUSD===clasif.contrapartida&&
+      m.cuentas.has(clasif.cuenta)&&distribución?.every(d=>d.cc!==NEUTRO)&&
+      (cuentaOrigenUSD===AMORT||g.movs.every(v=>v.cuenta===PREP));
+    const erroresUSD=new Set(['Plazo inválido (1 a 120 meses)','Saldo negativo: revisar cruce o saldo inicial',
+      'Saldo negativo en USD; conciliar exceso de aplicación antes de amortizar.',
+      'Saldo negativo en USD.; conciliar exceso de aplicación antes de amortizar.',
+      ...(activo?['Conciliar doble aplicación de activo fijo; no amortizar.']:[])]);
+    if(!ajusteResidual&&qdata.semanal&&clasificado&&!espera&&!g.nomina&&!g.incidenciaNomina&&!traspaso&&!g.cruces.length&&
+      ['FEBECA','BEVAL','SILLACA','PRISMA'].includes(m.empresa)&&(activo||gasto)&&
+      g.nit!=='ND'&&!g.clave.startsWith('REF|')&&!!g.fuente&&
+      cargosUSD.length===1&&creditosUSD.some(v=>v.creBs>0&&v.creUsd>0)&&
+      g.movs.every(v=>v.asiento&&[PREP,AMORT].includes(v.cuenta)&&[v.debBs,v.debUsd,v.creBs,v.creUsd].every(n=>n>=0))&&
+      m.cuentas.has(cuentaOrigenUSD)&&distribución?.length&&red(netoReal.bs)===0&&saldoUSD!==0&&errs.every(e=>erroresUSD.has(e))){
+      const huella=createHash('sha256').update(JSON.stringify(['USD',m.empresa,per,g.clave,saldoUSD,cuentaOrigenUSD,clasif,distribución,g.movs.map(v=>JSON.stringify([v.fecha,v.periodo,v.asiento,v.cuenta,v.nit,v.fuente,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd])).sort()])).digest('hex');
+      const aut=qdata.residuales?.find(x=>x.clave===g.clave&&x.huella===huella);
+      const cuentaEnPlan=m.cuentas.has(CUENTA_RESIDUAL_USD);
+      const bloqueo=qdata.semanal.historialVerificado!==true||qdata.semanal.baseMayorVerificada!==true?'Verifique el mayor del ejercicio y confirme el historial de amortizaciones antes de autorizar.':undefined;
+      ajusteResidual={moneda:'USD',saldo:saldoUSD,cuentaOrigen:cuentaOrigenUSD,monto:Math.abs(saldoUSD),cuenta:CUENTA_RESIDUAL_USD,cc:clasif.cc,huella,cuentaEnPlan,autorizado:!!aut&&cuentaEnPlan&&!bloqueo,nota:aut?.nota,usuario:aut?.usuario,bloqueo};
+    }
     let pendiente=traspaso?.estado==='PENDIENTE'?true:traspaso?.estado==='CERRADO'?false:espera?!!manual&&errs.length>0:!cerradaRegla&&errs.length>0&&(!sinSaldo||clasificado&&!noAmort);
     if(errs.length||cerradaRegla||traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'){propuestoBs=0;propuestoUsd=0;}
     if(ajusteResidual){
-      propuestoBs=ajusteResidual.autorizado?-ajusteResidual.monto:0;propuestoUsd=0;
+      propuestoBs=ajusteResidual.autorizado&&ajusteResidual.moneda!=='USD'?-ajusteResidual.monto:0;propuestoUsd=ajusteResidual.autorizado&&ajusteResidual.moneda==='USD'?ajusteResidual.saldo!:0;
       pendiente=!ajusteResidual.autorizado;
     }
     const enEspera=espera&&traspaso?.estado!=='CERRADO'&&!pendiente&&!sinSaldo&&!propuestoBs&&!propuestoUsd;
-    const estado=ajusteResidual?(ajusteResidual.autorizado?'AJUSTE BS AUTORIZADO':'AJUSTE BS PENDIENTE'):traspaso?.estado==='CERRADO'?'TRASPASO CONCILIADO':traspaso?.estado==='PENDIENTE'?'REVISAR TRASPASO':espera?(pendiente?'REVISAR MERCADEO':propuestoBs||propuestoUsd?'MANUAL MERCADEO':sinSaldo?'AMORTIZADO':'ESPERA MERCADEO'):pendiente?'REVISAR':noAmort?'NO AMORTIZA':cerradaRegla?'AMORTIZADO':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
+    const estado=ajusteResidual?('AJUSTE '+(ajusteResidual.moneda||'BS')+(ajusteResidual.autorizado?' AUTORIZADO':' PENDIENTE')):traspaso?.estado==='CERRADO'?'TRASPASO CONCILIADO':traspaso?.estado==='PENDIENTE'?'REVISAR TRASPASO':espera?(pendiente?'REVISAR MERCADEO':propuestoBs||propuestoUsd?'MANUAL MERCADEO':sinSaldo?'AMORTIZADO':'ESPERA MERCADEO'):pendiente?'REVISAR':noAmort?'NO AMORTIZA':cerradaRegla?'AMORTIZADO':!clasificado?'SIN SALDO / SIN CLASIFICAR':propuestoBs||propuestoUsd?'PROPUESTO':Math.abs(bs.mes)>0.01||Math.abs(usd.mes)>0.01?'CONTABILIZADO':per<clasif.inicio?'NO INICIADO':sinSaldo?'AMORTIZADO':'SIN CUOTA';
     // El saldo contable viene de los movimientos, no de la cuota teórica ni
     // de componentes redondeados a centavos. Las propuestas son una proyección.
     const prevReal=netoGrupo({...g,movs:g.movs.filter(v=>v.periodo<per)});
     const movMes=g.movs.filter(v=>v.periodo===per);
-    const p:Partida={...clasif,traspaso,ajusteResidual,...(espera?{manualMercadeo:true,autorizadoMercadeoBs:manual?.bs??Math.max(0,bs.mes),autorizadoMercadeoUsd:manual?.usd??Math.max(0,usd.mes),notaMercadeo:manual?.nota||''}:{}),saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red((ajusteResidual?netoReal.bs:saldoBs)-propuestoBs),saldoUsd:red((ajusteResidual?netoReal.usd:saldoUsd)-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:ajusteResidual?(ajusteResidual.autorizado?'Ajuste residual solo Bs. autorizado · '+CUENTA_RESIDUAL_BS+' · '+ajusteResidual.nota+' · '+ajusteResidual.usuario:'Exceso de amortización en Bs. con USD conciliado. Confirme ajuste residual; no requiere plazo.')+(ajusteResidual.cuentaEnPlan?'':' · Cuenta '+CUENTA_RESIDUAL_BS+' pendiente en plan local.'):traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'?traspaso.motivo:espera?(errs.join('; ')||(propuestoBs||propuestoUsd?'Monto manual autorizado; solo diferencia pendiente'+(manual?.nota?' · '+manual.nota:''):sinSaldo?'Sin saldo disponible':'Sin diferencia autorizada; esperar ventas de Mercadeo')):[errs.join('; ')||('nota' in (auto||{})?(auto as {nota?:string}).nota||'':''),traspaso?.motivo].filter(Boolean).join('; '),clasificado,pendiente,esperaMercadeo:enEspera,origen:espera?'Regla Contabilidad · Mercadeo manual':rf&&campos.length?'Regla FEBECA · '+rf.nombre:c?'Catálogo aprobado':auto?.origen||(traspaso?'Control de traspasos':'Sin clasificación'),cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
+    const p:Partida={...clasif,traspaso,ajusteResidual,...(espera?{manualMercadeo:true,autorizadoMercadeoBs:manual?.bs??Math.max(0,bs.mes),autorizadoMercadeoUsd:manual?.usd??Math.max(0,usd.mes),notaMercadeo:manual?.nota||''}:{}),saldoAnteriorBs:prevReal.bs,saldoAnteriorUsd:prevReal.usd,debitosMesBs:movMes.reduce((s,v)=>s+v.debBs,0),debitosMesUsd:movMes.reduce((s,v)=>s+v.debUsd,0),creditosMesBs:movMes.reduce((s,v)=>s+v.creBs,0),creditosMesUsd:movMes.reduce((s,v)=>s+v.creUsd,0),mesOrigen,revisionInicio,inicioSugerido,saldoContableBs:netoReal.bs,saldoContableUsd:netoReal.usd,saldoProyectadoBs:netoReal.bs-propuestoBs,saldoProyectadoUsd:netoReal.usd-propuestoUsd,fecha:g.fecha,fuente:g.fuente,referencia:clasif.referencia||g.referencia,cargosBs:bs.cargos,cargosUsd:usd.cargos,ajustesBs:bs.ajustes,ajustesUsd:usd.ajustes,amortizadoBs:red(bs.prev+bs.mes),amortizadoUsd:red(usd.prev+usd.mes),amortizadoMesBs:bs.mes,amortizadoMesUsd:usd.mes,saldoBs:red((ajusteResidual?netoReal.bs:saldoBs)-propuestoBs),saldoUsd:red((ajusteResidual?netoReal.usd:saldoUsd)-propuestoUsd),propuestoBs,propuestoUsd,estado,motivo:ajusteResidual?.moneda==='USD'?(ajusteResidual.autorizado?'Ajuste residual USD autorizado · '+ajusteResidual.nota+' · '+ajusteResidual.usuario:'Bs. conciliados. Confirme la diferencia en cambio; no es amortización ni modifica la clasificación.')+' · '+CUENTA_RESIDUAL_USD+(ajusteResidual.cuentaEnPlan?'':' · Cuenta pendiente en plan local.')+(ajusteResidual.bloqueo?' · '+ajusteResidual.bloqueo:''):ajusteResidual?(ajusteResidual.autorizado?'Ajuste residual solo Bs. autorizado · '+CUENTA_RESIDUAL_BS+' · '+ajusteResidual.nota+' · '+ajusteResidual.usuario:'Exceso de amortización en Bs. con USD conciliado. Confirme ajuste residual; no requiere plazo.')+(ajusteResidual.cuentaEnPlan?'':' · Cuenta '+CUENTA_RESIDUAL_BS+' pendiente en plan local.'):traspaso?.estado==='CERRADO'||traspaso?.estado==='PENDIENTE'?traspaso.motivo:espera?(errs.join('; ')||(propuestoBs||propuestoUsd?'Monto manual autorizado; solo diferencia pendiente'+(manual?.nota?' · '+manual.nota:''):sinSaldo?'Sin saldo disponible':'Sin diferencia autorizada; esperar ventas de Mercadeo')):[errs.join('; ')||('nota' in (auto||{})?(auto as {nota?:string}).nota||'':''),traspaso?.motivo].filter(Boolean).join('; '),clasificado,pendiente,esperaMercadeo:enEspera,origen:espera?'Regla Contabilidad · Mercadeo manual':rf&&campos.length?'Regla FEBECA · '+rf.nombre:c?'Catálogo aprobado':auto?.origen||(traspaso?'Control de traspasos':'Sin clasificación'),cruces:g.cruces,distribucion:m.perfiles.has(clasif.cc)&&distribución?distribución.map(d=>({...d,pct:d.pct*100})):undefined};
     partidas.push(p);
-    if(ajusteResidual?.autorizado&&distribución){
+    if(ajusteResidual?.autorizado&&ajusteResidual.moneda==='USD'&&distribución){
+      const u=distribuir(ajusteResidual.monto,distribución),negativo=ajusteResidual.saldo!<0;
+      const base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)+' (AJUSTE RESIDUAL USD)',debeBs:0,haberBs:0};
+      lineas.push({...base,cuenta:ajusteResidual.cuentaOrigen!,cc:NEUTRO,debeUsd:negativo?ajusteResidual.monto:0,haberUsd:negativo?0:ajusteResidual.monto});
+      distribución.forEach((d,i)=>{if(u[i])lineas.push({...base,cuenta:CUENTA_RESIDUAL_USD,cc:d.cc,debeUsd:negativo?0:u[i],haberUsd:negativo?u[i]:0});});
+    }else if(ajusteResidual?.autorizado&&distribución){
       const b=distribuir(ajusteResidual.monto,distribución);
       const base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)+' (AJUSTE RESIDUAL BS)'};
       lineas.push({...base,cuenta:AMORT,cc:NEUTRO,debeBs:ajusteResidual.monto,debeUsd:0,haberBs:0,haberUsd:0});
@@ -991,7 +1026,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const net=(ms:Movimiento[],mon:'Bs'|'Usd')=>ms.reduce((sum,v)=>sum+(mon==='Bs'?v.debBs-v.creBs:v.debUsd-v.creUsd),0);
     const mayorBs=net(mv,'Bs'),mayorUsd=net(mv,'Usd'),confirmadosBs=net(hs,'Bs'),confirmadosUsd=net(hs,'Usd');
     const contableBs=mayorBs+confirmadosBs,contableUsd=mayorUsd+confirmadosUsd;
-    const propuestoBs=partidas.filter(p=>p.contrapartida===cuenta).reduce((s,p)=>s+p.propuestoBs,0),propuestoUsd=partidas.filter(p=>p.contrapartida===cuenta).reduce((s,p)=>s+p.propuestoUsd,0);
+    const propuestoBs=partidas.filter(p=>(p.ajusteResidual?.cuentaOrigen||p.contrapartida)===cuenta).reduce((s,p)=>s+p.propuestoBs,0),propuestoUsd=partidas.filter(p=>(p.ajusteResidual?.cuentaOrigen||p.contrapartida)===cuenta).reduce((s,p)=>s+p.propuestoUsd,0);
     return {cuenta,mayorBs,mayorUsd,confirmadosBs,confirmadosUsd,contableBs,contableUsd,propuestoBs,propuestoUsd,proyectadoBs:contableBs-propuestoBs,proyectadoUsd:contableUsd-propuestoUsd};
   });
   const totalCuadre=Object.fromEntries(Object.keys(cuentasCuadre[0]).filter(k=>k!=='cuenta').map(k=>[k,red(cuentasCuadre.reduce((sum,c)=>sum+Number(c[k as keyof typeof c]),0))])) as Omit<typeof cuentasCuadre[number],'cuenta'>;
@@ -1001,7 +1036,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
   if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
-  return {versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  return {versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
@@ -1184,7 +1219,7 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
   const cambios:Clasif[]=[], vistos=new Set<string>();
   for(const f of filas){const clave=str(f?.clave);if(vistos.has(clave))throw new Error(clave+': documento duplicado en la selección.');vistos.add(clave);const p=actuales.get(clave);if(!p)throw new Error(clave+': Documento ajeno a este período.');
     try{
-    if(p.ajusteResidual)throw new Error('Ajuste residual: utilice la autorización individual de saldo Bs.');
+    if(p.ajusteResidual)throw new Error('Ajuste residual: utilice la autorización individual de saldo Bs. o USD.');
     if(p.traspaso?.estado==='PENDIENTE'||p.traspaso?.estado==='CERRADO')throw new Error('Traspaso: revise el mayor y recalcule; no se resuelve cambiando una cuenta de gasto.');
     const firma=firmaCargo(p.cruces||[]);if(firma&&!p.cruces.some(c=>c.regla.includes(AUT_ICT))&&prev.get(p.clave)?.origenGuardado!==firma&&f.confirmarCruce!==true)throw new Error('Confirme expresamente los cargos vinculados antes de guardar.');
     if(m.empresa==='FEBECA'&&(p.manualMercadeo||p.esperaMercadeo||prev.get(p.clave)?.origenGuardado===AUT_MERCADEO))throw new Error('Mercadeo: utilice Monto manual, no un plazo fijo.');
@@ -1243,6 +1278,8 @@ export async function guardarAjusteResidualBs(q:Q,id:number,a:Acceso,per:string,
   const ds=await docs(q,id),m=await maestros(q,id),r=await calcularGuardado(q,id,d.entrada,ds,m);
   const p=r.partidas.find(x=>x.clave===str(f?.clave)),aj=p?.ajusteResidual;
   if(!p||!aj||aj.huella!==str(f?.huella))throw new Error('El saldo o la clasificación cambió. Recalcule y revise el ajuste.');
+  if(aj.moneda==='USD'&&d.result.versionResidualUsd!==61313)throw new Error('Recalcule antes de autorizar el ajuste en USD.');
+  if(aj.bloqueo)throw new Error(aj.bloqueo);
   if(r.cuadre.diferenciaBs||r.cuadre.diferenciaUsd)throw new Error('El saldo no coincide con la base contable.');
   const entrada:Entrada={...d.entrada,residuales:(d.entrada.residuales||[]).filter((x:AutorizacionResidual)=>x.clave!==p.clave)};
   const retirar=f?.retirar===true;
@@ -1250,15 +1287,15 @@ export async function guardarAjusteResidualBs(q:Q,id:number,a:Acceso,per:string,
     const nota=str(f?.nota);
     if(f?.confirmar!==true||!nota||nota.length>1000)throw new Error('Confirme el ajuste e indique un soporte u observación (hasta 1000 caracteres).');
     if(!aj.cuentaEnPlan){
-      if(f?.confirmarPlan!==true)throw new Error('Confirme que la cuenta '+CUENTA_RESIDUAL_BS+' existe en SFL para incorporarla al plan local.');
-      await q('INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,CUENTA_RESIDUAL_BS,'Ajustes residuales de amortización (Bs.)']);
-      m.cuentas.set(CUENTA_RESIDUAL_BS,'Ajustes residuales de amortización (Bs.)');
+      if(f?.confirmarPlan!==true)throw new Error('Confirme que la cuenta '+aj.cuenta+' existe en SFL para incorporarla al plan local.');
+      await q('INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,aj.cuenta,aj.moneda==='USD'?'Diferencia en cambio':'Ajustes residuales de amortización (Bs.)']);
+      m.cuentas.set(aj.cuenta,aj.moneda==='USD'?'Diferencia en cambio':'Ajustes residuales de amortización (Bs.)');
     }
     entrada.residuales!.push({clave:p.clave,huella:aj.huella,nota,usuario:a.email,fecha:new Date().toISOString()});
   }
   const result=await calcularGuardado(q,id,entrada,ds,m);
   if(!retirar&&!result.partidas.find(x=>x.clave===p.clave)?.ajusteResidual?.autorizado)throw new Error('No se pudo aplicar la autorización; revise el saldo.');
-  await bitacora(q,id,a.email,retirar?'RETIRAR AJUSTE RESIDUAL BS':'AUTORIZAR AJUSTE RESIDUAL BS',per+' · '+p.clave+' · Bs. '+aj.monto+' · '+CUENTA_RESIDUAL_BS+' · '+aj.cc+(retirar?'':' · '+str(f?.nota)));
+  await bitacora(q,id,a.email,(retirar?'RETIRAR':'AUTORIZAR')+' AJUSTE RESIDUAL '+(aj.moneda||'BS'),per+' · '+p.clave+' · '+(aj.moneda||'Bs.')+' '+(aj.saldo??aj.monto)+' · '+aj.cuenta+' · '+aj.cc+(retirar?'':' · '+str(f?.nota)));
   await guardarProceso(q,id,a,entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 export async function leerHistorialAmortizacion(q:Q,id:number,a:Acceso){exigir(a);return q('SELECT periodo,actualizado_por,actualizado_en,datos->>\'version\' AS version FROM amortizaciones_procesos WHERE empresa_id=$1 ORDER BY periodo DESC',[id]);}
@@ -1371,10 +1408,16 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
   for(let i=2;i<=11;i++)cj.getColumn(i).numFmt='#,##0.0000';
   for(let i=2;i<=11;i++)cj.getRow(4).getCell(i).numFmt='#,##0.00';
   if(result.cruces.length){const sh=wb.addWorksheet('Cruces');sh.addRow(['ORIGEN','DESTINO','REGLA','NETO BS','NETO USD','ASIENTOS']);result.cruces.forEach(c=>sh.addRow([c.desde,c.hacia,c.regla,c.bs,c.usd,c.asientos.join(', ')]));sh.getColumn(4).numFmt='#,##0.00';sh.getColumn(5).numFmt='#,##0.00';}
-  const residuales=result.partidas.filter(p=>p.ajusteResidual);
+  const residuales=result.partidas.filter(p=>p.ajusteResidual&&p.ajusteResidual.moneda!=='USD');
   if(residuales.length){
     const sh=wb.addWorksheet('Ajustes residuales Bs');sh.addRow(['DOCUMENTO / NIT','REFERENCIA','ESTADO','DÉBITO AMORTIZACIÓN','CRÉDITO AJUSTE','CENTRO / PERFIL','IMPORTE BS','USD','AUTORIZADO POR','SOPORTE']);
     for(const p of residuales){const aj=p.ajusteResidual!;sh.addRow([p.clave,p.referencia,p.estado,AMORT,aj.cuenta,aj.cc,aj.monto,0,aj.usuario||'',aj.nota||'']);}
+    sh.getColumn(7).numFmt='#,##0.00';sh.getColumn(8).numFmt='#,##0.00';
+  }
+  const residualesUSD=result.partidas.filter(p=>p.ajusteResidual?.moneda==='USD');
+  if(residualesUSD.length){
+    const sh=wb.addWorksheet('Ajustes residuales USD');sh.addRow(['DOCUMENTO / NIT','REFERENCIA','ESTADO','DÉBITO','CRÉDITO','CENTRO / PERFIL','IMPORTE USD','BS','AUTORIZADO POR','SOPORTE']);
+    for(const p of residualesUSD){const aj=p.ajusteResidual!;sh.addRow([p.clave,p.referencia,p.estado,aj.saldo!<0?aj.cuentaOrigen:aj.cuenta,aj.saldo!<0?aj.cuenta:aj.cuentaOrigen,aj.cc,aj.monto,0,aj.usuario||'',aj.nota||aj.bloqueo||'']);}
     sh.getColumn(7).numFmt='#,##0.00';sh.getColumn(8).numFmt='#,##0.00';
   }
   const traspasos=result.partidas.filter(p=>p.traspaso);
@@ -1423,7 +1466,7 @@ export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:strin
   const [duplicado]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado<>'ANULADO' AND upper(asiento)=upper($2)",[id,r.asiento]);
   if(duplicado)throw new Error('El número de asiento ya existe en el historial semanal.');
   const buffer=await cargadorXlsx({numero:r.asiento,fecha:r.fecha,paquete:'CG',tipo_asiento:'CG',contabilidad:'A'},lineas.map((l,i)=>({consecutivo:i+1,nit:l.nit,cc:l.cc,cuenta:l.cuenta,fuente:l.fuente,referencia:l.referencia,d_ves:l.debeBs,d_usd:l.debeUsd,c_ves:l.haberBs,c_usd:l.haberUsd})));
-  const registros:RegistroAmort[]=pp.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.ajusteResidual?.autorizado?lineas.find(l=>l.clave===p.clave&&l.cuenta===AMORT)!.referencia:p.referencia,debBs:Math.max(0,-p.propuestoBs),debUsd:Math.max(0,-p.propuestoUsd),creBs:Math.max(0,p.propuestoBs),creUsd:Math.max(0,p.propuestoUsd),...(p.ajusteResidual?.autorizado?{ajusteResidual:true}:{})}));
+  const registros:RegistroAmort[]=pp.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.ajusteResidual?.cuentaOrigen||p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.ajusteResidual?.autorizado?lineas.find(l=>l.clave===p.clave&&l.cuenta===(p.ajusteResidual?.cuentaOrigen||AMORT))!.referencia:p.referencia,debBs:Math.max(0,-p.propuestoBs),debUsd:Math.max(0,-p.propuestoUsd),creBs:Math.max(0,p.propuestoBs),creUsd:Math.max(0,p.propuestoUsd),...(p.ajusteResidual?.autorizado?{ajusteResidual:true}:{})}));
   const archivo={nombre:(modo==='mercadeo'?'AMORTIZACION_MERCADEO_':'AMORTIZACION_')+per.replace('-','')+'_S'+r.semanal!.semana+'_'+r.asiento+'.xlsx',base64:buffer.toString('base64')};
   const [env]=await q("INSERT INTO amortizaciones_envios(empresa_id,periodo,fecha,asiento,semana,datos,creado_por) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7) RETURNING id",[id,per,r.fecha,r.asiento,r.semanal!.semana,JSON.stringify({archivo,registros,lineas,modo,mercadeo:pp.filter(p=>p.manualMercadeo&&(p.propuestoBs||p.propuestoUsd)).map(p=>({clave:p.clave,bs:p.autorizadoMercadeoBs,usd:p.autorizadoMercadeoUsd,cc:p.cc,nota:p.notaMercadeo})),residuales:pp.filter(p=>p.ajusteResidual?.autorizado).map(p=>({clave:p.clave,...p.ajusteResidual})),totals:{bs:red(registros.reduce((n,x)=>n+x.creBs-x.debBs,0)),usd:red(registros.reduce((n,x)=>n+x.creUsd-x.debUsd,0))}}),a.email]);
   return {...archivo,id:env.id};

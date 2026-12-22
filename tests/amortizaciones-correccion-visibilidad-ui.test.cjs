@@ -1,6 +1,6 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const p=fs.readFileSync('app/page.tsx','utf8'),asset=p.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1];
-assert.equal(asset,'portal-v61312.js');assert.match(p,/data-portal-version="61\.3\.12"/);
+assert.equal(asset,'portal-v61313.js');assert.match(p,/data-portal-version="61\.3\.13"/);
 const src=fs.readFileSync('public/'+asset,'utf8');
 const nodes=new Map(),$=s=>{if(!nodes.has(s))nodes.set(s,{value:'',style:{},dataset:{},classList:{toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll(){return []},scrollIntoView(){}});return nodes.get(s)};
 const cat={total:1,tipos:['GASTO'],plan:[],centros:[],perfiles:[]};
@@ -19,7 +19,7 @@ const ctx={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySe
 vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, `S.emp='SILLACA';S.emps=[{empresa:'SILLACA',conta:true}];S.amortEmp=S.emp;S.amortPeriodo='2026-12';S.amortTab='mensual';window.renderAmort=()=>{S.amortResultado=null;return verAmort();};})();`),ctx);
 (async()=>{
  await window.renderAmort();
- assert.match($('#v-amort').innerHTML,/id="amVersion">v61\.3\.12/);
+ assert.match($('#v-amort').innerHTML,/id="amVersion">v61\.3\.13/);
  assert.match($('#amPanel').innerHTML,/id="amCorrPreparar"[^>]*>Corregir líneas importadas/);
  assert.match($('#amResultado').innerHTML,/id="amCorregirMayor"[^>]*>Corregir líneas importadas/);
  await $('#amCorrPreparar').onclick();assert.equal(calls.at(-1)[1],'amortizarMayorCorreccionLeer');assert.equal(calls.at(-1)[0],'SILLACA');assert.match($('#modal').innerHTML,/Corregir líneas importadas · SILLACA · 2026-12/);$('#amCorrCancelar').onclick();

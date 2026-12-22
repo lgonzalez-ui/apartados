@@ -2,7 +2,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const pageSrc=fs.readFileSync('app/page.tsx','utf8');
 const asset=pageSrc.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1];
-assert.equal(asset,'portal-v61312.js');assert.match(pageSrc,/data-portal-version="61\.3\.12"/);
+assert.equal(asset,'portal-v61313.js');assert.match(pageSrc,/data-portal-version="61\.3\.13"/);
 const src=fs.readFileSync('public/'+asset,'utf8').replace('\nesperar();','\n// En prueba no inicia sesión.')
 .replace(/\}\)\(\);\s*$/, `window.renderAmort=async()=>{S.emp='SILLACA';S.emps=[{empresa:'SILLACA',conta:true,areas:[]}];S.amortEmp=S.emp;S.amortPeriodo='2026-12';S.amortTab='mensual';S.amortResultado=null;aplicarMarca();await verAmort();};})();`);
 const cat={total:1,tipos:['GASTO'],plan:[],centros:[],perfiles:[]};
@@ -26,7 +26,7 @@ await page.evaluate(({cat,r,data})=>{
   };
 },{cat,r,data});
 await page.addScriptTag({content:src});await page.evaluate(()=>window.renderAmort());
-assert.equal(await page.locator('#amVersion').textContent(),'v61.3.12');
+assert.equal(await page.locator('#amVersion').textContent(),'v61.3.13');
 assert.ok(await page.locator('#amCorrPreparar').isVisible()); assert.ok(await page.locator('#amCorregirMayor').isVisible());
 assert.ok(await page.locator('#amCorrPreparar').isEnabled());
 const top=await page.locator('#amCorrPreparar').boundingBox();assert.ok(top.y<300,'Acceso superior visible sin desplazamiento');
@@ -47,5 +47,5 @@ assert.ok(await page.locator('#amCorregirMayor').isVisible());await page.locator
 await page.evaluate(r=>{window.saved={...r,envios:[{id:1,estado:'GENERADO',periodo:'2026-12',semana:3,fecha:r.fecha,asiento:r.asiento,totals:{bs:0,usd:0}}]};window.readError='Hay un cargador pendiente; confirme o anule.';},r);
 await page.evaluate(()=>window.renderAmort());await page.locator('#amCorrPreparar').click();assert.match(await page.locator('[role=alert]').textContent(),/cargador pendiente/);await page.locator('#amCorrCerrar').click();
 await page.setViewportSize({width:950,height:768});assert.ok(await page.locator('#amCorrPreparar').isVisible());await page.locator('#amCorregirMayor').scrollIntoViewIfNeeded();assert.ok(await page.locator('#amCorregirMayor').isVisible());
-assert.deepEqual(errors,[]);console.log('Chromium: bundle activo v61.3.12, acceso superior visible, revisión semanal/antigua, ausencia de proceso, cargador abierto, exclusión simulada y pantalla estrecha: OK.');
+assert.deepEqual(errors,[]);console.log('Chromium: bundle activo v61.3.13, acceso superior visible, revisión semanal/antigua, ausencia de proceso, cargador abierto, exclusión simulada y pantalla estrecha: OK.');
 }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});
