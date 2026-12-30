@@ -1322,11 +1322,26 @@ export async function corregirMayorAmortizacion(q:Q,id:number,a:Acceso,per:strin
   for(const v of excluidas)await bitacora(q,id,a.email,'CORRECCION MAYOR AMORTIZACION',JSON.stringify({periodo:per,motivo,fecha:v.fecha,asiento:v.asiento,cuenta:v.cuenta,fuente:v.fuente,nit:v.nit,referencia:v.ref,debBs:v.debBs,creBs:v.creBs,debUsd:v.debUsd,creUsd:v.creUsd}));
   return {...result,envios:await estadoEnvios(q,id,per),correccion:{excluidas:excluidas.length,editadas:editar?1:0,antes:{bs:x.calculado.totals.saldoContableBs,usd:x.calculado.totals.saldoContableUsd},despues:{bs:result.totals.saldoContableBs,usd:result.totals.saldoContableUsd}}};
 }
-export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string){
+// Cambiar el encabezado no requiere importar de nuevo. Conserva exactamente la
+// base corregida, los catálogos y las autorizaciones del período guardado.
+async function prepararEntradaGuardada(q:Q,id:number,per:string,d:any,f:any):Promise<Entrada>{
+  if(!periodoValido(per)||d?.version!==6000||!d.entrada?.semanal||!Array.isArray(d.entrada.movs))throw new Error('Cargue el mayor semanal por primera vez para este período.');
+  const anterior:Entrada=d.entrada,fechaNueva=str(f?.fecha),asiento=str(f?.asiento).toUpperCase();
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(fechaNueva)||fechaNueva.slice(0,7)!==per)throw new Error('La fecha del asiento debe pertenecer al período.');
+  const semana=semanaAmortizacion(fechaNueva);
+  if(asiento&&!/^CG[0-9]+$/.test(asiento))throw new Error('Indique un número de asiento CG válido.');
+  if(anterior.movs.some(v=>v.fecha>fechaNueva))throw new Error('El mayor guardado contiene movimientos posteriores a la fecha elegida. Seleccione un corte compatible.');
+  const [posterior]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,fechaNueva]);
+  if(posterior)throw new Error('La fecha es anterior a una amortización confirmada.');
+  return {...anterior,fecha:fechaNueva,asiento,semanal:{...anterior.semanal!,semana,historialVerificado:f?.historialConfirmado===true?true:anterior.semanal!.historialVerificado}};
+}
+export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string,f?:any){
   exigir(a);await bloquearSemana(q,id);const d=await proceso(q,id,per);if(![5912,5913,5914,5915,5916,5917,6000].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');
+  if(f!==undefined)await sinAbierto(q,id);
+  const entrada=f===undefined?d.entrada:await prepararEntradaGuardada(q,id,per,d,f);
   await asegurarCuentasFebeca(q,id);
-  const result=await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));
-  await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
+  const result=await calcularGuardado(q,id,entrada,await docs(q,id),await maestros(q,id));
+  await guardarProceso(q,id,a,entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 // Guarda solo la correspondencia y su evidencia; no altera importes, estados,
  // archivos SFL ni movimientos históricos. Una vista previa obsoleta se rechaza.
@@ -1617,6 +1632,13 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
 }
 
 // El cargador semanal es una fotografía inmutable. Descargarlo otra vez no crea un asiento.
+type ResultadoAmort=ReturnType<typeof calcularAmortizacion>;
+const firmaLineasAmort=(ls:Linea[])=>JSON.stringify(ls.map(l=>[l.clave,l.cuenta,l.cc,l.nit,l.fuente,l.referencia,l.debeBs,l.debeUsd,l.haberBs,l.haberUsd]));
+function lineasModoAmort(r:ResultadoAmort,modo:string){
+  const pp=modo==='mercadeo'?r.partidas.filter(p=>p.manualMercadeo):r.partidas;
+  const claves=new Set(pp.map(p=>p.clave));
+  return {pp,lineas:r.lineas.filter(l=>claves.has(l.clave))};
+}
 export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:string,modo='todos'){
   exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
   if(!['todos','mercadeo'].includes(modo))throw new Error('Modo inválido.');
@@ -1624,20 +1646,45 @@ export async function generarSemanaAmortizacion(q:Q,id:number,a:Acceso,per:strin
   if(!d?.entrada?.semanal)throw new Error('Prepare el período semanal.');
   if(d.result.reglaInicioVersion!==6003||d.result.versionMercadeo!==612||d.result.versionTraspasos!==613)throw new Error('Recalcule el período con las reglas vigentes antes de generar el cargador.');
   const r=await calcularGuardado(q,id,d.entrada,await docs(q,id),await maestros(q,id));
+  return emitirSemanaAmort(q,id,a,per,modo,d.entrada,r,d.result);
+}
+// V61.3.17: el botón de generar toma fecha/correlativo de la pantalla.
+// Si el corte o las reglas cambian los importes, guarda la nueva previa y no
+// emite nada hasta que el usuario vea y acepte el resultado actualizado.
+export async function generarSemanaAmortizacionDirecta(q:Q,id:number,a:Acceso,per:string,modo:string,f:any){
+  exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);
+  if(!['todos','mercadeo'].includes(modo))throw new Error('Modo inválido.');
+  const d=await proceso(q,id,per);
+  const entrada=await prepararEntradaGuardada(q,id,per,d,f);
+  if(!entrada.asiento)throw new Error('Indique un número de asiento CG válido.');
+  await asegurarCuentasFebeca(q,id);
+  const r=await calcularGuardado(q,id,entrada,await docs(q,id),await maestros(q,id));
+  const {pp,lineas}=lineasModoAmort(r,modo);
+  // Comparar con lo que realmente vio el usuario, no solo con la última
+  // versión guardada (otro colaborador pudo modificarla entretanto).
+  const cambia=f?.firma!==firmaLineasAmort(lineas)||r.conciliaciones.length>0||pp.some(p=>p.pendiente)||!lineas.length||r.semanal?.historialVerificado===false||!!(r.cuadre.diferenciaBs||r.cuadre.diferenciaUsd);
+  if(cambia){
+    await guardarProceso(q,id,a,entrada,r);
+    return {actualizado:true as const,resultado:{...r,envios:await estadoEnvios(q,id,per)}};
+  }
+  const archivo=await emitirSemanaAmort(q,id,a,per,modo,entrada,r,r);
+  await guardarProceso(q,id,a,entrada,r);
+  return {actualizado:false as const,archivo};
+}
+async function emitirSemanaAmort(q:Q,id:number,a:Acceso,per:string,modo:string,entrada:Entrada,r:ResultadoAmort,previo:ResultadoAmort){
   if(r.conciliaciones.length)throw new Error('Confirme las conciliaciones SFL pendientes antes de generar un cargador.');
   const [posterior]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,r.fecha]);if(posterior)throw new Error('No genere asientos anteriores a la última confirmación.');
   if(r.semanal?.historialVerificado===false)throw new Error('Historial de amortización pendiente de verificar. Revise los registros externos antes de emitir el cargador.');
   if(r.cuadre.diferenciaBs||r.cuadre.diferenciaUsd)throw new Error('El saldo no coincide con la base contable.');
-  const pp=modo==='mercadeo'?r.partidas.filter(p=>p.manualMercadeo):r.partidas;
-  const claves=new Set(pp.map(p=>p.clave)),lineas=r.lineas.filter(l=>claves.has(l.clave));
+  const {pp,lineas}=lineasModoAmort(r,modo);
+  const claves=new Set(pp.map(p=>p.clave));
   if(pp.some(p=>p.pendiente)||!lineas.length||!r.asiento)throw new Error('Resuelva las incidencias, indique el asiento y verifique que exista diferencia para registrar.');
   if(!/^CG[0-9]+$/i.test(r.asiento))throw new Error('Indique un número de asiento CG válido.');
-  const firma=(ls:Linea[])=>JSON.stringify(ls.map(l=>[l.clave,l.cuenta,l.cc,l.nit,l.fuente,l.referencia,l.debeBs,l.debeUsd,l.haberBs,l.haberUsd]));
-  if(firma(lineas)!==firma((d.result.lineas as Linea[]).filter(l=>claves.has(l.clave))))throw new Error('Recalcule y revise los importes antes de generar.');
+  if(firmaLineasAmort(lineas)!==firmaLineasAmort(previo.lineas.filter(l=>claves.has(l.clave))))throw new Error('Recalcule y revise los importes antes de generar.');
   for(const mon of ['Bs','Usd'] as const)if(red(lineas.reduce((s,l)=>s+l['debe'+mon as 'debeBs'|'debeUsd']-l['haber'+mon as 'haberBs'|'haberUsd'],0)))throw new Error('El asiento no cuadra en '+mon);
   const [duplicado]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado<>'ANULADO' AND upper(asiento)=upper($2)",[id,r.asiento]);
   if(duplicado)throw new Error('El número de asiento ya existe en el historial semanal.');
-  if(d.entrada.movs.some((v:Movimiento)=>norm(v.asiento)===norm(r.asiento)))throw new Error('El número de asiento ya existe en el mayor cargado. Utilice un nuevo correlativo SFL.');
+  if(entrada.movs.some((v:Movimiento)=>norm(v.asiento)===norm(r.asiento)))throw new Error('El número de asiento ya existe en el mayor cargado. Utilice un nuevo correlativo SFL.');
   const buffer=await cargadorXlsx({numero:r.asiento,fecha:r.fecha,paquete:'CG',tipo_asiento:'CG',contabilidad:'A'},lineas.map((l,i)=>({consecutivo:i+1,nit:l.nit,cc:l.cc,cuenta:l.cuenta,fuente:l.fuente,referencia:l.referencia,d_ves:l.debeBs,d_usd:l.debeUsd,c_ves:l.haberBs,c_usd:l.haberUsd})));
   const registros:RegistroAmort[]=pp.filter(p=>p.propuestoBs||p.propuestoUsd).map(p=>({clave:p.clave,fecha:r.fecha,periodo:per,cuenta:p.ajusteResidual?.cuentaOrigen||p.contrapartida,asiento:r.asiento,fuente:p.fuente,nit:p.nit,ref:p.ajusteResidual?.autorizado?lineas.find(l=>l.clave===p.clave&&l.cuenta===(p.ajusteResidual?.cuentaOrigen||AMORT))!.referencia:p.referencia,debBs:Math.max(0,-p.propuestoBs),debUsd:Math.max(0,-p.propuestoUsd),creBs:Math.max(0,p.propuestoBs),creUsd:Math.max(0,p.propuestoUsd),...(p.ajusteResidual?.autorizado?{ajusteResidual:true}:{})}));
   const archivo={nombre:(modo==='mercadeo'?'AMORTIZACION_MERCADEO_':'AMORTIZACION_')+per.replace('-','')+'_S'+r.semanal!.semana+'_'+r.asiento+'.xlsx',base64:buffer.toString('base64')};
