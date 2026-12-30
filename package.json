@@ -17,7 +17,8 @@
     "test:catalogo-importacion": "node --import tsx tests/amortizaciones-importacion-catalogo.test.ts",
     "test:amortizaciones-residual-usd": "node --import tsx tests/amortizaciones-residual-usd.test.ts && node tests/amortizaciones-residual-usd-ui.test.cjs",
     "test:amortizaciones-residual": "node --import tsx tests/amortizaciones-residual-bs.test.ts && node tests/amortizaciones-residual-bs-ui.test.cjs",
-    "test:amortizaciones-conciliacion-sfl": "node --import tsx tests/amortizaciones-conciliacion-sfl.test.ts && node tests/amortizaciones-conciliacion-sfl-ui.test.cjs"
+    "test:amortizaciones-conciliacion-sfl": "node --import tsx tests/amortizaciones-conciliacion-sfl.test.ts && node tests/amortizaciones-conciliacion-sfl-ui.test.cjs",
+    "test:amortizaciones-reparto-fiscal": "node --import tsx tests/amortizaciones-reparto-fiscal.test.ts && node tests/amortizaciones-reparto-fiscal-ui.test.cjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",

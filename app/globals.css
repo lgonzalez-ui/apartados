@@ -506,3 +506,10 @@ header.top h1 { letter-spacing: -.015em; }
 .am-preparar-titulo h3{margin:0}
 .btn.am-correccion-acceso{border:1px solid var(--acento);color:var(--texto-acento);font-weight:600;background:var(--acento-suave);white-space:normal}
 .btn.am-correccion-acceso:hover:not(:disabled){border-color:var(--acento-hover)}
+
+/* Reparto fiscal por documento, compacto y optativo. */
+.am-fiscal{border-top:1px solid #e4e7eb;margin-top:9px;padding-top:8px;font-size:12px}
+.am-fiscal > label{font-weight:600;display:flex;align-items:center;gap:7px}
+.am-fiscal > div:not([hidden]){display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:6px}
+.am-fiscal > div label{display:flex;flex-direction:column;gap:4px;min-width:220px;font-weight:600}
+.am-fiscal > div input{padding:7px 6px}

@@ -8,6 +8,7 @@ import { cargadorXlsx } from './sfl';
 import { ahoraCaracas, listaCorreos } from './util';
 
 const PREP = '1.2.1.01.1.006', AMORT = '1.2.1.01.2.006', NEUTRO = '00.00.000.00';
+const PASAJE_DED='7.1.3.43.1.003', PASAJE_ND='7.1.3.43.1.998';
 const CUENTA_RESIDUAL_BS='7.1.3.55.1.001', CUENTA_RESIDUAL_USD='6.1.1.12.1.001';
 const COMBUSTIBLE='7.1.3.35.1.001', HERRAGRO='7.1.3.19.1.012', MEMBRESIA='7.1.3.24.1.001', AUT_MERCADEO='REVISION CONTABILIDAD MERCADEO', AUT_ICT='confirmado por Contabilidad (V59.13)';
 const TIPOS = ['GASTO','ACTIVO FIJO','TRANSITO','BENEFICIO ALIMENTACION','BEE (BONIFICACION ESPECIAL)','NOMINA'];
@@ -56,7 +57,7 @@ async function libro(b64:string,soloCatalogo=false){
     soloCatalogo?{ignoreNodes:['tableParts']}:undefined);
   return b;
 }
-type Clasif={clave:string;nit:string;proveedor:string;referencia:string;tipo:string;cuenta:string;cc:string;contrapartida:string;inicio:string;meses:number;origenGuardado?:string};
+type Clasif={clave:string;nit:string;proveedor:string;referencia:string;tipo:string;cuenta:string;cc:string;contrapartida:string;inicio:string;meses:number;origenGuardado?:string;cuentaNoDeducible?:string};
 type Maestro={empresa:string;cuentas:Map<string,string>;centros:Set<string>;perfiles:Map<string,{cc:string;pct:number}[]>;terceros:Map<string,string>;reglas?:ReglaAmort[]};
 const CUENTAS_NOMINA=['7.1.3.22.1.002','7.1.3.22.1.003','2.1.2.09.1.014','2.1.2.09.1.020','2.1.2.09.1.006'];
 // Sólo el texto ORIGINAL del movimiento puede identificar una comisión.
@@ -79,6 +80,13 @@ function tipoComisionHistorica(c:Clasif):Clasif{
 function validar(c:Clasif){const errors:string[]=[];
   if(!TIPOS.includes(c.tipo))errors.push('Tipo inválido');
   if(!cuentaValida(c.cuenta))errors.push('Cuenta destino inválida');
+  if(c.cuentaNoDeducible){
+    if(c.tipo!=='GASTO')errors.push('El reparto fiscal solo aplica a gastos');
+    if(!cuentaValida(c.cuentaNoDeducible)||c.cuentaNoDeducible===c.cuenta)errors.push('Indique dos cuentas destino distintas y válidas');
+    if([PREP,AMORT].some(x=>x===c.cuenta||x===c.cuentaNoDeducible))errors.push('Las dos cuentas deben ser de gasto, no cuentas de cargos diferidos');
+    if(!c.cuenta.startsWith('7.')||!c.cuentaNoDeducible.startsWith('7.'))errors.push('Seleccione dos cuentas de gasto del plan contable');
+    if(reglaNomina(c.nit,c.referencia))errors.push('El reparto de pasajes no aplica a la nómina ni a las comisiones de nómina');
+  }
   if(!c.cc)errors.push('Centro o perfil requerido');
   if(![PREP,AMORT].includes(c.contrapartida))errors.push('Contrapartida inválida');
   if(!periodoValido(c.inicio))errors.push('Inicio inválido');
@@ -96,7 +104,7 @@ export function leerHojaCatalogo(ws:ExcelJS.Worksheet){
     const clave=normalizarClave(row[ix('CLAVE')]), n=nit(row[ix('NIT')]);
     if(!clave||!clave.replace(/\|CTA:[^|]+$/,'').endsWith('|'+n))throw new Error('Clave/NIT inválido: '+str(row[ix('CLAVE')]));
     const ini=row[ix('INICIO')];
-    const c:Clasif={clave,nit:n,proveedor:str(row[ix('NOMBRE DE NIT')]),referencia:str(row[ix('REFERENCIA')]),tipo:norm(row[ix('TIPO')]),cuenta:str(row[ix('CUENTA DESTINO')]),cc:centro(row[ix('CENTRO DE COSTOS')]),contrapartida:str(row[ix('CONTRAPARTIDA')]),inicio:ini instanceof Date?periodo(ini):str(ini),meses:Number(row[ix('MESES A AMORTIZAR')])};
+    const c:Clasif={clave,nit:n,proveedor:str(row[ix('NOMBRE DE NIT')]),referencia:str(row[ix('REFERENCIA')]),tipo:norm(row[ix('TIPO')]),cuenta:str(row[ix('CUENTA DESTINO')]),cc:centro(row[ix('CENTRO DE COSTOS')]),contrapartida:str(row[ix('CONTRAPARTIDA')]),inicio:ini instanceof Date?periodo(ini):str(ini),meses:Number(row[ix('MESES A AMORTIZAR')]),...(str(row[ix('CUENTA NO DEDUCIBLE')])?{cuentaNoDeducible:str(row[ix('CUENTA NO DEDUCIBLE')])}:{})};
     const e=validar(c);if(e.length)throw new Error(clave+': '+e.join('; '));
     const prev=documentos.get(clave);if(prev&&JSON.stringify(prev)!==JSON.stringify(c))throw new Error('Clasificaciones distintas para la misma clave: '+clave);
     documentos.set(clave,c);
@@ -107,7 +115,9 @@ export function leerHojaCatalogo(ws:ExcelJS.Worksheet){
 }
 async function asegurarCuentasFebeca(q:Q,id:number){
   // Códigos indicados por Contabilidad; no sobrescribir el plan oficial.
-  await q("INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r,'Cuenta '||r||' - descripción pendiente de validar' FROM jsonb_array_elements_text($2::jsonb) r WHERE EXISTS(SELECT 1 FROM empresas WHERE id=$1 AND codigo='FEBECA') ON CONFLICT(empresa_id,cuenta) DO NOTHING",[id,JSON.stringify([MEMBRESIA,COMBUSTIBLE,HERRAGRO,...CUENTAS_NOMINA])]);
+  const cuentas=[MEMBRESIA,COMBUSTIBLE,HERRAGRO,...CUENTAS_NOMINA].map(cuenta=>[cuenta,'Cuenta '+cuenta+' - descripción pendiente de validar']);
+  cuentas.push([PASAJE_DED,'Gastos de Pasajes al Exterior (Pte ded.)'],[PASAJE_ND,'Gastos de Viajes ND']);
+  await q("INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) SELECT $1,r.key,r.value FROM jsonb_each_text($2::jsonb) r WHERE EXISTS(SELECT 1 FROM empresas WHERE id=$1 AND codigo='FEBECA') ON CONFLICT(empresa_id,cuenta) DO NOTHING",[id,JSON.stringify(Object.fromEntries(cuentas))]);
 }
 // Reglas de FEBECA derivadas del catálogo existente, sin modificar las facturas fuente.
 function reglasFebeca(ds:Clasif[]):ReglaAmort[]{
@@ -127,6 +137,7 @@ function reglasFebeca(ds:Clasif[]):ReglaAmort[]{
   }
   const mapa=new Map(reglas.map(r=>[r.id,r]));
   for(const d of ds){
+    if(d.cuentaNoDeducible)continue; // excepción por documento: no convertir su mitad en regla de cuenta única
     if(d.clave==='CICOMP001414|J000033927'&&/OBSEQUIO.*HERRAGRO/.test(norm(d.referencia)))continue;
     const nom=reglaNomina(d.nit,d.referencia);
     if(nom){const r=reglas.find(x=>x.nomina===nom.cuenta)!;r.documentos[d.clave]={inicio:d.inicio,meses:d.meses,revision:''};continue;}
@@ -138,7 +149,7 @@ function reglasFebeca(ds:Clasif[]):ReglaAmort[]{
   return [...mapa.values()];
 }
 function reglaFebecaPara(g:Grupo,c:Clasif,guardada:Clasif|undefined,auto:{origen:string}|null,m:Maestro){
-  if(m.empresa!=='FEBECA')return undefined;
+  if(m.empresa!=='FEBECA'||c.cuentaNoDeducible)return undefined;
   const rs=m.reglas||[];
   if(g.nomina)return rs.find(r=>r.nomina===g.nomina!.cuenta);
   // Las excepciones individuales conservan prioridad respecto a la regla del grupo original.
@@ -201,12 +212,14 @@ async function leerArchivo(q:Q,id:number,b64:string,workbook?:ExcelJS.Workbook){
   const casaLeeme = titulo.match(/^CATALOGO DE AMORTIZACIONES\s*-\s*(FEBECA|BEVAL|SILLACA|PRISMA)$/)?.[1];
   if(r.empresa&&emp&&!token(r.empresa.replace(/^EMPRESA\s*:/i,'')).startsWith(token(emp.codigo)))throw new Error('El auxiliar corresponde a '+r.empresa+', no a '+emp.codigo+'.');
   if(casaLeeme&&emp&&casaLeeme!==emp.codigo)throw new Error('El auxiliar corresponde a '+casaLeeme+', no a '+emp.codigo+'.');
+  if(emp?.codigo==='FEBECA'&&r.documentos.some(d=>d.cuentaNoDeducible&&(d.cuenta!==PASAJE_DED||d.cuentaNoDeducible!==PASAJE_ND)))throw new Error('FEBECA: utilice las cuentas de pasajes al exterior aprobadas.');
+  if(r.documentos.some(d=>d.cuentaNoDeducible)&&!['FEBECA','BEVAL','SILLACA','PRISMA'].includes(emp?.codigo))throw new Error('Reparto fiscal 50/50 disponible solo para las casas venezolanas.');
   return emp?.codigo==='FEBECA'?r.documentos.map(tipoComisionHistorica):r.documentos;
 }
 // Una copia exacta de la regla semilla importada desde los Excel anteriores no
 // es una decisión individual nueva. Dejar la regla editable como fuente única.
 function copiaReglaBase(empresa:string,d:Clasif){
-  if(d.origenGuardado!=='AMORTIZACION BS')return false;
+  if(d.cuentaNoDeducible||d.origenGuardado!=='AMORTIZACION BS')return false;
   const coincidencias=(REGLAS_AMORT[empresa]||[]).filter(r=>Object.hasOwn(r.documentos,d.clave));
   if(coincidencias.length!==1)return false;
   const r=coincidencias[0],x=r.documentos[d.clave];
@@ -249,22 +262,25 @@ function resumen(ds:Clasif[],m:Maestro){
   const cuentas=new Map<string,Set<string>>();
   for(const d of ds){
     const p=proveedores.get(d.nit)||{nit:d.nit,proveedor:m.terceros.get(d.nit)||d.proveedor,documentos:0,cuentas:new Set<string>()};
-    p.documentos++;p.cuentas.add(d.cuenta);proveedores.set(d.nit,p);
-    const ns=cuentas.get(d.cuenta)||new Set<string>();ns.add(d.nit);cuentas.set(d.cuenta,ns);
+    p.documentos++;proveedores.set(d.nit,p);
+    for(const cuenta of [d.cuenta,d.cuentaNoDeducible].filter((x):x is string=>!!x)){
+      p.cuentas.add(cuenta);
+      const ns=cuentas.get(cuenta)||new Set<string>();ns.add(d.nit);cuentas.set(cuenta,ns);
+    }
   }
   return {...coberturaReglas(ds,m),total:ds.length,proveedores:[...proveedores.values()].map(p=>({...p,cuentas:p.cuentas.size})).sort((a,b)=>a.proveedor.localeCompare(b.proveedor)),
     cuentas:[...cuentas.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([cuenta,ns])=>({cuenta,descripcion:m.cuentas.get(cuenta)||'Pendiente de incorporar',proveedores:ns.size,registrada:m.cuentas.has(cuenta)})),
     documentos:ds.sort((a,b)=>a.nit.localeCompare(b.nit)||a.clave.localeCompare(b.clave)),pendientesCentro:[...new Set(ds.filter(d=>!SIN.has(d.tipo)&&!reparto(d.cc,m)).map(d=>d.cc))],
-    cuentasFaltantes:[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(c=>!m.cuentas.has(c)))].sort(),centros:[...m.centros],perfiles:[...m.perfiles.keys()],detallePerfiles:[...m.perfiles].map(([codigo,filas])=>{const p=reparto(codigo,m),total=filas.reduce((sum,x)=>sum+x.pct,0);return {codigo,valida:!!p,filas:p?p.map(x=>({...x,pct:x.pct*100})):filas.map(x=>({...x,pct:total<=1.01?x.pct*100:x.pct})),motivo:p?'':explicarCentro(codigo,m)};}),plan:[...m.cuentas].map(([cuenta,descripcion])=>({cuenta,descripcion})),tipos:TIPOS};
+    cuentasFaltantes:[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida,d.cuentaNoDeducible||'']).filter(c=>c&&!m.cuentas.has(c)))].sort(),centros:[...m.centros],perfiles:[...m.perfiles.keys()],detallePerfiles:[...m.perfiles].map(([codigo,filas])=>{const p=reparto(codigo,m),total=filas.reduce((sum,x)=>sum+x.pct,0);return {codigo,valida:!!p,filas:p?p.map(x=>({...x,pct:x.pct*100})):filas.map(x=>({...x,pct:total<=1.01?x.pct*100:x.pct})),motivo:p?'':explicarCentro(codigo,m)};}),plan:[...m.cuentas].map(([cuenta,descripcion])=>({cuenta,descripcion})),tipos:TIPOS};
 }
 async function guardarDocs(q:Q,id:number,a:Acceso,ds:Clasif[],fuente:string){
-  await q(`INSERT INTO amortizaciones_documentos(empresa_id,clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,fuente,actualizado_por)
-    SELECT $1,r.clave,r.nit,r.proveedor,r.referencia,r.tipo,r.cuenta,r.cc,r.contrapartida,r.inicio,r.meses,$3,$4
-    FROM jsonb_to_recordset($2::jsonb) AS r(clave text,nit text,proveedor text,referencia text,tipo text,cuenta text,cc text,contrapartida text,inicio text,meses int)
-    ON CONFLICT(empresa_id,clave) DO UPDATE SET nit=EXCLUDED.nit,proveedor=EXCLUDED.proveedor,referencia=EXCLUDED.referencia,tipo=EXCLUDED.tipo,cuenta=EXCLUDED.cuenta,cc=EXCLUDED.cc,contrapartida=EXCLUDED.contrapartida,inicio=EXCLUDED.inicio,meses=EXCLUDED.meses,fuente=EXCLUDED.fuente,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()
-    WHERE EXCLUDED.fuente <> 'REVISION CONTABILIDAD ASISTENTE' AND (EXCLUDED.fuente <> 'AMORTIZACION BS' OR amortizaciones_documentos.fuente NOT LIKE 'REVISION CONTABILIDAD%')`,[id,JSON.stringify(ds),fuente,a.email]);
+  await q(`INSERT INTO amortizaciones_documentos(empresa_id,clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,cuenta_no_deducible,fuente,actualizado_por)
+    SELECT $1,r.clave,r.nit,r.proveedor,r.referencia,r.tipo,r.cuenta,r.cc,r.contrapartida,r.inicio,r.meses,NULLIF(r."cuentaNoDeducible",''),$3,$4
+    FROM jsonb_to_recordset($2::jsonb) AS r(clave text,nit text,proveedor text,referencia text,tipo text,cuenta text,cc text,contrapartida text,inicio text,meses int,"cuentaNoDeducible" text)
+    ON CONFLICT(empresa_id,clave) DO UPDATE SET nit=EXCLUDED.nit,proveedor=EXCLUDED.proveedor,referencia=EXCLUDED.referencia,tipo=EXCLUDED.tipo,cuenta=EXCLUDED.cuenta,cc=EXCLUDED.cc,contrapartida=EXCLUDED.contrapartida,inicio=EXCLUDED.inicio,meses=EXCLUDED.meses,cuenta_no_deducible=EXCLUDED.cuenta_no_deducible,fuente=EXCLUDED.fuente,actualizado_por=EXCLUDED.actualizado_por,actualizado_en=now()
+    WHERE EXCLUDED.fuente <> 'REVISION CONTABILIDAD ASISTENTE' AND (EXCLUDED.fuente <> 'AMORTIZACION BS' OR (amortizaciones_documentos.fuente NOT LIKE 'REVISION CONTABILIDAD%' AND (amortizaciones_documentos.cuenta_no_deducible IS NULL OR EXCLUDED.cuenta_no_deducible IS NOT DISTINCT FROM amortizaciones_documentos.cuenta_no_deducible)))`,[id,JSON.stringify(ds),fuente,a.email]);
 }
-async function docs(q:Q,id:number):Promise<Clasif[]>{const rows:Clasif[]=await q('SELECT clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,fuente AS "origenGuardado" FROM amortizaciones_documentos WHERE empresa_id=$1 ORDER BY clave',[id]);const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);return emp?.codigo==='FEBECA'?rows.map(tipoComisionHistorica):rows;}
+async function docs(q:Q,id:number):Promise<Clasif[]>{const rows:Clasif[]=await q('SELECT clave,nit,proveedor,referencia,tipo,cuenta,cc,contrapartida,inicio,meses,cuenta_no_deducible AS "cuentaNoDeducible",fuente AS "origenGuardado" FROM amortizaciones_documentos WHERE empresa_id=$1 ORDER BY clave',[id]);const [emp]=await q('SELECT codigo FROM empresas WHERE id=$1',[id]);const ds=rows.map(({cuentaNoDeducible,...d})=>cuentaNoDeducible?{...d,cuentaNoDeducible}:d);return emp?.codigo==='FEBECA'?ds.map(tipoComisionHistorica):ds;}
 // El auxiliar de salida es un reporte, no un catálogo revisado. Usarlo como
 // lista de claves para incorporar códigos respaldados por el catálogo vigente,
 // sin guardar clasificaciones, montos, plazos ni asientos desde un reporte.
@@ -303,7 +319,7 @@ async function maestrosDesdeAuxiliar(q:Q,id:number,b:ExcelJS.Workbook,m:Maestro)
     // Las cuentas y centros provienen de c (catálogo), jamás de una celda
     // desconocida del reporte. Diferencias sólo se informan en la vista previa.
     if(str(row[ix('CUENTA DESTINO')])!==c.cuenta||centro(row[ix('CENTRO DE COSTOS')])!==cc||str(row[ix('CONTRAPARTIDA')])!==c.contrapartida)diferencias++;
-    for(const cuenta of [c.cuenta,c.contrapartida])if(!m.cuentas.has(cuenta))cuentas.add(cuenta);
+    for(const cuenta of [c.cuenta,c.contrapartida,...('cuentaNoDeducible' in c&&typeof c.cuentaNoDeducible==='string'&&c.cuentaNoDeducible?[c.cuentaNoDeducible]:[])])if(!m.cuentas.has(cuenta))cuentas.add(cuenta);
     if(!cc){if(!SIN.has(c.tipo))centroSinDefinir++;}
     else if(m.perfiles.has(cc)){if(!reparto(cc,m))perfilesPendientes.add(cc);}
     else if(ccFijo(cc)){if(!m.centros.has(cc))centros.add(cc);}
@@ -350,7 +366,15 @@ export async function importarCatalogoAmortizacion(q:Q,id:number,a:Acceso,b64:st
     }
     const ds=await leerArchivo(q,id,b64,libroExcel);
     if(!ds.length)throw new Error('El archivo no contiene documentos para importar.');
-    const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida]).filter(Boolean))];
+    if(ds.some(d=>d.cuentaNoDeducible)){
+      await bloquearSemana(q,id);await sinAbierto(q,id);
+      const existentes=new Map((await docs(q,id)).map(d=>[d.clave,d]));
+      for(const d of ds.filter(d=>d.cuentaNoDeducible)){
+        const previo=existentes.get(d.clave);
+        if(previo&&(previo.cuentaNoDeducible!==d.cuentaNoDeducible||previo.cuenta!==d.cuenta))throw new Error(d.clave+': configure o cambie el reparto desde Amortización semanal para validar el historial.');
+      }
+    }
+    const cuentas=[...new Set(ds.flatMap(d=>[d.cuenta,d.contrapartida,d.cuentaNoDeducible||'']).filter(Boolean))];
     const proveedores=new Map<string,string>();for(const d of ds)if(d.nit!=='ND'&&d.proveedor)proveedores.set(d.nit,d.proveedor);
     etapa='incorporación de cuentas';
     await q(`INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion)
@@ -876,6 +900,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     }
   }
   if(perdidos.length)throw new Error('Faltan documentos del historial confirmado: '+[...new Set(perdidos)].join(', ')+'. Revise el auxiliar de apertura o mayor.');
+  const dsAuto=ds.filter(d=>!d.cuentaNoDeducible);
   for(const g of grupos){
     const traspaso=controlarTraspaso(g);
     if(traspaso&&traspaso.estado!=='PENDIENTE'&&!g.cruces.some(c=>c.regla.startsWith('Traspaso vinculado:'))){
@@ -899,7 +924,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
       const cc=r.tipo==='GASTO'?(compatible?.cc&&compatible.cc!==NEUTRO?compatible.cc:ccs.length===1?ccs[0]:''):NEUTRO;
       const inicio=compatible?.inicio||plazo.inicio,meses=compatible?.meses||(plazo.meses|| (plazo.motivo==='Sin plazo explícito'?1:0));
       return {clasif:{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||compatible?.proveedor||'',referencia:g.referencia,...r,cc,contrapartida:PREP,inicio,meses},origen:'Regla Contabilidad CESTATICKET',motivo:meses?'':plazo.motivo};
-    })():!c&&m.empresa==='FEBECA'&&!espera&&!g.incidenciaNomina?claseAuto(g,ds,m):!c&&m.empresa!=='FEBECA'?reglaAprobada(g,m,grupos):null;const clasificado=!!c||!!auto||espera;
+    })():!c&&m.empresa==='FEBECA'&&!espera&&!g.incidenciaNomina?claseAuto(g,dsAuto,m):!c&&m.empresa!=='FEBECA'?reglaAprobada(g,m,grupos):null;const clasificado=!!c||!!auto||espera;
     let original:Clasif=espera?{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||c?.proveedor||'',referencia:g.referencia,tipo:'GASTO',cuenta:HERRAGRO,cc:manual?.cc||m.reglas?.find(x=>x.febecaModo==='mercadeo')?.cc||c?.cc||'',contrapartida:AMORT,inicio:'',meses:0}:c||auto?.clasif||{clave:g.clave,nit:g.nit,proveedor:m.terceros.get(g.nit)||'',referencia:g.referencia,tipo:'',cuenta:'',cc:'',contrapartida:'',inicio:addMonths(g.fecha.slice(0,7),1),meses:0};
     const rf=!espera&&clasificado?reglaFebecaPara(g,original,c,auto,m):undefined;
     const campos=rf?.febecaCampos||[];
@@ -947,6 +972,11 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     const saldo=(x:typeof bs)=>red(x.cargos-x.ajustes-x.prev-x.mes);
     const saldoBs=saldo(bs),saldoUsd=saldo(usd);
     if(clasificado&&!noAmort&&(!m.cuentas.has(clasif.cuenta)||!m.cuentas.has(clasif.contrapartida)))errs.push('Cuenta no registrada en el plan');
+    if(clasif.cuentaNoDeducible){
+      if(m.empresa==='FEBECA'&&(clasif.cuenta!==PASAJE_DED||clasif.cuentaNoDeducible!==PASAJE_ND))errs.push('FEBECA: utilice las dos cuentas de pasajes al exterior aprobadas');
+      if(!m.cuentas.has(clasif.cuentaNoDeducible))errs.push('Cuenta no deducible no registrada en el plan');
+      if(!['FEBECA','BEVAL','SILLACA','PRISMA'].includes(m.empresa))errs.push('El reparto fiscal solo aplica a casas venezolanas');
+    }
     const distribución=clasificado?reparto(clasif.cc,m):null;
     if(m.empresa==='FEBECA'&&!noAmort&&(clasif.cuenta===COMBUSTIBLE||c?.origenGuardado===AUT_MERCADEO)&&(!distribución||distribución.some(d=>d.cc===NEUTRO)))errs.push(enlace.motivo||'Configurar centro o distribución autorizada al 100% (no neutra)');
     const cuota=(x:typeof bs)=>{
@@ -1059,7 +1089,16 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
       distribución.forEach((d,i)=>{if(b[i])lineas.push({...base,cuenta:CUENTA_RESIDUAL_BS,cc:d.cc,debeBs:0,debeUsd:0,haberBs:b[i],haberUsd:0});});
     }else if((propuestoBs||propuestoUsd)&&distribución){
       const b=distribuir(propuestoBs,distribución),u=distribuir(propuestoUsd,distribución),base={clave:g.clave,nit:g.nit,fuente:g.fuente,referencia:referenciaAsientoAmortizacion(g.referencia||p.referencia,per)};
-      distribución.forEach((d,i)=>{if(b[i]||u[i])lineas.push({...base,cuenta:clasif.cuenta,cc:d.cc,debeBs:b[i],debeUsd:u[i],haberBs:0,haberUsd:0});});
+      if(clasif.cuentaNoDeducible){
+        const dividir=(importes:number[],previo:number)=>{
+          let acum=Math.round(previo*100);
+          return importes.map(v=>{const cents=Math.round(v*100),mitad=Math.round((acum+cents)/2)-Math.round(acum/2);acum+=cents;return [mitad/100,(cents-mitad)/100];});
+        };
+        const db=dividir(b,p.amortizadoBs),du=dividir(u,p.amortizadoUsd);
+        distribución.forEach((d,i)=>[clasif.cuenta,clasif.cuentaNoDeducible!].forEach((cuenta,j)=>{
+          if(db[i][j]||du[i][j])lineas.push({...base,cuenta,cc:d.cc,debeBs:db[i][j],debeUsd:du[i][j],haberBs:0,haberUsd:0});
+        }));
+      }else distribución.forEach((d,i)=>{if(b[i]||u[i])lineas.push({...base,cuenta:clasif.cuenta,cc:d.cc,debeBs:b[i],debeUsd:u[i],haberBs:0,haberUsd:0});});
       lineas.push({...base,cuenta:clasif.contrapartida,cc:NEUTRO,debeBs:0,debeUsd:0,haberBs:propuestoBs,haberUsd:propuestoUsd});
     }
   }
@@ -1082,7 +1121,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
   if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
-  return {versionConciliacionSfl:61314,conciliaciones,versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  return {versionRepartoFiscal:61315,versionConciliacionSfl:61314,conciliaciones,versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
@@ -1285,6 +1324,7 @@ export async function leerProcesoAmortizacion(q:Q,id:number,a:Acceso,per:string)
 export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,per:string,filas:any[]){
   exigir(a);await bloquearSemana(q,id);await sinAbierto(q,id);const d=await proceso(q,id,per);if(![5917,6000].includes(d?.version))throw new Error('Procese el mayor nuevamente con esta versión.');
   if(d.result.reglaInicioVersion!==6003||d.result.versionTraspasos!==613)throw new Error('Recalcule el período antes de editar la clasificación con las reglas vigentes.');
+  if(filas?.some?.(f=>f.cuentaNoDeducible===PASAJE_ND))await asegurarCuentasFebeca(q,id);
   const m=await maestros(q,id), ds=await docs(q,id), prev=new Map<string,Clasif>(ds.map(x=>[x.clave,x])), actuales=new Map<string,Partida>(d.result.partidas.map((p:Partida)=>[p.clave,p]));
   if(!Array.isArray(filas)||!filas.length)throw new Error('Seleccione una clasificación para guardar.');
   const cambios:Clasif[]=[], vistos=new Set<string>();
@@ -1295,6 +1335,15 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
     const firma=firmaCargo(p.cruces||[]);if(firma&&!p.cruces.some(c=>c.regla.includes(AUT_ICT))&&prev.get(p.clave)?.origenGuardado!==firma&&f.confirmarCruce!==true)throw new Error('Confirme expresamente los cargos vinculados antes de guardar.');
     if(m.empresa==='FEBECA'&&(p.manualMercadeo||p.esperaMercadeo||prev.get(p.clave)?.origenGuardado===AUT_MERCADEO))throw new Error('Mercadeo: utilice Monto manual, no un plazo fijo.');
     const c:Clasif={origenGuardado:p.cruces.some(c=>c.regla.includes(AUT_ICT))?'REVISION CONTABILIDAD':firma||'REVISION CONTABILIDAD',clave:p.clave,nit:p.nit,proveedor:m.terceros.get(p.nit)||p.proveedor,referencia:p.referencia,tipo:norm(f.tipo),cuenta:str(f.cuenta),cc:str(f.cc),contrapartida:str(f.contrapartida),inicio:str(f.inicio),meses:Number(f.meses)};
+    const previaNoDeducible=prev.get(p.clave)?.cuentaNoDeducible||'';
+    const noDeducible=f.cuentaNoDeducible===undefined?previaNoDeducible:str(f.cuentaNoDeducible);
+    if(noDeducible)c.cuentaNoDeducible=noDeducible;
+    if(noDeducible){
+      if(!['FEBECA','BEVAL','SILLACA','PRISMA'].includes(m.empresa))throw new Error('Reparto fiscal 50/50 disponible solo para casas venezolanas');
+      if(m.empresa==='FEBECA'&&(c.cuenta!==PASAJE_DED||noDeducible!==PASAJE_ND))throw new Error('FEBECA: seleccione las dos cuentas de pasajes al exterior aprobadas');
+      if(!m.cuentas.has(noDeducible))throw new Error('Cuenta no deducible no registrada en el plan');
+    }
+    if((noDeducible!==previaNoDeducible||(previaNoDeducible&&c.cuenta!==prev.get(p.clave)?.cuenta))&&[p.amortizadoBs,p.amortizadoUsd,p.ajustesBs,p.ajustesUsd].some(x=>Math.abs(x)>0.01))throw new Error('Hay créditos o amortizaciones históricos. Revise su distribución contable antes de cambiar el reparto fiscal.');
     const regla=reglaNomina(p.nit,p.referencia);
     if(regla&&(c.cuenta!==regla.cuenta||c.tipo!==regla.tipo||c.contrapartida!==PREP||c.meses!==1))throw new Error('Respete la clasificación de nómina y comisión según la referencia original.');
     if(p.revisionInicio&&c.tipo==='GASTO'&&c.contrapartida===AMORT){
@@ -1313,6 +1362,8 @@ export async function guardarClasificacionAmortizacion(q:Q,id:number,a:Acceso,pe
   const porOrigen=new Map<string,Clasif[]>();
   for(const c of cambios){const origen=c.origenGuardado!;const lote=porOrigen.get(origen)||[];lote.push(c);porOrigen.set(origen,lote);}
   for(const [origen,lote] of porOrigen)await guardarDocs(q,id,a,lote,origen);
+  const fiscales=cambios.filter(c=>c.cuentaNoDeducible);
+  if(fiscales.length)await bitacora(q,id,a.email,'REPARTO FISCAL AMORTIZACION',per+' · '+fiscales.map(c=>c.clave+' · '+c.cuenta+' 50% / '+c.cuentaNoDeducible+' 50%').join('; '));
   const result=await calcularGuardado(q,id,d.entrada,[...prev.values()],m);await guardarProceso(q,id,a,d.entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
 }
 // Monto ACUMULADO del mes, no una nueva cuota. Las confirmaciones no se editan.
@@ -1423,7 +1474,7 @@ function crearVistasAuxiliar(wb:ExcelJS.Workbook,r:ReturnType<typeof calcularAmo
     const sh=wb.addWorksheet(mon==='Bs'?'Auxiliar Bs':'Auxiliar USD');widths(sh,[25,58,14,14,8,20,20,20,20,20,20,20,24,21,25,21,60]);banner(sh,cols.length,'Detalle de amortización · '+(mon==='Bs'?'Bolívares (Bs.)':'Dólares (USD)'),corte+'  |  ¹ Ya amortizado está incluido en créditos. Filtre por estado.');
     const total=sh.addRow(['TOTAL DEL PERÍODO','','','','',...keys.map(k=>r.totals[k+mon]),'','','','','']);body(total);total.height=25;total.eachCell({includeEmpty:true},c=>{c.fill=fill(pale);c.font={name:'Calibri',bold:true,color:{argb:dark}};});
     header(sh.addRow(cols));
-    orden.forEach((p,i)=>{const row=sh.addRow([p.clave,p.referencia,p.mesOrigen||p.fecha.slice(0,7),p.inicio,p.meses,...keys.map(k=>p[(k+mon) as keyof Partida]),p.estado,p.cuenta,p.cc,p.contrapartida,p.motivo]);body(row,i%2===1);row.height=Math.min(90,Math.max(22,15*Math.ceil(Math.max(p.referencia.length/55,p.motivo.length/57))+6));for(const j of [1,2,13,15,17])row.getCell(j).alignment={vertical:'middle',wrapText:true};
+    orden.forEach((p,i)=>{const row=sh.addRow([p.clave,p.referencia,p.mesOrigen||p.fecha.slice(0,7),p.inicio,p.meses,...keys.map(k=>p[(k+mon) as keyof Partida]),p.estado,p.cuentaNoDeducible?p.cuenta+' (50%) / '+p.cuentaNoDeducible+' (50%)':p.cuenta,p.cc,p.contrapartida,p.motivo]);body(row,i%2===1);row.height=Math.min(90,Math.max(p.cuentaNoDeducible?48:22,15*Math.ceil(Math.max(p.referencia.length/55,p.motivo.length/57))+6));for(const j of [1,2,13,14,15,17])row.getCell(j).alignment={vertical:'middle',wrapText:true};
       if(p.pendiente||p.esperaMercadeo)row.getCell(13).fill=fill('FFFFEBCB');else if(p.propuestoBs||p.propuestoUsd)row.getCell(11).fill=fill('FFE4F5E9');
     });
     for(let i=6;i<=12;i++)sh.getColumn(i).numFmt=money;
@@ -1431,7 +1482,7 @@ function crearVistasAuxiliar(wb:ExcelJS.Workbook,r:ReturnType<typeof calcularAmo
   }
   const rev=wb.addWorksheet('Por revisar');widths(rev,[26,58,22,20,20,70,14,14,20,25]);banner(rev,10,'Partidas que requieren atención',corte+'  |  Estas partidas no generan cuota hasta resolver su estado.');
   header(rev.addRow(['Documento / NIT','Referencia','Estado','Saldo Bs.','Saldo USD','Motivo / acción requerida','Inicio catálogo','Inicio sugerido','Cuenta destino','Centro / perfil']));
-  const pendientes=orden.filter(p=>p.pendiente||p.esperaMercadeo);pendientes.forEach((p,i)=>{const row=rev.addRow([p.clave,p.referencia,p.estado,p.saldoContableBs,p.saldoContableUsd,p.motivo,p.inicio,p.inicioSugerido||'',p.cuenta,p.cc]);body(row,i%2===1);row.height=Math.min(100,Math.max(30,15*Math.ceil(Math.max(p.referencia.length/55,p.motivo.length/67))+10));for(const j of [1,2,3,6,10])row.getCell(j).alignment={wrapText:true,vertical:'middle'};row.getCell(3).fill=fill('FFFFEBCB');});
+  const pendientes=orden.filter(p=>p.pendiente||p.esperaMercadeo);pendientes.forEach((p,i)=>{const row=rev.addRow([p.clave,p.referencia,p.estado,p.saldoContableBs,p.saldoContableUsd,p.motivo,p.inicio,p.inicioSugerido||'',p.cuentaNoDeducible?p.cuenta+' / '+p.cuentaNoDeducible:p.cuenta,p.cc]);body(row,i%2===1);row.height=Math.min(100,Math.max(30,15*Math.ceil(Math.max(p.referencia.length/55,p.motivo.length/67))+10));for(const j of [1,2,3,6,10])row.getCell(j).alignment={wrapText:true,vertical:'middle'};row.getCell(3).fill=fill('FFFFEBCB');});
   if(!pendientes.length)rev.addRow(['Sin partidas pendientes ni en espera.']);
   rev.getColumn(4).numFmt=money;rev.getColumn(5).numFmt=money;rev.autoFilter={from:{row:3,column:1},to:{row:rev.rowCount,column:10}};rev.views=[{state:'frozen',xSplit:2,ySplit:3,showGridLines:false}];
 }
@@ -1459,11 +1510,23 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
   const wb=new ExcelJS.Workbook();wb.creator='Apartados Global';
   const empresa=(await maestros(q,id)).empresa;
   crearVistasAuxiliar(wb,result,empresa);
-  const aux=wb.addWorksheet('Auxiliar');aux.addRow(['CLAVE','FECHA','FUENTE','NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES','CARGOS BS','CARGOS USD','AJUSTES BS','AJUSTES USD','AMORTIZADO BS','AMORTIZADO USD','PROPUESTO BS','PROPUESTO USD','SALDO CONTABLE BS','SALDO CONTABLE USD','SALDO PROYECTADO BS','SALDO PROYECTADO USD','ESTADO','MOTIVO','ORIGEN','MES ORIGEN CARGO','INICIO SUGERIDO']);
-  result.partidas.forEach(p=>aux.addRow([p.clave,p.fecha,p.fuente,p.nit,p.referencia,p.tipo,p.cuenta,p.cc,p.contrapartida,p.inicio,p.meses,p.cargosBs,p.cargosUsd,p.ajustesBs,p.ajustesUsd,p.amortizadoBs,p.amortizadoUsd,p.propuestoBs,p.propuestoUsd,p.saldoContableBs,p.saldoContableUsd,p.saldoProyectadoBs,p.saldoProyectadoUsd,p.estado,p.motivo,p.origen,p.mesOrigen||'',p.inicioSugerido||'']));
+  const aux=wb.addWorksheet('Auxiliar');aux.addRow(['CLAVE','FECHA','FUENTE','NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES','CARGOS BS','CARGOS USD','AJUSTES BS','AJUSTES USD','AMORTIZADO BS','AMORTIZADO USD','PROPUESTO BS','PROPUESTO USD','SALDO CONTABLE BS','SALDO CONTABLE USD','SALDO PROYECTADO BS','SALDO PROYECTADO USD','ESTADO','MOTIVO','ORIGEN','MES ORIGEN CARGO','INICIO SUGERIDO','CUENTA NO DEDUCIBLE']);
+  result.partidas.forEach(p=>aux.addRow([p.clave,p.fecha,p.fuente,p.nit,p.referencia,p.tipo,p.cuenta,p.cc,p.contrapartida,p.inicio,p.meses,p.cargosBs,p.cargosUsd,p.ajustesBs,p.ajustesUsd,p.amortizadoBs,p.amortizadoUsd,p.propuestoBs,p.propuestoUsd,p.saldoContableBs,p.saldoContableUsd,p.saldoProyectadoBs,p.saldoProyectadoUsd,p.estado,p.motivo,p.origen,p.mesOrigen||'',p.inicioSugerido||'',p.cuentaNoDeducible||'']));
   for(let i=12;i<=19;i++)aux.getColumn(i).numFmt='#,##0.00';
   // Precisión original del mayor; los totales se redondean una sola vez.
   for(let i=20;i<=23;i++)aux.getColumn(i).numFmt='#,##0.0000';
+  const fiscales=result.partidas.filter(p=>p.cuentaNoDeducible);
+  if(fiscales.length){
+    const sh=wb.addWorksheet('Reparto fiscal 50-50');
+    sh.addRow(['DOCUMENTO / NIT','REFERENCIA','CLASIFICACIÓN','CUENTA','CENTRO DE COSTOS','DÉBITO BS','DÉBITO USD','ESTADO']);
+    for(const p of fiscales){
+      const ls=result.lineas.filter(l=>l.clave===p.clave&&(l.cuenta===p.cuenta||l.cuenta===p.cuentaNoDeducible)&&(l.debeBs||l.debeUsd));
+      if(ls.length)for(const l of ls)sh.addRow([p.clave,p.referencia,l.cuenta===p.cuenta?'DEDUCIBLE 50%':'NO DEDUCIBLE 50%',l.cuenta,l.cc,l.debeBs,l.debeUsd,p.estado]);
+      else for(const cuenta of [p.cuenta,p.cuentaNoDeducible])sh.addRow([p.clave,p.referencia,cuenta===p.cuenta?'DEDUCIBLE 50%':'NO DEDUCIBLE 50%',cuenta,p.cc,0,0,p.estado]);
+    }
+    sh.columns.forEach((c,i)=>{c.width=[29,57,24,24,24,19,19,25][i];});sh.getRow(1).font={bold:true};
+    sh.getColumn(6).numFmt='#,##0.00';sh.getColumn(7).numFmt='#,##0.00';sh.views=[{state:'frozen',ySplit:1}];
+  }
   const conciliacionesGuardadas=(await estadoEnvios(q,id,per)).flatMap(e=>(e.conciliaciones_sfl||[]).map((x:any)=>({...x,estado:'CONFIRMADA'})));
   const conciliacionesExcel=[...(result.conciliaciones||[]).map(x=>({...x,estado:'PENDIENTE',usuario:'',confirmadoEn:''})),...conciliacionesGuardadas];
   if(conciliacionesExcel.length){
@@ -1514,7 +1577,7 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
         const acum=(d:string)=>red(neto*Math.min(p.meses,Math.max(0,diffMonths(d,p.inicio)+1))/p.meses);
         return red(acum(m)-acum(addMonths(m,-1)));
       };
-      plan.addRow([p.clave,p.nit,p.referencia,p.cuenta,p.inicio,p.meses,p.estado,...meses.flatMap(m=>[valor(m,red(p.cargosBs-p.ajustesBs)),valor(m,red(p.cargosUsd-p.ajustesUsd))])]);
+      plan.addRow([p.clave,p.nit,p.referencia,p.cuentaNoDeducible?p.cuenta+' / '+p.cuentaNoDeducible:p.cuenta,p.inicio,p.meses,p.estado,...meses.flatMap(m=>[valor(m,red(p.cargosBs-p.ajustesBs)),valor(m,red(p.cargosUsd-p.ajustesUsd))])]);
     }
     for(let i=8;i<8+meses.length*2;i++)plan.getColumn(i).numFmt='#,##0.00';
     const control=wb.addWorksheet('Control');control.addRows([['PERIODO',result.periodo],['INICIO DEL EJERCICIO',result.desde],['ORIGEN',result.semanal.origen],['ESTADO',result.semanal.historialVerificado===false||result.conciliaciones?.length?'PRELIMINAR / NO CONTABILIZAR':'Revisado según datos disponibles'],['OBSERVACIONES',result.warnings.join(' | ')],['PLAN DEL EJERCICIO','Cuotas mensuales teóricas al 100%, recalculadas con el neto conocido al corte. No son asientos contabilizados ni sustituyen el mayor. Partidas pendientes, tránsito, activo fijo y espera Mercadeo se omiten del plan numérico.']]);
@@ -1648,7 +1711,7 @@ function sugerirAsistente(g:Grupo,m:Maestro,ds:Clasif[],feb:Clasif[],grupos?:Gru
   if(/\bMEMBRESIA\b|\bAFILIACION\b/.test(ref))return {...base,tipo:'GASTO',cuenta:MEMBRESIA,origen:'Regla FEBECA · membresías',motivo:p.motivo||'Confirmar centro y período'};
   if(/COMBUSTIBLE|GASOIL/.test(ref)&&!/COMISION/.test(ref))return {...base,tipo:'GASTO',cuenta:COMBUSTIBLE,origen:'Regla FEBECA · combustible',motivo:'Confirmar centro/distribución y período'};
   for(const [nombre,datos] of [['Catálogo de la casa',ds],['Histórico FEBECA (NIT y concepto)',feb]] as const){
-    const candidatos=coincidenciasAsistente(g,datos);
+    const candidatos=coincidenciasAsistente(g,datos.filter(d=>!d.cuentaNoDeducible));
     const clases=new Set(candidatos.map(d=>[d.tipo,d.cuenta,d.contrapartida].join('|')));
     if(clases.size>1)return {...base,motivo:'Histórico con varias clasificaciones; confirmar cuenta y tipo'};
     if(clases.size===1){
@@ -1750,10 +1813,10 @@ export async function guardarAsistenteAmortizacion(q:Q,id:number,a:Acceso,input:
 }
 export async function exportarCatalogoAsistente(q:Q,id:number,a:Acceso){
   exigir(a);const m=await maestros(q,id),ds=await docs(q,id),wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('AMORTIZACION BS');
-  ws.addRow(['EMPRESA: '+m.empresa]);ws.addRow(['CLAVE','NIT','NOMBRE DE NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES A AMORTIZAR']);
-  for(const d of ds)ws.addRow([d.clave,d.nit,m.terceros.get(d.nit)||d.proveedor,d.referencia,d.tipo,d.cuenta,d.cc,d.contrapartida,d.inicio,d.meses]);
-  ws.columns.forEach((c,i)=>{c.width=[30,17,35,65,28,22,24,22,15,21][i];});
+  ws.addRow(['EMPRESA: '+m.empresa]);ws.addRow(['CLAVE','NIT','NOMBRE DE NIT','REFERENCIA','TIPO','CUENTA DESTINO','CENTRO DE COSTOS','CONTRAPARTIDA','INICIO','MESES A AMORTIZAR','CUENTA NO DEDUCIBLE']);
+  for(const d of ds)ws.addRow([d.clave,d.nit,m.terceros.get(d.nit)||d.proveedor,d.referencia,d.tipo,d.cuenta,d.cc,d.contrapartida,d.inicio,d.meses,d.cuentaNoDeducible||'']);
+  ws.columns.forEach((c,i)=>{c.width=[30,17,35,65,28,22,24,22,15,21,24][i];});
   ws.getRow(2).font={bold:true,color:{argb:'FFFFFFFF'}};ws.getRow(2).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF333333'}};
-  ws.views=[{state:'frozen',ySplit:2}];ws.autoFilter={from:'A2',to:'J2'};
+  ws.views=[{state:'frozen',ySplit:2}];ws.autoFilter={from:'A2',to:'K2'};
   return {nombre:'CATALOGO_AMORTIZACIONES_'+m.empresa+'.xlsx',base64:Buffer.from(await wb.xlsx.writeBuffer()).toString('base64')};
 }

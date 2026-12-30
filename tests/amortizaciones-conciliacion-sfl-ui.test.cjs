@@ -7,7 +7,7 @@ const r={versionConciliacionSfl:61314,conciliaciones:[c],versionResidualBs:6139,
 const calls=[],window={addEventListener(){},scrollTo(){},__rpc:async(emp,op,args)=>{calls.push([emp,op,args]);return {ok:true,r:{...r,conciliaciones:[],envios:[{id:1,estado:'CONFIRMADO',asiento:c.interno,fecha:'2026-12-21',periodo:r.periodo,semana:3,totals:{bs:c.bs,usd:c.usd},conciliaciones_sfl:[c]}]}}}};
 let consent=false;
 const ctx={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>consent,console};
-const src=fs.readFileSync('public/portal-v61314.js','utf8');
+const page=fs.readFileSync('app/page.tsx','utf8'),src=fs.readFileSync('public/'+page.match(/src="\/(portal-v\d+\.js)\?v=\d+"/)[1],'utf8');
 vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, "S.emp='FEBECA'; S.amortTab='mensual'; S.amortPeriodo='2026-12'; window.test=(r,cat)=>pintarAmResultado(r,cat,S.emp);})();"),ctx);
 (async()=>{
  window.test(r,cat);

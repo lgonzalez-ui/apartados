@@ -504,6 +504,8 @@ CREATE TABLE IF NOT EXISTS amortizaciones_documentos (
   PRIMARY KEY (empresa_id, clave)
 );
 CREATE INDEX IF NOT EXISTS amortizaciones_documentos_nit ON amortizaciones_documentos(empresa_id,nit);
+-- V61.3.15: una segunda cuenta opcional para reparto fiscal 50/50.
+ALTER TABLE amortizaciones_documentos ADD COLUMN IF NOT EXISTS cuenta_no_deducible text;
 
 -- Compatibilidad con la provisión semanal HCM (columna ya utilizada por lib/provision.ts).
 ALTER TABLE provisiones_semanales ADD COLUMN IF NOT EXISTS hcm_mensual numeric;

@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ExcelJS from 'exceljs';
+import {PGlite} from '@electric-sql/pglite';
+import type {Q} from '../lib/db';
+import {asegurarEsquema} from '../lib/db-init';
+import * as AM from '../lib/amortizaciones';
+const PREP='1.2.1.01.1.006', AC='1.2.1.01.2.006', DED='7.1.3.43.1.003', ND='7.1.3.43.1.998', NORMAL='7.1.3.18.1.006', C1='01.01.080.01', C2='01.01.089.01';
+const a={conta:true,areas:[],email:'contabilidad@example.test'};
+const red=(n:number)=>Math.round(n*100)/100;
+async function main(){
+ const pg=new PGlite();try{
+ const schema=fs.readFileSync(new URL('../db/schema.sql',import.meta.url),'utf8');
+ await pg.exec(schema.replace('ALTER TABLE amortizaciones_documentos ADD COLUMN IF NOT EXISTS cuenta_no_deducible text;',''));
+ const q:Q=async(t,p=[]) => (await pg.query(t,p as any[])).rows as any[];
+ const tx=<T>(f:(t:Q)=>Promise<T>)=>pg.transaction(async t=>f(async(s,p=[]) => (await t.query(s,p as any[])).rows as any[]));
+ const [e]=await q("INSERT INTO empresas(codigo,prefijo) VALUES('FEBECA','FEB') RETURNING id"),id=Number(e.id);
+ await pg.exec('CREATE TABLE apartados_schema_version(id integer PRIMARY KEY,version integer NOT NULL);INSERT INTO apartados_schema_version VALUES (1,61);');
+ await q("INSERT INTO amortizaciones_documentos(empresa_id,clave,nit,tipo,cuenta,cc,contrapartida,inicio,meses) VALUES($1,'9|J999','J999','GASTO',$2,$3,$4,'2027-01',1)",[id,NORMAL,C1,AC]);
+ await asegurarEsquema(q,async f=>{await pg.transaction(async t=>f(async(s,p=[]) => (await t.query(s,p as any[])).rows as any[],async s=>{assert.match(s,/^(ALTER TABLE amortizaciones_documentos|CREATE TABLE IF NOT EXISTS public\.apartados_schema_version)/);await t.exec(s);}));},schema);
+ assert.equal((await q('SELECT cuenta_no_deducible FROM amortizaciones_documentos WHERE empresa_id=$1',[id]))[0].cuenta_no_deducible,null);
+ for(const c of [PREP,AC,NORMAL])await q('INSERT INTO plan_cuentas(empresa_id,cuenta,descripcion) VALUES($1,$2,$2)',[id,c]);
+ for(const cc of [C1,C2])await q('INSERT INTO centros_costo(empresa_id,cc) VALUES($1,$2)',[id,cc]);
+ await q("INSERT INTO distribuciones(empresa_id,codigo,cc,pct,orden) VALUES($1,'TEST',$2,60,1),($1,'TEST',$3,40,2)",[id,C1,C2]);
+ const w=new ExcelJS.Workbook(),s=w.addWorksheet('Mayor');
+ s.addRow(['Fecha','Cuenta Contable','Asiento','Fuente','Referencia','Nit','Débito VES','Crédito VES','Débito Dólar','Crédito Dólar']);
+ s.addRow(['2026-12-15',PREP,'CP1','FAC990001','PASAJES INTERNACIONALES ENE.27','J990000001',2606976,0,2803.20,0]);
+ s.addRow(['2026-12-15',PREP,'CP2','FAC990002','PASAJES INTERNACIONALES ENE.27','J990000001',37200,0,40,0]);
+ s.addRow(['2026-12-15',PREP,'CP3','FAC990003','Hotel y alimentación ENE.27','J990000001',101.03,0,19.11,0]);
+ s.addRow(['2026-12-15',PREP,'CP4','FAC990004','Otro boleto autorizado ENE.27','J990000001',100.03,0,10.03,0]);
+ const mayor=Buffer.from(await w.xlsx.writeBuffer()).toString('base64');
+ const input={periodo:'2026-12',fecha:'2026-12-28',asiento:'CG9500',mayor,semanal:true,alcanceMayor:'ejercicio',historialConfirmado:true};
+ const dec=await tx(t=>AM.procesarAmortizacion(t,id,a,input));
+ assert.equal(dec.partidas.length,4);
+ const cambios=dec.partidas.map(p=>({clave:p.clave,tipo:'GASTO',cuenta:p.clave.startsWith('990003|')?NORMAL:DED,cuentaNoDeducible:p.clave.startsWith('990003|')?'':ND,cc:p.clave.startsWith('990004|')?'TEST':C1,contrapartida:AC,inicio:'2027-01',meses:1,confirmarPlazo:true}));
+ await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-12',[{...cambios[0],cuentaNoDeducible:DED}])),/dos cuentas/);
+ const res=await tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2026-12',cambios));
+ assert.equal(res.pendientes,0);assert.equal(res.totals.propuestoBs,0);assert.equal(res.totals.propuestoUsd,0);
+ assert.equal(res.partidas.filter(p=>p.cuentaNoDeducible===ND).length,3);
+ assert.equal(res.cuadre.diferenciaBs,0);assert.equal(res.cuadre.diferenciaUsd,0);
+ const aux=await AM.exportarCatalogoAsistente(q,id,a),cat=new ExcelJS.Workbook();await cat.xlsx.load(Buffer.from(aux.base64,'base64') as any);
+ const read=AM.leerHojaCatalogo(cat.getWorksheet('AMORTIZACION BS')!);
+ assert.equal(read.documentos.filter(d=>d.cuentaNoDeducible===ND).length,3);
+ const enero=async(fecha:string,asiento:string)=>tx(t=>AM.procesarAmortizacion(t,id,a,{...input,periodo:'2027-01',fecha,asiento}));
+ const first=await enero('2027-01-04','CG9501');assert.equal(first.pendientes,0);
+ const total=(ls:typeof first.lineas,cuenta:string,k:'debeBs'|'debeUsd')=>red(ls.filter(l=>l.cuenta===cuenta).reduce((n,l)=>n+l[k],0));
+ const a1=await tx(t=>AM.generarSemanaAmortizacion(t,id,a,'2027-01'));
+ await tx(t=>AM.confirmarSemanaAmortizacion(t,id,a,a1.id,'CONFIRMADO'));
+ const r=await enero('2027-01-25','CG9502');assert.equal(r.pendientes,0);
+ assert.equal(r.cuadre.diferenciaBs,0);assert.equal(r.cuadre.diferenciaUsd,0);
+ const all=[...first.lineas,...r.lineas];
+ assert.equal(total(all.filter(l=>l.clave.startsWith('990001|')),DED,'debeBs'),1303488);
+ assert.equal(total(all.filter(l=>l.clave.startsWith('990001|')),ND,'debeUsd'),1401.60);
+ assert.equal(total(all.filter(l=>l.clave.startsWith('990002|')),DED,'debeBs'),18600);
+ assert.equal(total(all.filter(l=>l.clave.startsWith('990002|')),ND,'debeUsd'),20);
+ // One-cent imbalance allocated across historical weeks, never doubled.
+ for(const k of ['debeBs','debeUsd'] as const){
+  const doc=all.filter(l=>l.clave.startsWith('990004|'));
+  assert.ok(Math.abs(total(doc,DED,k)-total(doc,ND,k))<=.010001);
+  assert.equal(red(total(doc,DED,k)+total(doc,ND,k)),k==='debeBs'?100.03:10.03);
+ }
+ assert.equal(total(all, NORMAL,'debeBs'),101.03);
+ assert(!all.some(l=>l.clave.startsWith('990003|')&&l.cuenta===ND));
+ for(const mon of ['Bs','Usd'] as const)assert.equal(red(r.lineas.reduce((n,l)=>n+l['debe'+mon]-l['haber'+mon],0)),0);
+ await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2027-01',[{...cambios.find(c=>c.clave.startsWith('990001|'))!,cuentaNoDeducible:''}])),/históricos/);
+ const x=await AM.exportarCargadorAmortizacion(q,id,a,'2027-01',true);
+ const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(x.base64,'base64') as any);
+ assert.ok(book.getWorksheet('Reparto fiscal 50-50'));assert.equal(book.getWorksheet('Auxiliar')!.getCell('AC1').value,'CUENTA NO DEDUCIBLE');
+ const a4=await tx(t=>AM.generarSemanaAmortizacion(t,id,a,'2027-01'));
+ const loader=new ExcelJS.Workbook();await loader.xlsx.load(Buffer.from(a4.base64,'base64') as any);
+ const cargado=loader.getWorksheet('CARGADO')!;const suma=(c:number)=>{let n=0;cargado.eachRow((r,i)=>{if(i>1)n+=Number(r.getCell(c).value||0);});return red(n);};
+ assert.equal(suma(8),suma(10));assert.equal(suma(9),suma(11));assert.equal(suma(8),r.totals.propuestoBs);assert.equal(suma(9),r.totals.propuestoUsd);
+ assert.equal(cargado.rowCount,r.lineas.length+1);
+ const [env]=await q('SELECT datos FROM amortizaciones_envios WHERE id=$1',[a4.id]);
+ assert.equal(env.datos.registros.length,4);assert.equal(env.datos.registros.filter((x:any)=>x.clave.startsWith('990001|')).length,1);
+ await tx(t=>AM.confirmarSemanaAmortizacion(t,id,a,a4.id,'CONFIRMADO'));
+ const final=await tx(t=>AM.recalcularAmortizacion(t,id,a,'2027-01'));
+ assert.equal(final.totals.propuestoBs,0);assert.equal(final.totals.propuestoUsd,0);assert.equal(final.totals.saldoContableBs,0);assert.equal(final.totals.saldoContableUsd,0);
+ console.log('OK: migración sin pérdida, importes de la captura con identificación ficticia, inicio ENE.27, dos monedas, perfil 60/40, centavos, S1/S4, hotel no repartido, sin duplicar historial, catálogo y auxiliar.');
+ }finally{await pg.close();}
+}
+main().catch(e=>{console.error(e);process.exitCode=1});
