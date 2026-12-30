@@ -92,6 +92,7 @@ const OPS: Record<string, { tx?: boolean; fn: (q: Q, id: number, a: S.Acceso, ar
   amortizarCatalogoPrevia: { fn: (q,id,a,[archivo]) => AM.previaCatalogoAmortizacion(q,id,a,String(archivo||'')) },
   amortizarLeerProceso: { fn: (q,id,a,[periodo]) => AM.leerProcesoAmortizacion(q,id,a,String(periodo)) },
   amortizarRecalcular: { tx: true, fn: (q,id,a,[periodo]) => AM.recalcularAmortizacion(q,id,a,String(periodo)) },
+  amortizarConciliarSfl: { tx:true, fn:(q,id,a,[periodo,f])=>AM.confirmarConciliacionSfl(q,id,a,String(periodo),f) },
   amortizarCatalogoImportar: { tx: true, fn: (q,id,a,[archivo,opciones]) => AM.importarCatalogoAmortizacion(q,id,a,String(archivo||''),opciones) },
   amortizarProcesar: { tx: true, fn: (q, id, a, [datos]) => AM.procesarAmortizacion(q, id, a, datos || {}) },
   amortizarMayorCorreccionLeer: { tx:true, fn:(q,id,a,[periodo])=>AM.leerCorreccionMayorAmortizacion(q,id,a,String(periodo)) },

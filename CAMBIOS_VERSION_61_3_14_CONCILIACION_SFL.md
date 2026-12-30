@@ -1,0 +1,24 @@
+# V61.3.14 — Conciliación de amortizaciones con el asiento real SFL (29/12/2026)
+
+## Incidencia
+FEBECA, ejercicio julio 2026–junio 2027. El auxiliar S3 de diciembre (21/12) propone Bs. 119.719.134,36 / USD 113.574,48. El auxiliar S4 (31/12) contabiliza los créditos del asiento real CG00004095, 19/12, y vuelve a descontar su porción de anticipos como confirmaciones internas no visibles en el mayor: Bs. 95.097.219,21 / USD 87.562,96 en 26 componentes de 13 documentos CESTATICKET. El saldo de apertura de noviembre coincide en ambos auxiliares.
+
+## Corrección
+- Conservar el reconocimiento directo por número de asiento y cuenta; para números distintos, detectar una coincidencia completa e inequívoca por período/cuenta, identidad de cada documento y componente, fuente, NIT, concepto y monto redondeado por componente en ambas monedas. No se concilia por total, una partida aislada, importes aproximados ni coincidencia parcial. Ajustes residuales no participan en esta detección.
+- La vista previa evita sumar dos veces el crédito reconocido, pero bloquea todos los cargadores hasta que Contabilidad confirme el vínculo. No elegir si hay más de una coincidencia. Mostrar número interno, número y fecha reales, cuenta, cantidad de componentes e importes. Confirmar solo cuando ambos reflejan el mismo registro; el servidor recalcula y valida la evidencia.
+- Persistencia en el JSON existente de amortizaciones_envios, por asiento y cuenta, con usuario, fecha y huella. Se conserva el asiento original y su archivo. La cuenta de amortización diferida puede seguir en historial interno cuando no aparece en el mayor. Auditoría en bitácora y hoja Conciliación SFL del auxiliar. No se modifican ni eliminan datos del mayor.
+- Se rechaza una nueva numeración que ya aparezca en el mayor. Se conserva el bloqueo de las demás incidencias y las reglas anteriores de nómina, comisiones, Mercadeo y ajustes.
+- Sin migración de Neon, sin cambios de variables de entorno, permisos ni otras secciones. La reorganización de almacenamiento histórico/auxiliar de continuidad se deja para otra versión, para no comprometer el cierre. El ZIP no incluye auxiliares privados, archivos .env, .git, node_modules ni compilados.
+
+## Uso
+1. Desplegar el ZIP completo sobre el código actual. Respaldar Neon según la práctica habitual; no ejecutar SQL de borrado ni reiniciar los datos.
+2. Seleccionar FEBECA / diciembre 2026 / Amortización semanal, abrir el proceso guardado del 31/12 y pulsar **Recalcular**. No se necesita volver a cargar el mayor si ya contiene el asiento CG00004095 y los movimientos acumulados del mes.
+3. En **Conciliar asientos registrados en Softland**, comprobar la coincidencia de los 26 componentes y los dos números. Pulsar **Confirmar coincidencia** exclusivamente si representan el mismo asiento. La operación no contabiliza nada en SFL.
+4. Descargar auxiliar actualizado y revisar las incidencias restantes. Comprobar los créditos de 1.2.1.01.2.006 contra el mayor SFL/historial: no se recibieron sus movimientos reales de diciembre.
+5. Seleccionar el nuevo correlativo de asiento SFL, recalcular con corte de cierre S4 y emitir solo después de resolver las incidencias y verificar los dos saldos. No confirmar un asiento que no se haya registrado realmente.
+
+## Validaciones
+- Prueba real acotada: 26 créditos extraídos del mayor diciembre y los cargos originales reconstruidos por componente del auxiliar S3. Simulación local de la confirmación interna con número diferente (el número real interno no está visible en las capturas). Resultado: Bs. 95.097.219,21 / USD 87.562,96 reconocidos una sola vez; nómina principal al 100%, comisiones pendientes S4 Bs. 223.579,24 / USD 205,82; diferencia de cuadre cero. Persistencia, rechazo de confirmación sin consentimiento, huella obsoleta, rechazo de coincidencias parciales, ambiguas o con diferencia de importe, coincidencia directa y exportación de evidencia.
+- Comparación completa de auxiliares de producción (no ejecución contra Neon): saldo corregido Bs. 190.877.416,67 / USD 212.197,29; propuesta S4 estimada Bs. 8.430.884,28 / USD 8.876,30 si los demás importes se mantienen. Quedan 21 incidencias diferentes de los 26 falsos negativos (14 sin clasificación, 5 plazo, 1 centro y 1 ajuste USD). No se aprobaron excepciones.
+- Pruebas sintéticas: conciliación SFL con PGlite, UI simulada sobre el bundle activo (confirmación explícita, bloqueo y evidencia), amortización semanal y cambio de ejercicio, ajustes residuales Bs. y USD de cuatro casas, corrección del mayor y UI Mercadeo. TypeScript y build Next.js correctos. Build con advertencia CSS preexistente de autoprefixer. La prueba ampliada de Mercadeo FEBECA requiere dos archivos de origen externos no incluidos en el ZIP, por lo que no se ejecutó esa prueba completa.
+- No hubo acceso a Neon, Vercel ni SFL de producción ni emisión de asientos reales.

@@ -1,0 +1,20 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const nodes=new Map(),btn={dataset:{amConciliar:'0'}};
+const $=s=>{if(!nodes.has(s))nodes.set(s,{value:'',style:{},dataset:{},classList:{toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll(sel){return s==='#amResultado'&&sel==='[data-am-conciliar]'?[btn]:[];},scrollIntoView(){}});return nodes.get(s)};
+const cat={tipos:[],plan:[],centros:[],perfiles:[],detallePerfiles:[]};
+const c={huella:'huella-prueba',interno:'CG99999999',sfl:'CG00004095',cuenta:'1.2.1.01.1.006',fechaSfl:'2026-12-19',documentos:26,bs:95097219.21,usd:87562.96};
+const r={versionConciliacionSfl:61314,conciliaciones:[c],versionResidualBs:6139,versionResidualUsd:61313,semanal:{semana:4,origen:'Mayor',historialVerificado:true},envios:[],periodo:'2026-12',fecha:'2026-12-31',asiento:'CG123',partidas:[],lineas:[{},{}],enEspera:0,pendientes:0,clasificados:0,totals:{propuestoBs:223579.24,propuestoUsd:205.82},warnings:[],cuadre:{cuentas:[],total:{},diferenciaBs:0,diferenciaUsd:0},reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004};
+const calls=[],window={addEventListener(){},scrollTo(){},__rpc:async(emp,op,args)=>{calls.push([emp,op,args]);return {ok:true,r:{...r,conciliaciones:[],envios:[{id:1,estado:'CONFIRMADO',asiento:c.interno,fecha:'2026-12-21',periodo:r.periodo,semana:3,totals:{bs:c.bs,usd:c.usd},conciliaciones_sfl:[c]}]}}}};
+let consent=false;
+const ctx={window,document:{querySelector:$,getElementById:id=>$('#'+id),querySelectorAll(){return []},addEventListener(){},documentElement:{}},MutationObserver:class{observe(){}},localStorage:{getItem(){return null}},confirm:()=>consent,console};
+const src=fs.readFileSync('public/portal-v61314.js','utf8');
+vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, "S.emp='FEBECA'; S.amortTab='mensual'; S.amortPeriodo='2026-12'; window.test=(r,cat)=>pintarAmResultado(r,cat,S.emp);})();"),ctx);
+(async()=>{
+ window.test(r,cat);
+ assert.match($('#amResultado').innerHTML,/CG00004095/);
+ assert.match($('#amResultado').innerHTML,/id="amSfl" disabled/);
+ await btn.onclick();assert.equal(calls.length,0);
+ consent=true;await btn.onclick();assert.equal(calls.length,1);assert.equal(calls[0][0],'FEBECA');assert.equal(calls[0][1],'amortizarConciliarSfl');assert.equal(calls[0][2][1].huella,c.huella);assert.equal(calls[0][2][1].confirmar,true);
+ assert.doesNotMatch($('#amResultado').innerHTML,/Confirmar coincidencia/);assert.match($('#amResultado').innerHTML,/SFL: CG00004095/);assert.doesNotMatch($('#amResultado').innerHTML,/id="amSfl" disabled/);
+ console.log('UI V61.3.14: coincidencia visible, cancelación, aprobación explícita, historial y bloqueo correctos.');
+})().catch(e=>{console.error(e);process.exitCode=1;});
