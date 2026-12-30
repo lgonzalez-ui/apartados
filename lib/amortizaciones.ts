@@ -1262,35 +1262,65 @@ async function datosCorreccionMayor(q:Q,id:number,a:Acceso,per:string){
   if(calculado.cuadre.diferenciaBs||calculado.cuadre.diferenciaUsd)throw new Error('La base ya presenta diferencias de cuadre: revise el mayor antes de corregir líneas.');
   return {entrada,ds,m,huella,bloqueos,calculado};
 }
+// Solo se corrigen importes de movimientos del mes abierto, manteniendo el
+// lado original del mayor. No se editan datos de identificación ni meses cerrados.
+function ladoEdicionMayor(v:Movimiento,per:string):'deb'|'cre'|null{
+  if(v.periodo!==per||![PREP,AMORT].includes(v.cuenta)||[v.debBs,v.debUsd,v.creBs,v.creUsd].some(n=>!Number.isFinite(n)||n<0))return null;
+  const d=!!(v.debBs||v.debUsd),c=!!(v.creBs||v.creUsd);
+  return d===c?null:d?'deb':'cre';
+}
+function importeEdicionMayor(v:unknown,anterior:number){
+  const t=str(v);
+  if(!t||!/^\d+(?:\.\d+)?$/.test(t)||!Number.isFinite(Number(t)))throw new Error('Indique el importe de ambas monedas, positivo o cero.');
+  const n=Number(t);
+  if(n===anterior)return anterior; // conserva precisión original si no cambió
+  if(!/^\d+(?:\.\d{1,4})?$/.test(t)||!Number.isSafeInteger(Math.round(n*10000)))throw new Error('El nuevo importe admite hasta cuatro decimales, sin separadores de miles.');
+  return n;
+}
 export async function leerCorreccionMayorAmortizacion(q:Q,id:number,a:Acceso,per:string){
   const x=await datosCorreccionMayor(q,id,a,per);
-  return {huella:x.huella,periodo:per,desde:x.entrada.desde,fecha:x.entrada.fecha,cuentas:x.calculado.cuadre.cuentas.map(c=>({cuenta:c.cuenta,bs:c.contableBs,usd:c.contableUsd})),movimientos:x.entrada.movs.map((v,i)=>({...v,i,bloqueo:x.bloqueos[i]}))};
+  return {huella:x.huella,periodo:per,desde:x.entrada.desde,fecha:x.entrada.fecha,cuentas:x.calculado.cuadre.cuentas.map(c=>({cuenta:c.cuenta,bs:c.contableBs,usd:c.contableUsd})),movimientos:x.entrada.movs.map((v,i)=>({...v,i,bloqueo:x.bloqueos[i],ladoEdicion:x.bloqueos[i]?null:ladoEdicionMayor(v,per)}))};
 }
 export async function corregirMayorAmortizacion(q:Q,id:number,a:Acceso,per:string,f:any){
   exigir(a);
-  if(f?.confirmar!==true)throw new Error('Confirme que las líneas fueron importadas por error y no pertenecen al mayor de esta casa.');
-  const motivo=str(f.motivo);
-  if(motivo.length<8||motivo.length>500)throw new Error('Indique el motivo de la corrección (entre 8 y 500 caracteres).');
-  if(!Array.isArray(f.indices)||!f.indices.length||f.indices.length>50||!f.indices.every((i:unknown)=>typeof i==='number'&&Number.isSafeInteger(i)&&i>=0)||new Set(f.indices).size!==f.indices.length)throw new Error('Seleccione entre 1 y 50 líneas distintas.');
+  const editar=f?.edicion!==undefined;
+  if(f?.confirmar!==true)throw new Error(editar?'Confirme que el nuevo importe corresponde al diario corregido en Softland.':'Confirme que las líneas fueron importadas por error y no pertenecen al mayor de esta casa.');
+  const motivo=editar?'Actualización del importe según el diario corregido en Softland':str(f.motivo);
+  if(!editar&&(motivo.length<8||motivo.length>500))throw new Error('Indique el motivo de la corrección (entre 8 y 500 caracteres).');
+  if(editar){
+    if(!f.edicion||f.indices!==undefined||!Number.isSafeInteger(f.edicion.i)||f.edicion.i<0)throw new Error('Seleccione una sola línea para editar el importe.');
+  }else if(!Array.isArray(f.indices)||!f.indices.length||f.indices.length>50||!f.indices.every((i:unknown)=>typeof i==='number'&&Number.isSafeInteger(i)&&i>=0)||new Set(f.indices).size!==f.indices.length)throw new Error('Seleccione entre 1 y 50 líneas distintas.');
   const x=await datosCorreccionMayor(q,id,a,per);
   if(f.huella!==x.huella)throw new Error('La base cambió desde que abrió la revisión. Cierre y vuelva a consultar las líneas.');
-  const indices=new Set<number>(f.indices);
+  const indices=new Set<number>(editar?[f.edicion.i]:f.indices);
   for(const i of indices){if(i>=x.entrada.movs.length)throw new Error('Línea no encontrada en la base.');if(x.bloqueos[i])throw new Error(x.bloqueos[i]);}
-  const excluidas=x.entrada.movs.filter((_,i)=>indices.has(i));
-  const entrada:Entrada={...x.entrada,movs:x.entrada.movs.filter((_,i)=>!indices.has(i))};
+  const anteriores=x.entrada.movs.filter((_,i)=>indices.has(i));
+  let nuevaLinea:Movimiento|undefined;
+  if(editar){
+    const v=anteriores[0],lado=ladoEdicionMayor(v,per);
+    if(!lado)throw new Error('Solo se pueden editar importes de líneas de un solo lado (débito o crédito) del período en revisión.');
+    const bs=importeEdicionMayor(f.edicion.bs,v[lado+'Bs' as 'debBs'|'creBs']),usd=importeEdicionMayor(f.edicion.usd,v[lado+'Usd' as 'debUsd'|'creUsd']);
+    if(!bs&&!usd)throw new Error('Una línea no puede quedar en cero en ambas monedas. Si corresponde excluirla, use la opción existente.');
+    if(bs===v[lado+'Bs' as 'debBs'|'creBs']&&usd===v[lado+'Usd' as 'debUsd'|'creUsd'])throw new Error('El importe no cambió.');
+    nuevaLinea={...v,...(lado==='deb'?{debBs:bs,debUsd:usd}:{creBs:bs,creUsd:usd})};
+  }
+  const excluidas=editar?[]:anteriores;
+  const entrada:Entrada={...x.entrada,movs:editar?x.entrada.movs.map((v,i)=>indices.has(i)?nuevaLinea!:v):x.entrada.movs.filter((_,i)=>!indices.has(i))};
   const result=await calcularGuardado(q,id,entrada,x.ds,x.m);
-  // Validación independiente por cuenta y moneda. Cualquier cambio indirecto
-  // del histórico confirmado bloquea toda la operación; no se escribe a medias.
+  // Validación independiente por cuenta y moneda; conserva los créditos
+  // confirmados y verifica el efecto exacto del reemplazo (o exclusión).
   for(const anterior of x.calculado.cuadre.cuentas){
     const nueva=result.cuadre.cuentas.find(c=>c.cuenta===anterior.cuenta)!;
-    const neto=(mon:'Bs'|'Usd')=>excluidas.filter(v=>v.cuenta===anterior.cuenta).reduce((n,v)=>n+v['deb'+mon as 'debBs'|'debUsd']-v['cre'+mon as 'creBs'|'creUsd'],0);
-    if(Math.abs(red(anterior.contableBs-neto('Bs'))-red(nueva.contableBs))>.011||Math.abs(red(anterior.contableUsd-neto('Usd'))-red(nueva.contableUsd))>.011||Math.abs(anterior.confirmadosBs-nueva.confirmadosBs)>.000001||Math.abs(anterior.confirmadosUsd-nueva.confirmadosUsd)>.000001)
+    const neto=(ms:Movimiento[],mon:'Bs'|'Usd')=>ms.filter(v=>v.cuenta===anterior.cuenta).reduce((n,v)=>n+v['deb'+mon as 'debBs'|'debUsd']-v['cre'+mon as 'creBs'|'creUsd'],0);
+    const delta=(mon:'Bs'|'Usd')=>neto(nuevaLinea?[nuevaLinea]:[],mon)-neto(anteriores,mon);
+    if(Math.abs(red(anterior.contableBs+delta('Bs'))-red(nueva.contableBs))>.011||Math.abs(red(anterior.contableUsd+delta('Usd'))-red(nueva.contableUsd))>.011||Math.abs(anterior.confirmadosBs-nueva.confirmadosBs)>.000001||Math.abs(anterior.confirmadosUsd-nueva.confirmadosUsd)>.000001)
       throw new Error('La corrección alteraría el histórico confirmado o el saldo de '+anterior.cuenta+'. Revise las líneas seleccionadas.');
   }
   if(result.cuadre.diferenciaBs||result.cuadre.diferenciaUsd)throw new Error('La corrección no cuadra en ambas monedas. No se guardaron cambios.');
   await guardarProceso(q,id,a,entrada,result);
+  if(nuevaLinea){const v=anteriores[0];await bitacora(q,id,a.email,'EDICION MONTO MAYOR AMORTIZACION',JSON.stringify({periodo:per,motivo,fecha:v.fecha,asiento:v.asiento,cuenta:v.cuenta,fuente:v.fuente,nit:v.nit,referencia:v.ref,antes:{debBs:v.debBs,creBs:v.creBs,debUsd:v.debUsd,creUsd:v.creUsd},despues:{debBs:nuevaLinea.debBs,creBs:nuevaLinea.creBs,debUsd:nuevaLinea.debUsd,creUsd:nuevaLinea.creUsd}}));}
   for(const v of excluidas)await bitacora(q,id,a.email,'CORRECCION MAYOR AMORTIZACION',JSON.stringify({periodo:per,motivo,fecha:v.fecha,asiento:v.asiento,cuenta:v.cuenta,fuente:v.fuente,nit:v.nit,referencia:v.ref,debBs:v.debBs,creBs:v.creBs,debUsd:v.debUsd,creUsd:v.creUsd}));
-  return {...result,envios:await estadoEnvios(q,id,per),correccion:{excluidas:excluidas.length,antes:{bs:x.calculado.totals.saldoContableBs,usd:x.calculado.totals.saldoContableUsd},despues:{bs:result.totals.saldoContableBs,usd:result.totals.saldoContableUsd}}};
+  return {...result,envios:await estadoEnvios(q,id,per),correccion:{excluidas:excluidas.length,editadas:editar?1:0,antes:{bs:x.calculado.totals.saldoContableBs,usd:x.calculado.totals.saldoContableUsd},despues:{bs:result.totals.saldoContableBs,usd:result.totals.saldoContableUsd}}};
 }
 export async function recalcularAmortizacion(q:Q,id:number,a:Acceso,per:string){
   exigir(a);await bloquearSemana(q,id);const d=await proceso(q,id,per);if(![5912,5913,5914,5915,5916,5917,6000].includes(d?.version))throw new Error('Procese primero el mayor con esta versión.');

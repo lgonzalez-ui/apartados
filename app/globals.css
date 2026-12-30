@@ -513,3 +513,11 @@ header.top h1 { letter-spacing: -.015em; }
 .am-fiscal > div:not([hidden]){display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-top:6px}
 .am-fiscal > div label{display:flex;flex-direction:column;gap:4px;min-width:220px;font-weight:600}
 .am-fiscal > div input{padding:7px 6px}
+
+/* Edición directa de importes del mayor. */
+.am-corr-editar{white-space:nowrap}
+.am-corr-edicion{padding:14px;margin-top:12px}
+.am-corr-edicion-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+.am-corr-edicion-grid label,.am-corr-edicion-grid div{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:13px;font-weight:600}
+.am-corr-edicion-grid input{width:100%;min-width:0}
+.am-corr [hidden]{display:none!important}

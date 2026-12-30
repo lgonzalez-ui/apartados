@@ -61,7 +61,7 @@ async function main(){
  }
  assert.equal(total(all, NORMAL,'debeBs'),101.03);
  assert(!all.some(l=>l.clave.startsWith('990003|')&&l.cuenta===ND));
- for(const mon of ['Bs','Usd'] as const)assert.equal(red(r.lineas.reduce((n,l)=>n+l['debe'+mon]-l['haber'+mon],0)),0);
+ for(const mon of ['Bs','Usd'] as const)assert.equal(red(r.lineas.reduce((n,l)=>n+l[mon==='Bs'?'debeBs':'debeUsd']-l[mon==='Bs'?'haberBs':'haberUsd'],0)),0);
  await assert.rejects(tx(t=>AM.guardarClasificacionAmortizacion(t,id,a,'2027-01',[{...cambios.find(c=>c.clave.startsWith('990001|'))!,cuentaNoDeducible:''}])),/históricos/);
  const x=await AM.exportarCargadorAmortizacion(q,id,a,'2027-01',true);
  const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(x.base64,'base64') as any);
