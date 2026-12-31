@@ -874,10 +874,50 @@ type Semanal={mayoresDefinitivos?:Record<string,CorteMayor>;semana:number;origen
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
 type ManualMercadeo={clave:string;bs:number;usd:number;cc:string;nota:string};
 type Partida=Clasif&{ajusteResidual?:ResidualBs;traspaso?:EstadoTraspaso;manualMercadeo?:boolean;autorizadoMercadeoBs?:number;autorizadoMercadeoUsd?:number;notaMercadeo?:string;saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
+// Cuotas de cierre pendientes: separar las amortizaciones de los ajustes
+// residuales (que pueden tener signo contrario). Es un aviso operativo, no un
+// bloqueo ni otra línea contable. Usa la cuota vigente calculada del documento.
+export function cuotasPendientesCierre(partidas:Partida[],semanal?:Semanal){
+  if(semanal?.semana!==4)return [];
+  return partidas.filter(p=>!p.ajusteResidual&&!p.pendiente&&(p.propuestoBs>0||p.propuestoUsd>0)).map(p=>{
+    const faltaBs=red(Math.max(0,p.propuestoBs)),faltaUsd=red(Math.max(0,p.propuestoUsd));
+    const registradoBs=red(p.amortizadoMesBs),registradoUsd=red(p.amortizadoMesUsd);
+    const estado=registradoBs>0||registradoUsd>0?'REGISTRADA POR MONTO MENOR':registradoBs<0||registradoUsd<0?'REVERSO NETO / CUOTA PENDIENTE':'SIN REGISTRO DE CUOTA';
+    return {clave:p.clave,proveedor:p.proveedor,referencia:p.referencia,cuenta:p.contrapartida,manualMercadeo:!!p.manualMercadeo,estado,esperadoBs:red(registradoBs+faltaBs),esperadoUsd:red(registradoUsd+faltaUsd),registradoBs,registradoUsd,faltaBs,faltaUsd};
+  }).sort((a,b)=>Number(b.estado==='REGISTRADA POR MONTO MENOR')-Number(a.estado==='REGISTRADA POR MONTO MENOR')||b.faltaBs-a.faltaBs||b.faltaUsd-a.faltaUsd||a.clave.localeCompare(b.clave));
+}
+// Evidencia de una edición en SFL: comparar solo el mismo asiento (incluido
+// el correlativo enlazado previamente), cuenta y documento agrupado. Si otro
+// correlativo pudiera corresponder, NO inferimos que hubo un error manual.
+function diferenciasAsientosCierre(registros:RegistroAmort[],movs:Movimiento[],grupos:Grupo[],periodo:string){
+  const porMov=new Map<Movimiento,string>();for(const g of grupos)for(const v of g.movs)porMov.set(v,g.clave);
+  const porLlave=new Map<string,RegistroAmort[]>();
+  for(const h of registros){
+    if(h.periodo!==periodo||!h.asiento||h.ajusteResidual||h.debBs||h.debUsd||h.creBs<0||h.creUsd<0||(!h.creBs&&!h.creUsd))continue;
+    const k=JSON.stringify([llaveAsiento(h),h.clave]);const a=porLlave.get(k)||[];a.push(h);porLlave.set(k,a);
+  }
+  const dif=[];
+  for(const hs of porLlave.values()){
+    const h=hs[0],g=grupos.find(x=>x.clave===h.clave);
+    if(!g||!movs.some(v=>llaveAsiento(v)===llaveAsiento(h)))continue;
+    const reales=movs.filter(v=>llaveAsiento(v)===llaveAsiento(h)&&porMov.get(v)===h.clave);
+    // No etiquetar como menor una fuente que no se pudo localizar. La
+    // diferencia de cuota sigue visible aunque no tenga enlace inequívoco.
+    if(!reales.length||!reales.some(v=>v.creBs>0||v.creUsd>0))continue;
+    const esperadoBs=red(hs.reduce((n,v)=>n+v.creBs,0)),esperadoUsd=red(hs.reduce((n,v)=>n+v.creUsd,0));
+    const registradoBs=red(reales.reduce((n,v)=>n+v.creBs-v.debBs,0)),registradoUsd=red(reales.reduce((n,v)=>n+v.creUsd-v.debUsd,0));
+    const diferenciaBs=red(esperadoBs-registradoBs),diferenciaUsd=red(esperadoUsd-registradoUsd);
+    // Un céntimo de diferencia de redondeo no se atribuye a una edición.
+    if(Math.abs(diferenciaBs)<=.01&&Math.abs(diferenciaUsd)<=.01)continue;
+    dif.push({clave:h.clave,asiento:h.asiento||'',cuenta:h.cuenta,referencia:g.referencia,esperadoBs,esperadoUsd,registradoBs,registradoUsd,diferenciaBs,diferenciaUsd});
+  }
+  return dif;
+}
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
 export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[];manuales?:ManualMercadeo[];residuales?:AutorizacionResidual[]},ds:Clasif[],m:Maestro){
   // Solo se dejan de sumar las confirmaciones que ya existían al importar
   // un mayor definitivo de su mes. Las nuevas confirmaciones siguen vigentes.
+  const sustituidos=(qdata.registros||[]).filter(h=>h.envioId&&qdata.semanal?.mayoresDefinitivos?.[h.periodo]?.envios.includes(h.envioId));
   if(qdata.semanal?.mayoresDefinitivos)qdata={...qdata,registros:qdata.registros?.filter(h=>!h.envioId||!qdata.semanal?.mayoresDefinitivos?.[h.periodo]?.envios.includes(h.envioId))};
   ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
   const per=qdata.periodo,grupos=gruposCalculo(qdata.movs,ds,m,qdata.registros),catalogo=new Map(ds.map(d=>[d.clave,d])),partidas:Partida[]=[],lineas:Linea[]=[];
@@ -885,6 +925,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   // No se suman si la misma partida/asiento ya consta en el mayor.
   // La vista previa usa el mayor real una sola vez. El cargador queda
   // bloqueado hasta que Contabilidad confirme la correspondencia.
+  const diferenciasAsientos=qdata.semanal?.mayoresDefinitivos?.[per]?diferenciasAsientosCierre(sustituidos,qdata.movs,grupos,per):[];
   const conciliaciones=detectarConciliaciones(qdata.movs,qdata.registros||[],grupos);
   if(conciliaciones.length)qdata={...qdata,registros:qdata.registros?.map(h=>{
     const p=conciliaciones.find(x=>x.envioId===h.envioId&&x.cuenta===h.cuenta&&x.periodo===h.periodo&&norm(x.interno)===norm(h.asiento));
@@ -1139,7 +1180,8 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
   const faltantes=ds.filter(d=>!grupos.some(g=>g.clave===d.clave));if(faltantes.length)warnings.push(faltantes.length+' documentos del catálogo no aparecen en el mayor del período.');
   const mayorDesde=qdata.movs.map(m=>m.periodo).sort()[0];
   if(mayorDesde&&mayorDesde!==qdata.desde)warnings.push('Primer movimiento disponible: '+mayorDesde+'. Verifique que el mayor abarque desde '+qdata.desde+'; puede no haber movimientos en julio.');
-  return {versionRepartoFiscal:61315,versionConciliacionSfl:61314,conciliaciones,versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  const cuotasCierre=cuotasPendientesCierre(partidas,qdata.semanal);
+  return {versionControlCierre:61319,cuotasCierre,diferenciasAsientos,versionRepartoFiscal:61315,versionConciliacionSfl:61314,conciliaciones,versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
@@ -1660,6 +1702,26 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
     sh.addRow(['CRITERIO','El mayor definitivo sustituye los registros del mes; no modifica los cargadores históricos.']);
     sh.getRow(1).font={bold:true};sh.columns.forEach((c,i)=>{c.width=i===0?38:24;});
     for(let i=2;i<=5;i++)sh.getColumn(i).numFmt='#,##0.0000';
+  }
+  // Compatible con resultados 61.3.18 ya guardados: las cuotas ya existen
+  // en las partidas aunque aún no se haya recalculado con la versión nueva.
+  const cuotas=result.cuotasCierre??cuotasPendientesCierre(result.partidas,result.semanal);
+  if(cuotas.length){
+    const sh=wb.addWorksheet('Cuotas pendientes cierre');
+    sh.addRow(['DOCUMENTO / NIT','REFERENCIA','ESTADO','CONTRAPARTIDA','CUOTA PREVISTA BS','REGISTRADO MES BS','PENDIENTE BS','CUOTA PREVISTA USD','REGISTRADO MES USD','PENDIENTE USD']);
+    for(const p of cuotas)sh.addRow([p.clave,p.referencia,p.estado,p.cuenta,p.esperadoBs,p.registradoBs,p.faltaBs,p.esperadoUsd,p.registradoUsd,p.faltaUsd]);
+    const suma=(k:'faltaBs'|'faltaUsd')=>red(cuotas.reduce((n,p)=>n+p[k],0));
+    sh.addRow(['TOTAL PENDIENTE','','','','','',suma('faltaBs'),'','',suma('faltaUsd')]).font={bold:true};
+    sh.columns.forEach((c,i)=>{c.width=[26,60,35,23,22,22,22,22,22,22][i];});sh.getRow(1).font={bold:true,color:{argb:'FFFFFFFF'}};sh.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFB42318'}};
+    for(let i=5;i<=10;i++)sh.getColumn(i).numFmt='#,##0.00';
+    sh.views=[{state:'frozen',ySplit:1}];
+  }
+  if(result.diferenciasAsientos?.length){
+    const sh=wb.addWorksheet('Diferencias asientos SFL');
+    sh.addRow(['DOCUMENTO / NIT','ASIENTO SFL','CUENTA','CONFIRMADO ORIGINAL BS','MAYOR BS','DIFERENCIA BS','CONFIRMADO ORIGINAL USD','MAYOR USD','DIFERENCIA USD']);
+    for(const v of result.diferenciasAsientos)sh.addRow([v.clave,v.asiento,v.cuenta,v.esperadoBs,v.registradoBs,v.diferenciaBs,v.esperadoUsd,v.registradoUsd,v.diferenciaUsd]);
+    sh.addRow(['Diferencia histórica de asiento; puede haberse compensado con otro asiento. Consultar cuotas pendientes.']);
+    sh.getRow(1).font={bold:true};sh.columns.forEach((c,i)=>{c.width=i<3?27:25;});for(let i=4;i<=9;i++)sh.getColumn(i).numFmt='#,##0.00';
   }
   if(result.cruces.length){const sh=wb.addWorksheet('Cruces');sh.addRow(['ORIGEN','DESTINO','REGLA','NETO BS','NETO USD','ASIENTOS']);result.cruces.forEach(c=>sh.addRow([c.desde,c.hacia,c.regla,c.bs,c.usd,c.asientos.join(', ')]));sh.getColumn(4).numFmt='#,##0.00';sh.getColumn(5).numFmt='#,##0.00';}
   const residuales=result.partidas.filter(p=>p.ajusteResidual&&p.ajusteResidual.moneda!=='USD');

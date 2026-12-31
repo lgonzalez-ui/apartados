@@ -45,6 +45,16 @@ async function main(){
  assert.equal(r.partidas.find(p=>p.clave==='8888|J99234567')!.cargosBs,120);
  assert.equal(r.partidas.find(p=>p.clave==='7777|J99234567')!.amortizadoBs,200);
  assert.equal(r.partidas.find(p=>p.clave==='7777|J99234567')!.propuestoBs,600);
+ assert.equal(r.cuotasCierre.length,1);
+ const cuota=r.cuotasCierre[0];
+ assert.equal(cuota.estado,'REGISTRADA POR MONTO MENOR');
+ assert.equal(cuota.esperadoBs,800);assert.equal(cuota.registradoBs,200);assert.equal(cuota.faltaBs,600);
+ assert.equal(cuota.esperadoUsd,80);assert.equal(cuota.registradoUsd,20);assert.equal(cuota.faltaUsd,60);
+ assert.deepEqual(r.diferenciasAsientos.map(d=>[d.asiento,d.esperadoBs,d.registradoBs,d.diferenciaBs]),[['CG9555',600,200,400]]);
+ const exportPend=await tx(t=>AM.exportarCargadorAmortizacion(t,id,a,per,true));const wp=new ExcelJS.Workbook();await wp.xlsx.load(Buffer.from(exportPend.base64,'base64') as any);
+ assert.equal(wp.getWorksheet('Cuotas pendientes cierre')?.getCell('G2').value,600);
+ assert.equal(wp.getWorksheet('Diferencias asientos SFL')?.getCell('F2').value,400);
+
  assert.deepEqual((await q('SELECT estado,datos FROM amortizaciones_envios WHERE id=$1',[envio.id]))[0],hist);
  assert.deepEqual((await q("SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo='2026-11'",[id]))[0],nov);
  // Clasificar el nuevo cargo en enero, generar la diferencia de diciembre.
@@ -54,17 +64,18 @@ async function main(){
  await tx(t=>AM.confirmarSemanaAmortizacion(t,id,a,siguiente.id,'CONFIRMADO'));
  r=await tx(t=>AM.recalcularAmortizacion(t,id,a,per));
  assert.equal(r.cuadre.total.contableBs,220);assert.equal(r.cuadre.total.confirmadosBs,-600);
- assert.equal(r.totals.propuestoBs,0);
+ assert.equal(r.totals.propuestoBs,0);assert.equal(r.cuotasCierre.length,0);assert.equal(r.diferenciasAsientos.length,1);
  // Recarga definitiva con el asiento nuevo ya en SFL: no se duplica.
  const m3=await libro([real,nuevo,row('2026-12-31',A,'CG9556','FAC7777',0,600,0,60)]);
  r=await cargar({mayor:m1,mayorAmort:m3,mayorDefinitivo:true,asiento:'CG9557'});
  assert.equal(r.cuadre.total.contableBs,220);assert.equal(r.cuadre.total.confirmadosBs,0);
- assert.equal(r.semanal!.mayoresDefinitivos![per].envios.length,2);
+ assert.equal(r.semanal!.mayoresDefinitivos![per].envios.length,2);assert.equal(r.cuotasCierre.length,0);assert.equal(r.diferenciasAsientos.length,1);
  const exportado=await tx(t=>AM.exportarCargadorAmortizacion(t,id,a,per,true));const xw=new ExcelJS.Workbook();await xw.xlsx.load(Buffer.from(exportado.base64,'base64') as any);assert.ok(xw.getWorksheet('Mayor definitivo'));
  r=await cargar({periodo:'2027-01',fecha:'2027-01-04',asiento:'CG9558',mayor:await libro([row('2027-01-04',P,'CG1004','FAC9990',40,0,4,0)])});
  assert.equal(r.cuadre.total.contableBs,260);assert.equal(r.cuadre.total.confirmadosBs,0);
  assert.equal(r.semanal!.mayoresDefinitivos![per].envios.length,2);
- console.log('OK: mayor mensual definitivo, importes corregidos y cargos nuevos, solapamiento, confirmación posterior, reimportación idempotente, auxiliar y arrastre enero; histórico intacto.');
+ assert.equal(r.cuotasCierre.length,0);assert.equal(r.diferenciasAsientos.length,0);
+ console.log('OK: alerta por cuota parcial, evidencia de asiento, Excel, cierre completado, mayor mensual definitivo, importes corregidos y cargos nuevos, solapamiento, confirmación posterior, reimportación idempotente, auxiliar y arrastre enero; histórico intacto.');
  }finally{await pg.close();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1});

@@ -521,3 +521,23 @@ header.top h1 { letter-spacing: -.015em; }
 .am-corr-edicion-grid label,.am-corr-edicion-grid div{display:flex;flex-direction:column;gap:5px;min-width:0;font-size:13px;font-weight:600}
 .am-corr-edicion-grid input{width:100%;min-width:0}
 .am-corr [hidden]{display:none!important}
+
+/* Alerta contable de cierre: se diferencia del color corporativo y no bloquea el cargador. */
+.am-alerta-cierre{border:1px solid #e3a49c;border-left:6px solid #b42318;border-radius:12px;background:#fff8f7;padding:18px;margin-bottom:12px;min-width:0}
+.am-alerta-encabezado{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap;margin-bottom:12px}
+.am-alerta-encabezado>div:first-child{flex:1 1 360px}
+.am-alerta-cierre h3{color:#9f2118;font-size:20px;margin:0 0 5px}
+.am-alerta-cierre p{color:#572722;margin:0;line-height:1.45}
+.am-alerta-importes{display:grid;gap:3px;text-align:right;min-width:180px;color:#9f2118}
+.am-alerta-importes small{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.am-alerta-importes strong{font-size:21px;font-variant-numeric:tabular-nums}
+.am-alerta-cierre .tw{background:white;border:1px solid #edc6c1;border-radius:8px;overflow:auto}
+.am-alerta-cierre table{min-width:740px}
+.am-alerta-cierre th{background:#faeae7;color:#672d26}
+.am-alerta-cierre td{vertical-align:top}
+.am-alerta-concepto{font-size:12px;line-height:1.4;max-width:430px}
+.am-alerta-estado{color:#9f2118;font-size:12px;font-weight:700}
+.am-alerta-pie{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px;color:#572722;font-size:13px}
+.am-alerta-pie .btn{border-color:#b42318;color:#9f2118;background:#fff}
+.am-evidencia-cierre summary{cursor:pointer}
+@media(max-width:700px){.am-alerta-importes{text-align:left}.am-alerta-cierre{padding:12px}}
