@@ -541,3 +541,11 @@ header.top h1 { letter-spacing: -.015em; }
 .am-alerta-pie .btn{border-color:#b42318;color:#9f2118;background:#fff}
 .am-evidencia-cierre summary{cursor:pointer}
 @media(max-width:700px){.am-alerta-importes{text-align:left}.am-alerta-cierre{padding:12px}}
+
+/* V61.3.21: acción principal y datos diarios, opciones de carga plegables. */
+.am-flujo-cabecera{gap:12px;align-items:end;flex-wrap:wrap}
+.am-flujo-cabecera label{min-width:145px}
+.am-flujo-estado{background:#f7f8fa;border:1px solid #e0e4e8;border-radius:8px;margin-top:12px;padding:12px;font-size:14px;line-height:1.45}
+.am-flujo>details{border-top:1px solid #e3e5e7;margin-top:12px;padding-top:12px}
+.am-flujo>details>summary{cursor:pointer;font-size:14px}
+.am-flujo #amBaseGuardada:empty{display:none}

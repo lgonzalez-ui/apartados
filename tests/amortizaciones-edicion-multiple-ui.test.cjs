@@ -19,12 +19,13 @@ vm.runInNewContext(src.replace(/\}\)\(\);\s*$/, "S.emp='BEVAL'; S.amortTab='mens
  for(const i of [0,2]){selectBtns[i].checked=true;selectBtns[i].onchange();}
  assert.equal($('#amSeleccionInfo').textContent,'2 seleccionadas');
  $('#amRevisionTabla').scrollTop=250;$('#amRevisionTabla').scrollLeft=24;
- $('#amEditarVarias').onclick();assert.match($('#amEdicion').innerHTML,/Editar 2 partidas/);assert.match($('#amEdicion').innerHTML,/Guardar 2 y recalcular/);assert.match($('#amEdicion').innerHTML,/amePlazo_1/);
+ $('#amEditarVarias').onclick();assert.equal($('#amProcesar').disabled,true);assert.equal($('#amCorrPreparar').disabled,true);assert.match($('#amEdicion').innerHTML,/Editar 2 partidas/);assert.match($('#amEdicion').innerHTML,/Guardar 2 y recalcular/);assert.match($('#amEdicion').innerHTML,/amePlazo_1/);
  $('#amCcComun').value='INTELIX';$('#amAplicarCc').onclick();assert.equal($('#ameCc').value,'INTELIX');assert.equal($('#ameCc_1').value,'INTELIX');
  for(const [i,cuenta,cc,meses] of [[0,'7.1.3.18.1.006','INTELIX','1'],[1,'7.1.3.24.1.001','01.01.089.01','3']]){const suffix=i?'_'+i:'';for(const [k,v] of Object.entries({Tipo:'GASTO',Cuenta:cuenta,Cc:cc,Contra:'1.2.1.01.2.006',Inicio:'2026-12',Meses:meses}))$('#ame'+k+suffix).value=v;}
  $('#amePlazo_1').checked=true;
  await $('#ameGuardar').onclick();assert.equal(calls.length,1);assert.match($('#amEdicionError').textContent,/DOC2/);assert.equal($('#ameMeses_1').value,'3');assert.equal($('#ameCancelar').disabled,false);
  fail=false;await $('#ameGuardar').onclick();assert.equal(calls.length,2);assert.equal(calls[1][1],'amortizarGuardarClasificacion');assert.equal(calls[1][2][1].length,2);assert.equal(calls[1][2][1][1].confirmarPlazo,true);assert.equal(calls[1][2][1][1].meses,3);assert.equal(calls[1][2][1][0].cc,'INTELIX');
+ assert.equal($('#amProcesar').disabled,false);assert.equal($('#amCorrPreparar').disabled,false);assert.equal($('#amProcesar').dataset.amDisabled,undefined);
  assert.equal($('#amFiltro').value,'pendientes');assert.equal($('#amBusqueda').value,'DOC');assert.equal($('#amRevisionTabla').scrollTop,250);assert.equal($('#amRevisionTabla').scrollLeft,24);assert.equal(scroll.at(-1),550);assert.doesNotMatch($('#amPartidas').innerHTML,/DOC0\|J123|DOC2\|J123/);assert.equal($('#amSeleccionInfo').textContent,'0 seleccionadas');
  console.log('Edición múltiple UI: selección, exclusión de casos especiales, centro común, confirmación de plazo, error sin perder datos, lote, filtros y restauración de offsets OK');
 })().catch(e=>{console.error(e);process.exitCode=1});
