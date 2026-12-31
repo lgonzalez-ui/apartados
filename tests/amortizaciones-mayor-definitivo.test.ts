@@ -54,6 +54,27 @@ async function main(){
  const exportPend=await tx(t=>AM.exportarCargadorAmortizacion(t,id,a,per,true));const wp=new ExcelJS.Workbook();await wp.xlsx.load(Buffer.from(exportPend.base64,'base64') as any);
  assert.equal(wp.getWorksheet('Cuotas pendientes cierre')?.getCell('G2').value,600);
  assert.equal(wp.getWorksheet('Diferencias asientos SFL')?.getCell('F2').value,400);
+ // La nueva presentación no modifica el esquema importable ni los resultados.
+ assert.deepEqual(wp.worksheets.filter(s=>s.state==='visible').map(s=>s.name),['Resumen','Por registrar','Por revisar','Auxiliar Bs','Auxiliar USD','Cuadre contable']);
+ assert.equal(wp.getWorksheet('Auxiliar')!.state,'hidden');
+ assert.equal(wp.getWorksheet('Auxiliar')!.getCell('A1').value,'CLAVE');
+ assert.equal(wp.getWorksheet('Resumen')!.getCell('A1').value,'Amortización de cargos diferidos');
+ assert.match(String(wp.getWorksheet('Resumen')!.getCell('A2').value),/^FEBECA\s*\|\s*2026-12\s*\|/);
+ assert.equal(wp.getWorksheet('Resumen')!.getCell('B7').value,820);
+ assert.equal(wp.getWorksheet('Resumen')!.getCell('B9').value,600);
+ assert.equal(wp.getWorksheet('Resumen')!.getCell('C9').value,60);
+ const pr=wp.getWorksheet('Por registrar')!;
+ assert.deepEqual(['D5','E5','F5','G5','H5','I5'].map(c=>pr.getCell(c).value),[800,200,600,80,20,60]);
+ assert.equal(pr.getCell('C5').value,'REGISTRADA POR MONTO MENOR');
+ assert.equal(pr.getCell('F5').fill.type,'pattern');
+ assert.equal(pr.getCell('F8').value,600);
+ assert.equal(pr.getCell('I8').value,60);
+ assert.equal(wp.getWorksheet('Auxiliar Bs')!.getColumn(7).hidden,true);
+ assert.equal(wp.getWorksheet('Auxiliar Bs')!.getColumn(9).hidden,false);
+ assert.equal(wp.getWorksheet('Auxiliar Bs')!.getCell('I3').value,820);
+ const preview=await AM.previaCatalogoAmortizacion(q,id,a,exportPend.base64);assert.equal(preview.tipoImportacion,'maestrosAuxiliar');assert.equal(preview.maestrosAuxiliar?.filas,r.partidas.length);
+ if(process.env.MUESTRA_AUXILIAR)await wp.xlsx.writeFile(process.env.MUESTRA_AUXILIAR);
+
 
  assert.deepEqual((await q('SELECT estado,datos FROM amortizaciones_envios WHERE id=$1',[envio.id]))[0],hist);
  assert.deepEqual((await q("SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo='2026-11'",[id]))[0],nov);
@@ -70,7 +91,7 @@ async function main(){
  r=await cargar({mayor:m1,mayorAmort:m3,mayorDefinitivo:true,asiento:'CG9557'});
  assert.equal(r.cuadre.total.contableBs,220);assert.equal(r.cuadre.total.confirmadosBs,0);
  assert.equal(r.semanal!.mayoresDefinitivos![per].envios.length,2);assert.equal(r.cuotasCierre.length,0);assert.equal(r.diferenciasAsientos.length,1);
- const exportado=await tx(t=>AM.exportarCargadorAmortizacion(t,id,a,per,true));const xw=new ExcelJS.Workbook();await xw.xlsx.load(Buffer.from(exportado.base64,'base64') as any);assert.ok(xw.getWorksheet('Mayor definitivo'));
+ const exportado=await tx(t=>AM.exportarCargadorAmortizacion(t,id,a,per,true));const xw=new ExcelJS.Workbook();await xw.xlsx.load(Buffer.from(exportado.base64,'base64') as any);assert.ok(xw.getWorksheet('Mayor definitivo'));assert.equal(xw.getWorksheet('Por registrar')!.getCell('A5').value,'Sin cuotas ni ajustes pendientes al corte.');assert.equal(xw.getWorksheet('Por registrar')!.getCell('F8').value,0);
  r=await cargar({periodo:'2027-01',fecha:'2027-01-04',asiento:'CG9558',mayor:await libro([row('2027-01-04',P,'CG1004','FAC9990',40,0,4,0)])});
  assert.equal(r.cuadre.total.contableBs,260);assert.equal(r.cuadre.total.confirmadosBs,0);
  assert.equal(r.semanal!.mayoresDefinitivos![per].envios.length,2);

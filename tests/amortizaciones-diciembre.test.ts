@@ -58,7 +58,7 @@ async function main(){
  console.log('SIMULACIÓN FEBECA',JSON.stringify({nov:nov.totals,s1:{bs:s1.totals.propuestoBs,usd:s1.totals.propuestoUsd},s3:{bs:s3Mayor.totals.propuestoBs,usd:s3Mayor.totals.propuestoUsd},incidencias:s3Mayor.pendientes,espera:s3Mayor.enEspera,partidas:s3Mayor.partidas.length}));
  const exportado=await AM.exportarCargadorAmortizacion(q,id,a,per,true);
  const wb=new ExcelJS.Workbook();await wb.xlsx.load(Buffer.from(exportado.base64,'base64') as any);
- assert.deepEqual(wb.worksheets.slice(0,4).map(s=>s.name),['Resumen','Auxiliar Bs','Auxiliar USD','Por revisar']);
+ assert.deepEqual(wb.worksheets.slice(0,5).map(s=>s.name),['Resumen','Por registrar','Por revisar','Auxiliar Bs','Auxiliar USD']);
  const sh=wb.getWorksheet('Resumen')!;
  assert.equal(sh.getCell('B4').value,nov.totals.saldoContableBs);assert.equal(sh.getCell('C4').value,nov.totals.saldoContableUsd);
  assert.equal(sh.getCell('B6').value,s1.totals.propuestoBs);assert.equal(sh.getCell('B7').value,s3Mayor.totals.saldoContableBs);assert.equal(sh.getCell('B9').value,s3Mayor.totals.propuestoBs);

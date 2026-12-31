@@ -85,6 +85,14 @@ async function main(){
   const aux=await A.exportarCargadorAmortizacion(q,id,a,per,true);const auxw=new ExcelJS.Workbook();await auxw.xlsx.load(Buffer.from(aux.base64,'base64') as any);
   assert.equal(auxw.getWorksheet('Ajustes residuales USD')?.getCell('G2').value,31.75);
   assert.equal(auxw.getWorksheet('Ajustes residuales Bs'),undefined);
+  const propuesta=auxw.getWorksheet('Por registrar')!;
+  assert.equal(propuesta.getCell('C5').value,'AJUSTE AUTORIZADO');
+  assert.equal(propuesta.getCell('G5').value,null);
+  assert.equal(propuesta.getCell('H5').value,null);
+  assert.equal(propuesta.getCell('I5').value,-31.75);
+  assert.equal(propuesta.getCell('I6').value,0);
+  assert.equal(propuesta.getCell('I7').value,-31.75);
+  assert.equal(propuesta.getCell('I8').value,-31.75);
   let env=await tx(t=>A.generarSemanaAmortizacion(t,id,a,per));
   const w=new ExcelJS.Workbook();await w.xlsx.load(Buffer.from(env.base64,'base64') as any);
   const s=w.getWorksheet('CARGADO')!;
