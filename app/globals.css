@@ -549,3 +549,21 @@ header.top h1 { letter-spacing: -.015em; }
 .am-flujo>details{border-top:1px solid #e3e5e7;margin-top:12px;padding-top:12px}
 .am-flujo>details>summary{cursor:pointer;font-size:14px}
 .am-flujo #amBaseGuardada:empty{display:none}
+
+/* V61.3.23: el cuadre y las cuotas son controles independientes. */
+.am-control-aviso{--am-control-bg:#fff;--am-control-border:#d9e2e7;--am-control-ink:#233a49;display:flex;align-items:flex-start;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;border:1px solid var(--am-control-border);border-left:5px solid var(--am-control-ink);border-radius:10px;background:var(--am-control-bg);padding:14px 16px;margin:0 0 10px;min-width:0;color:var(--am-control-ink)}
+.am-control-amber{--am-control-bg:#fffbef;--am-control-border:#e8cd91;--am-control-ink:#805000}
+.am-control-green{--am-control-bg:#f3fbf5;--am-control-border:#b9dcc4;--am-control-ink:#21613b}
+.am-control-red{--am-control-bg:#fff8f7;--am-control-border:#e3a49c;--am-control-ink:#9f2118}
+.am-control-texto{flex:1 1 440px;min-width:0}
+.am-control-aviso h3{color:var(--am-control-ink);margin:0 0 5px;font-size:17px}
+.am-control-aviso p{margin:0;color:var(--am-control-ink);line-height:1.45}
+.am-control-importes{flex:0 1 auto;display:grid;gap:3px;text-align:right;font-variant-numeric:tabular-nums}
+.am-control-importes small{font-size:12px;font-weight:600}
+.am-control-importes strong{font-size:20px}
+.am-control-aviso details{flex:1 0 100%;min-width:0}
+.am-control-aviso summary{font-weight:600;cursor:pointer}
+.am-control-aviso .tw{margin-top:9px;background:white;border:1px solid var(--am-control-border);border-radius:7px}
+.am-control-aviso .btn{margin-top:8px;border-color:var(--am-control-border);color:var(--am-control-ink);background:white}
+.am-fechas-origen{font-size:12px;line-height:1.4;margin:3px 0}
+@media(max-width:700px){.am-control-importes{text-align:left}.am-control-aviso{padding:12px}}

@@ -43,5 +43,24 @@ result.totals={propuestoBs:600665.38,propuestoUsd:611.69};
  await window.renderAmort();assert.doesNotMatch($('#amResultado').innerHTML,/Amortización incompleta al 100%/);assert.match($('#amResultado').innerHTML,/Diferencias entre asientos confirmados y mayor SFL/);
  result={...result,semanal:{...result.semanal,semana:3},partidas:[p],diferenciasAsientos:[]};
  await window.renderAmort();assert.doesNotMatch($('#amResultado').innerHTML,/Amortización incompleta al 100%/);
+ // Regresión 61.3.23: caso del cierre BEVAL con 25% confirmado en la app.
+ result={...result,versionAlertas:61323,semanal:{...result.semanal,semana:4},partidas:[{...p,propuestoBs:0,propuestoUsd:0}],cuotasCierre:[],totals:{propuestoBs:0,propuestoUsd:0},cuadre:{cuentas:[{cuenta:'1.2.1.01.1.006',confirmadosBs:-71176.11,confirmadosUsd:-64.34},{cuenta:'1.2.1.01.2.006',confirmadosBs:-2074624.79,confirmadosUsd:-2340.71}],total:{confirmadosBs:-2145800.90,confirmadosUsd:-2405.05},diferenciaBs:0,diferenciaUsd:0},confirmacionesNoVisibles:[{asiento:'CGPRUEBA',fecha:'2026-12-31',cuenta:'1.2.1.01.1.006',componentes:5,bs:71176.11,usd:64.34},{asiento:'CGPRUEBA',fecha:'2026-12-31',cuenta:'1.2.1.01.2.006',componentes:12,bs:2074624.79,usd:2340.71}]};
+ await window.renderAmort();let h=$('#amResultado').innerHTML;
+ assert.match(h,/am-control-amber.*Confirmado en la aplicación · pendiente de conciliar con el mayor/);
+ assert.match(h,/2[,.]145[,.]800[,.]90/);assert.match(h,/2[,.]405[,.]05/);assert.match(h,/CGPRUEBA/);
+ assert.doesNotMatch(h,/Amortización incompleta al 100%|Amortización pendiente del corte/);
+ // Dos avisos simultáneos, uno no sustituye al otro.
+ result={...result,partidas:[p],cuotasCierre:undefined,totals:{propuestoBs:p.propuestoBs,propuestoUsd:p.propuestoUsd}};
+ await window.renderAmort();h=$('#amResultado').innerHTML;assert.match(h,/Amortización incompleta al 100%/);assert.match(h,/Confirmado en la aplicación/);
+ // Reimportación: la confirmación se retira de la alerta, la base se muestra conciliada.
+ const prod={...p,clave:'3394109|E005013485',referencia:'PRODUSOFT SUSCRIPCION ANUAL',estado:'SIN CUOTA',inicio:'2026-09',meses:10,fecha:'2026-08-27',fechaPrimerMovimiento:'2026-08-27',fechaOrigenCargo:'2026-09-03',mesOrigen:'2026-09',saldoContableBs:879277.62,saldoContableUsd:1120,propuestoBs:0,propuestoUsd:0};
+ result={...result,partidas:[prod],cuotasCierre:[],totals:{propuestoBs:0,propuestoUsd:0},cuadre:{cuentas:[],total:{confirmadosBs:0,confirmadosUsd:0},diferenciaBs:0,diferenciaUsd:0},confirmacionesNoVisibles:[]};
+ await window.renderAmort();h=$('#amResultado').innerHTML;assert.match(h,/Conciliado con el mayor importado/);assert.match(h,/Gastos con saldo y sin cuota calculada/);
+ assert.doesNotMatch(h,/Confirmado en la aplicación · pendiente de conciliar con el mayor|Amortización incompleta al 100%/);
+ $('#amVerSinCuota').onclick();assert.equal($('#amFiltro').value,'sinCuota');const detalle=$('#amPartidas').innerHTML;assert.match(detalle,/PRODUSOFT/);assert.match(detalle,/2026-08-27/);assert.match(detalle,/2026-09-03/);assert.match(detalle,/SIN CUOTA · REVISIÓN CRÍTICA/);
+ // El nuevo diseño también abre un resultado guardado en la versión previa.
+ result={...result,versionAlertas:undefined,partidas:[{...prod,fechaPrimerMovimiento:undefined,fechaOrigenCargo:undefined}],cuadre:{cuentas:[],total:{confirmadosBs:-2145800.90,confirmadosUsd:-2405.05},diferenciaBs:0,diferenciaUsd:0}};
+ await window.renderAmort();h=$('#amResultado').innerHTML;assert.match(h,/Confirmado en la aplicación/);assert.match($('#amPartidas').innerHTML,/2026-09 \(solo mes\)/);
+ console.log('UI V61.3.23: alertas rojas y ámbar independientes, montos BEVAL, conciliación verde, aviso y filtro de gastos sin cuota, fechas y compatibilidad.');
  console.log('UI V61.3.19: alerta inmediata de cálculo anterior, importe menor, exclusión residual, filtro, evidencia de asiento, desaparición al completar y no alerta fuera de S4.');
 })().catch(e=>{console.error(e);process.exitCode=1});

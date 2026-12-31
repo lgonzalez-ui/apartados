@@ -22,7 +22,8 @@
     "test:amortizaciones-edicion-monto": "node --import tsx tests/amortizaciones-edicion-monto.test.ts && node tests/amortizaciones-edicion-monto-ui.test.cjs",
     "test:amortizaciones-cargador-directo": "node --import tsx tests/amortizaciones-cargador-directo.test.ts && node tests/amortizaciones-cargador-directo-ui.test.cjs",
     "test:amortizaciones-mayor-definitivo": "node --import tsx tests/amortizaciones-mayor-definitivo.test.ts && node tests/amortizaciones-mayor-definitivo-ui.test.cjs",
-    "test:amortizaciones-alerta-cierre": "node --import tsx tests/amortizaciones-mayor-definitivo.test.ts && node tests/amortizaciones-alerta-cierre-ui.test.cjs"
+    "test:amortizaciones-alerta-cierre": "node --import tsx tests/amortizaciones-mayor-definitivo.test.ts && node tests/amortizaciones-alerta-cierre-ui.test.cjs",
+    "test:amortizaciones-alertas-origen": "node --import tsx tests/amortizaciones-alertas-origen.test.ts && node tests/amortizaciones-alerta-cierre-ui.test.cjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",

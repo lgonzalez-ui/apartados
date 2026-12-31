@@ -69,9 +69,9 @@ async function main(){
  assert.equal(pr.getCell('F5').fill.type,'pattern');
  assert.equal(pr.getCell('F8').value,600);
  assert.equal(pr.getCell('I8').value,60);
- assert.equal(wp.getWorksheet('Auxiliar Bs')!.getColumn(7).hidden,true);
- assert.equal(wp.getWorksheet('Auxiliar Bs')!.getColumn(9).hidden,false);
- assert.equal(wp.getWorksheet('Auxiliar Bs')!.getCell('I3').value,820);
+ assert.equal(wp.getWorksheet('Auxiliar Bs')!.getColumn(8).hidden,true);
+ assert.equal(wp.getWorksheet('Auxiliar Bs')!.getColumn(10).hidden,false);
+ assert.equal(wp.getWorksheet('Auxiliar Bs')!.getCell('J3').value,820);
  const preview=await AM.previaCatalogoAmortizacion(q,id,a,exportPend.base64);assert.equal(preview.tipoImportacion,'maestrosAuxiliar');assert.equal(preview.maestrosAuxiliar?.filas,r.partidas.length);
  if(process.env.MUESTRA_AUXILIAR)await wp.xlsx.writeFile(process.env.MUESTRA_AUXILIAR);
 
