@@ -58,6 +58,10 @@ result.totals={propuestoBs:600665.38,propuestoUsd:611.69};
  await window.renderAmort();h=$('#amResultado').innerHTML;assert.match(h,/Conciliado con el mayor importado/);assert.match(h,/Gastos con saldo y sin cuota calculada/);
  assert.doesNotMatch(h,/Confirmado en la aplicación · pendiente de conciliar con el mayor|Amortización incompleta al 100%/);
  $('#amVerSinCuota').onclick();assert.equal($('#amFiltro').value,'sinCuota');const detalle=$('#amPartidas').innerHTML;assert.match(detalle,/PRODUSOFT/);assert.match(detalle,/2026-08-27/);assert.match(detalle,/2026-09-03/);assert.match(detalle,/SIN CUOTA · REVISIÓN CRÍTICA/);
+ // Pendientes incluye tanto los gastos sin cuota como las cuotas nuevas.
+ $('#amFiltro').value='pendientes';$('#amFiltro').onchange();assert.match($('#amPartidas').innerHTML,/PRODUSOFT/);
+ result={...result,versionReclasificacionCargo:61324,partidas:[{...prod,estado:'PROPUESTO',propuestoBs:125611.08,propuestoUsd:160}],cuotasCierre:undefined};
+ await window.renderAmort();$('#amFiltro').value='pendientes';$('#amFiltro').onchange();assert.match($('#amPartidas').innerHTML,/PRODUSOFT/);assert.match($('#amPartidas').innerHTML,/160[,.]00/);
  // El nuevo diseño también abre un resultado guardado en la versión previa.
  result={...result,versionAlertas:undefined,partidas:[{...prod,fechaPrimerMovimiento:undefined,fechaOrigenCargo:undefined}],cuadre:{cuentas:[],total:{confirmadosBs:-2145800.90,confirmadosUsd:-2405.05},diferenciaBs:0,diferenciaUsd:0}};
  await window.renderAmort();h=$('#amResultado').innerHTML;assert.match(h,/Confirmado en la aplicación/);assert.match($('#amPartidas').innerHTML,/2026-09 \(solo mes\)/);

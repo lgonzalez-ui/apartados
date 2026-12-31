@@ -10,12 +10,12 @@ const v=(doc:string,fecha:string,asiento:string,cuenta:string,ref:string,debBs:n
 const cat=(doc:string,inicio:string,meses:number,referencia='LICENCIA SOFTWARE')=>({clave:doc+'|J999999999',nit:'J999999999',proveedor:'PROVEEDOR',referencia,tipo:'GASTO',cuenta:G,cc:CC,contrapartida:AC,inicio,meses});
 const maestro={empresa:'BEVAL',cuentas:new Map([PREP,AC,G].map(c=>[c,c])),centros:new Set([CC]),perfiles:new Map(),terceros:new Map()};
 const ref='PROVEEDOR PRUEBA SUSCRIPCION ANUAL';
-// Caso análogo a PRODUSOFT: el cargo entró en otra cuenta 121; el traspaso
-// posterior queda excluido de la base de cuotas. Se informa, no se fuerza un asiento.
+// Traspaso parcial: no se identifica un débito original por el mismo importe.
+// Se conserva el aviso sin inventar una base de cuotas.
 const base=[
  v('3394109','2026-08-27','CP82540',AC,ref,879277.62,0,1120,0),
- v('3394109','2026-09-03','CG3448',PREP,'TRASPASO DE 1.2.1.01.2.006',879277.62,0,1120,0),
- v('3394109','2026-09-03','CG3448',AC,'TRASPASO A 1.2.1.01.1.006',0,879277.62,0,1120),
+ v('3394109','2026-09-03','CG3448',PREP,'TRASPASO DE 1.2.1.01.2.006',800000,0,1000,0),
+ v('3394109','2026-09-03','CG3448',AC,'TRASPASO A 1.2.1.01.1.006',0,800000,0,1000),
  v('1111','2026-11-14','CP1001',PREP,'LICENCIA SOFTWARE',800,0,80,0),
  v('2222','2026-11-01','',PREP,'APERTURA MENSUAL',100,0,10,0),
 ];

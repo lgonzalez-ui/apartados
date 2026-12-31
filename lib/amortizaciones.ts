@@ -618,6 +618,36 @@ function controlarTraspaso(g:Grupo):EstadoTraspaso|undefined{
   if(esInterno)return {estado:'INTERNO',motivo:'Traspaso interno verificado entre las cuentas 121; conserva el saldo para su clasificación normal. '+resumen,asientos};
   return {estado:'PENDIENTE',motivo:'Traspaso pendiente de conciliación: saldo abierto en Bs. o USD. Verificar contrapartida y sentido contable; no amortizar. '+resumen,asientos};
 }
+// V61.3.24: un cargo inicialmente debitado en amortizaciones y luego
+// reclasificado íntegramente a prepagados sí constituye base amortizable.
+// No confundir el débito original con una reversión de cuota. Solo aceptar
+// cadena exacta y unívoca de documento, NIT, asientos y ambas monedas.
+// No modificar los movimientos ni el saldo del mayor.
+function recuperarCargoReclasificado(g:Grupo,pares:Set<string>){
+  const id=(v:Movimiento)=>v.fecha+'|'+v.asiento;
+  const debito=(v:Movimiento)=>v.creBs===0&&v.creUsd===0&&v.debBs>=0&&v.debUsd>=0&&(v.debBs>0.01||v.debUsd>0.01);
+  const credito=(v:Movimiento)=>v.debBs===0&&v.debUsd===0&&v.creBs>=0&&v.creUsd>=0&&(v.creBs>0.01||v.creUsd>0.01);
+  const mismo=(a:Movimiento,b:Movimiento)=>!!a.fuente&&/^\d+$/.test(doc(a.fuente))&&doc(a.fuente)===doc(b.fuente)&&!!a.nit&&a.nit!=='ND'&&a.nit===b.nit;
+  const iguales=(a:Movimiento,b:Movimiento)=>Math.abs(a.debBs-b.debBs)<=.015&&Math.abs(a.debUsd-b.debUsd)<=.015;
+  const origenes=new Set<Movimiento>(),cargos=new Set<Movimiento>();
+  const opciones:{cargo:Movimiento;origen:Movimiento}[]=[];
+  for(const par of pares){
+    const vs=g.movs.filter(v=>id(v)===par);
+    if(vs.length!==2)continue;
+    const cargo=vs.find(v=>v.cuenta===PREP&&debito(v)),abono=vs.find(v=>v.cuenta===AMORT&&credito(v));
+    if(!cargo||!abono||!mismo(cargo,abono)||!igualImporte({bs:cargo.debBs,usd:cargo.debUsd},{bs:-abono.creBs,usd:-abono.creUsd}))continue;
+    const anteriores=g.movs.filter(v=>v.fecha<cargo.fecha&&!pares.has(id(v))&&mismo(v,cargo));
+    const candidatos=anteriores.filter(v=>v.cuenta===AMORT&&!!v.asiento&&debito(v)&&!esTraspaso(v)&&!esResidualImportado(v)&&iguales(v,cargo));
+    // No reconstruir si hay otra aplicación previa o una base ya reconocida.
+    if(candidatos.length!==1||anteriores.some(v=>v!==candidatos[0]&&((v.cuenta===AMORT&&(v.creBs!==0||v.creUsd!==0||v.debBs!==0||v.debUsd!==0))||(v.cuenta===PREP&&(v.debBs!==0||v.debUsd!==0)))))continue;
+    opciones.push({cargo,origen:candidatos[0]});
+  }
+  for(const o of opciones){
+    if(opciones.filter(x=>x.origen===o.origen).length!==1)continue;
+    origenes.add(o.origen);cargos.add(o.cargo);
+  }
+  return {origenes,cargos};
+}
 // En las casas nuevas, separar por concepto original; conservar las claves de
 // catálogos anteriores. Los casos ambiguos quedan bloqueados, nunca se adivina comisión.
 function gruposCalculo(movs:Movimiento[],ds:Clasif[],m:Maestro,registros:RegistroAmort[]=[],clavesForzadas=new Map<Movimiento,string>()):Grupo[]{
@@ -1075,9 +1105,16 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     // Las dos caras verificadas de un traspaso interno no son cargos
     // nuevos ni cuotas registradas. Excluirlas de la base teórica, no del mayor.
     const paresInternos=new Set(traspaso?.estado==='INTERNO'?g.movs.filter(esTraspaso).map(v=>v.fecha+'|'+v.asiento):[]);
+    const recuperados=clasificado&&clasif.tipo==='GASTO'&&clasif.contrapartida===AMORT&&!espera
+      ?recuperarCargoReclasificado(g,paresInternos):{origenes:new Set<Movimiento>(),cargos:new Set<Movimiento>()};
+    if(traspaso&&recuperados.cargos.size){
+      const nota=' · Base amortizable recuperada por reclasificación íntegra .2.006 → .1.006: '+[...recuperados.origenes].map(v=>v.asiento).join(', ')+' → '+[...recuperados.cargos].map(v=>v.asiento).join(', ')+'. No es una cuota registrada.';
+      traspaso.motivo+=nota;
+      const cruce=g.cruces.find(c=>c.regla.startsWith('Traspaso interno verificado'));if(cruce)cruce.regla+=nota;
+    }
     const valores=(mon:'Bs'|'Usd')=>{
       let cargos=0,ajustes=0,prev=0,mes=0;
-      for(const v of g.movs){if(paresInternos.has(v.fecha+'|'+v.asiento))continue;const deb=v['deb'+mon as 'debBs'|'debUsd'],cre=v['cre'+mon as 'creBs'|'creUsd'];
+      for(const v of g.movs){if(recuperados.origenes.has(v)||(paresInternos.has(v.fecha+'|'+v.asiento)&&!recuperados.cargos.has(v)))continue;const deb=v['deb'+mon as 'debBs'|'debUsd'],cre=v['cre'+mon as 'creBs'|'creUsd'];
         if(v.cuenta===PREP&&esResidualImportado(v)&&!viaPrep){const ab=cre-deb;if(v.periodo<per)prev+=ab;else if(v.periodo===per)mes+=ab;continue;}
         if(v.cuenta===PREP){cargos+=deb;if(!viaPrep)ajustes+=cre;}
         if(viaPrep?v.cuenta===PREP:v.cuenta===AMORT){
@@ -1280,7 +1317,7 @@ export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;des
     item.componentes++;item.bs+=v.creBs-v.debBs;item.usd+=v.creUsd-v.debUsd;confirmadosPorAsiento.set(k,item);
   }
   const confirmacionesNoVisibles=[...confirmadosPorAsiento.values()].map(v=>({...v,bs:red(v.bs),usd:red(v.usd)}));
-  return {versionAlertas:61323,confirmacionesNoVisibles,versionControlCierre:61319,cuotasCierre,diferenciasAsientos,versionRepartoFiscal:61315,versionConciliacionSfl:61322,conciliaciones,conciliacionesReconocidas:completos.reconocidos,versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
+  return {versionReclasificacionCargo:61324,versionAlertas:61323,confirmacionesNoVisibles,versionControlCierre:61319,cuotasCierre,diferenciasAsientos,versionRepartoFiscal:61315,versionConciliacionSfl:61322,conciliaciones,conciliacionesReconocidas:completos.reconocidos,versionResidualUsd:61313,versionResidualBs:6139,reglaInicioVersion:6003,versionMercadeo:612,versionTraspasos:613,formatoAuxiliar:6004,semanal:qdata.semanal,periodo:per,mayorDesde,asiento:qdata.asiento,fecha:qdata.fecha,desde:qdata.desde,partidas,lineas,totals,cuadre,warnings,clasificados:partidas.filter(p=>p.clasificado).length,noIdentificados:partidas.filter(p=>!p.clasificado).length,pendientes:partidas.filter(p=>p.pendiente).length,enEspera:partidas.filter(p=>p.esperaMercadeo).length,documentosCatalogo:ds.length,automaticos:partidas.filter(p=>p.origen!=='Catálogo aprobado'&&p.clasificado&&!p.pendiente&&!p.esperaMercadeo).length,cruces:partidas.flatMap(p=>p.cruces)};
 }
 type Entrada=Parameters<typeof calcularAmortizacion>[0];
 async function guardarProceso(q:Q,id:number,a:Acceso,entrada:Entrada,result:ReturnType<typeof calcularAmortizacion>){
