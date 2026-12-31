@@ -20,7 +20,8 @@
     "test:amortizaciones-conciliacion-sfl": "node --import tsx tests/amortizaciones-conciliacion-sfl.test.ts && node tests/amortizaciones-conciliacion-sfl-ui.test.cjs",
     "test:amortizaciones-reparto-fiscal": "node --import tsx tests/amortizaciones-reparto-fiscal.test.ts && node tests/amortizaciones-reparto-fiscal-ui.test.cjs",
     "test:amortizaciones-edicion-monto": "node --import tsx tests/amortizaciones-edicion-monto.test.ts && node tests/amortizaciones-edicion-monto-ui.test.cjs",
-    "test:amortizaciones-cargador-directo": "node --import tsx tests/amortizaciones-cargador-directo.test.ts && node tests/amortizaciones-cargador-directo-ui.test.cjs"
+    "test:amortizaciones-cargador-directo": "node --import tsx tests/amortizaciones-cargador-directo.test.ts && node tests/amortizaciones-cargador-directo-ui.test.cjs",
+    "test:amortizaciones-mayor-definitivo": "node --import tsx tests/amortizaciones-mayor-definitivo.test.ts && node tests/amortizaciones-mayor-definitivo-ui.test.cjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",

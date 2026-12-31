@@ -418,7 +418,7 @@ export async function leerCatalogoAmortizacion(q:Q,id:number,a:Acceso){exigir(a)
 
 type Movimiento={asiento?:string;cc?:string;fecha:string;periodo:string;cuenta:string;fuente:string;nit:string;ref:string;debBs:number;creBs:number;debUsd:number;creUsd:number};
 function moneda(h:string[],op:'D'|'C',usd:boolean){return h.findIndex(x=>(op==='D'?/DEBIT|DEBE|CARGO/:/CREDIT|HABER|ABONO/).test(x)&&(usd?/DOLAR|\bUSD\b|\bDIVISA\b|US\$/:/\bBS\b|\bVES\b|BOLIVAR|LOCAL/).test(x));}
-export function leerMayor(wb:ExcelJS.Workbook,per:string,desde:string,soloPrep=false,todasCuentas=false){
+export function leerMayor(wb:ExcelJS.Workbook,per:string,desde:string,soloPrep=false,todasCuentas=false,permitirSoloAmort=false){
   const movs:Movimiento[]=[];let posteriores=0;const hojas:string[]=[];const cuentas=new Set<string>();
   for(const ws of wb.worksheets){
     const rows=filas(ws);const hi=rows.findIndex(r=>{const h=r.map(norm);return h.includes('FECHA')&&h.some(x=>x.includes('FUENTE'))&&h.some(x=>x==='NIT'||x==='N.I.T.');});
@@ -435,14 +435,28 @@ export function leerMayor(wb:ExcelJS.Workbook,per:string,desde:string,soloPrep=f
       const p=periodo(d);if(p>per){posteriores++;continue;}if(p<desde)continue;
       cuentas.add(ac);
       const ctx=ws.name+' / '+str(r[c.fuente]);
-      movs.push({asiento:str(r[c.asiento]),...(todasCuentas?{cc:str(r[c.cc])}:{}),fecha:d.toISOString().slice(0,10),periodo:p,cuenta:ac,fuente:str(r[c.fuente]),nit:nit(r[c.nit]),ref:str(r[c.ref]),debBs:monto(r[c.db],ctx),creBs:monto(r[c.cb],ctx),debUsd:monto(r[c.du],ctx),creUsd:monto(r[c.cu],ctx)});
+      movs.push({asiento:str(r[c.asiento]),...((todasCuentas||permitirSoloAmort)?{cc:str(r[c.cc])}:{}),fecha:d.toISOString().slice(0,10),periodo:p,cuenta:ac,fuente:str(r[c.fuente]),nit:nit(r[c.nit]),ref:str(r[c.ref]),debBs:monto(r[c.db],ctx),creBs:monto(r[c.cb],ctx),debUsd:monto(r[c.du],ctx),creUsd:monto(r[c.cu],ctx)});
     }
   }
   if(!movs.length&&!soloPrep)throw new Error('No se encontraron movimientos de las cuentas '+PREP+' y '+AMORT+' en el ejercicio seleccionado.');
-  if(!todasCuentas&&soloPrep&&movs.length&&!cuentas.has(PREP)&&!wb.worksheets.some(w=>token(w.name)===token(PREP)))throw new Error('Incluya la cuenta de anticipos 1.2.1.01.1.006, o un mayor vacío con encabezados si no hubo movimientos.');
+  if(!permitirSoloAmort&&!todasCuentas&&soloPrep&&movs.length&&!cuentas.has(PREP)&&!wb.worksheets.some(w=>token(w.name)===token(PREP)))throw new Error('Incluya la cuenta de anticipos 1.2.1.01.1.006, o un mayor vacío con encabezados si no hubo movimientos.');
   if(soloPrep&&!hojas.length)throw new Error('No hay una hoja de mayor válida.');
   if(!todasCuentas&&!soloPrep&&cuentas.size!==2)throw new Error('El mayor debe contener movimientos de ambas cuentas de prepagados y amortización. Revise el archivo.');
   return {movs,posteriores,hojas};
+}
+// Unión multiconjunto: los dos reportes pueden solaparse. Se conserva la
+// mayor multiplicidad de cada movimiento entre reportes, no se elimina una
+// repetición legítima que aparece dentro de un mismo mayor.
+function firmaMayor(v:Movimiento,conCentro=false){return JSON.stringify([v.asiento,v.fecha,v.cuenta,v.fuente,v.nit,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd,...(conCentro?[v.cc||'']:[])]);}
+function faltanMayor(base:Movimiento[],comparar:Movimiento[],conCentro=false){
+  const n=new Map<string,number>();for(const v of comparar){const k=firmaMayor(v,conCentro);n.set(k,(n.get(k)||0)+1);}
+  return base.filter(v=>{const k=firmaMayor(v,conCentro),c=n.get(k)||0;if(!c)return true;n.set(k,c-1);return false;});
+}
+export function unirMayores(a:Movimiento[],b:Movimiento[]){
+  const nuevas=faltanMayor(b,a,true);return {movs:[...a,...nuevas],duplicadas:b.length-nuevas.length};
+}
+function totalesMayorMes(movs:Movimiento[]){
+  return [PREP,AMORT].map(cuenta=>({cuenta,...Object.fromEntries(['debBs','creBs','debUsd','creUsd'].map(k=>[k,movs.filter(v=>v.cuenta===cuenta).reduce((n,v)=>n+Number(v[k as keyof Movimiento]||0),0)]))})) as {cuenta:string;debBs:number;creBs:number;debUsd:number;creUsd:number}[];
 }
 function inicial(m:Movimiento,clave:string){return {clave,nit:m.nit,fuente:m.fuente,referencia:m.ref,fecha:m.fecha,movs:[] as Movimiento[],cruces:[] as Cruce[], nomina:undefined as ReturnType<typeof reglaNomina>|undefined, claveOriginal:undefined as string|undefined, incidenciaNomina:undefined as string|undefined};}
 type Grupo=ReturnType<typeof inicial>;
@@ -855,12 +869,16 @@ export function semanaAmortizacion(date:string){
   if(d.getUTCDay()!==1)throw new Error('Seleccione un lunes o el último día del mes para el cierre.');
   return Math.min(4,Math.ceil(d.getUTCDate()/7));
 }
-type Semanal={semana:number;origen:string;alcance?:"ejercicio"|"mes";historialVerificado?:boolean;baseMayorVerificada?:boolean};
+type CorteMayor={fecha:string;envios:number[];filas:number;duplicadas:number;nuevas:number;retiradas:number;cuentas:ReturnType<typeof totalesMayorMes>};
+type Semanal={mayoresDefinitivos?:Record<string,CorteMayor>;semana:number;origen:string;alcance?:"ejercicio"|"mes";historialVerificado?:boolean;baseMayorVerificada?:boolean};
 type Linea={clave:string;cuenta:string;cc:string;nit:string;fuente:string;referencia:string;debeBs:number;debeUsd:number;haberBs:number;haberUsd:number};
 type ManualMercadeo={clave:string;bs:number;usd:number;cc:string;nota:string};
 type Partida=Clasif&{ajusteResidual?:ResidualBs;traspaso?:EstadoTraspaso;manualMercadeo?:boolean;autorizadoMercadeoBs?:number;autorizadoMercadeoUsd?:number;notaMercadeo?:string;saldoAnteriorBs:number;saldoAnteriorUsd:number;debitosMesBs:number;debitosMesUsd:number;creditosMesBs:number;creditosMesUsd:number;fecha:string;mesOrigen?:string;revisionInicio?:boolean;inicioSugerido?:string;fuente:string;cargosBs:number;cargosUsd:number;ajustesBs:number;ajustesUsd:number;amortizadoBs:number;amortizadoUsd:number;amortizadoMesBs:number;amortizadoMesUsd:number;saldoBs:number;saldoUsd:number;saldoContableBs:number;saldoContableUsd:number;saldoProyectadoBs:number;saldoProyectadoUsd:number;propuestoBs:number;propuestoUsd:number;estado:string;motivo:string;clasificado:boolean;pendiente:boolean;esperaMercadeo:boolean;origen:string;cruces:Cruce[];distribucion?:{cc:string;pct:number}[]};
 function distribuir(v:number,ds:{cc:string;pct:number}[]){const cents=Math.round(v*100);let prev=0,weight=0;return ds.map((d,i)=>{weight+=d.pct;const acum=i===ds.length-1?cents:Math.round(cents*weight);const p=(acum-prev)/100;prev=acum;return p;});}
 export function calcularAmortizacion(qdata:{movs:Movimiento[];periodo:string;desde:string;asiento:string;fecha:string;posteriores:number;semanal?:Semanal;registros?:RegistroAmort[];manuales?:ManualMercadeo[];residuales?:AutorizacionResidual[]},ds:Clasif[],m:Maestro){
+  // Solo se dejan de sumar las confirmaciones que ya existían al importar
+  // un mayor definitivo de su mes. Las nuevas confirmaciones siguen vigentes.
+  if(qdata.semanal?.mayoresDefinitivos)qdata={...qdata,registros:qdata.registros?.filter(h=>!h.envioId||!qdata.semanal?.mayoresDefinitivos?.[h.periodo]?.envios.includes(h.envioId))};
   ds=ds.map(d=>({...d,cc:resolverCentro(d.cc,m).codigo}));
   const per=qdata.periodo,grupos=gruposCalculo(qdata.movs,ds,m,qdata.registros),catalogo=new Map(ds.map(d=>[d.clave,d])),partidas:Partida[]=[],lineas:Linea[]=[];
   // Las confirmaciones se aplican DESPUÉS de clasificar/cruzar los movimientos.
@@ -1172,6 +1190,7 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
   const ds=await docs(q,id);if(!ds.length&&input.semanal!==true)throw new Error('Importe primero el catálogo revisado AMORTIZACION BS (V59.13).');
   const [y,m]=per.split('-').map(Number);const desde=(m<7?y-1:y)+'-07';
   await bloquearSemana(q,id);await sinAbierto(q,id);
+  if(input.mayorDefinitivo===true&&input.semanal!==true)throw new Error('Utilice Amortización semanal para conciliar el mayor definitivo.');
   const wb=await libro(str(input.mayor));
   let entrada:Entrada;
   if(input.semanal===true){
@@ -1182,16 +1201,38 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
     // La apertura fiscal es cero en julio. El mayor completo sustituye cualquier
     // auxiliar anterior, pero NUNCA modifica/elimina los asientos confirmados.
     const mismoEjercicio=(p:any)=>p?.entrada?.desde===desde;
+    const definitivo=input.mayorDefinitivo===true;
+    if(definitivo){
+      if(date!==new Date(Date.UTC(y,m,0)).toISOString().slice(0,10))throw new Error('Para el mayor definitivo, seleccione el último día del mes.');
+      if(input.alcanceMayor!=='mes')throw new Error('El mayor definitivo debe corresponder solamente al mes seleccionado.');
+      const [posterior]=await q('SELECT periodo FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo>$2 ORDER BY periodo DESC LIMIT 1',[id,per]);
+      if(posterior)throw new Error('Existe un período posterior guardado. No se puede sustituir este mes.');
+    }
+    const baseGuardada=mismoEjercicio(actual)?actual:mismoEjercicio(anterior)?anterior:undefined;
+    const cortes:Record<string,CorteMayor>={...baseGuardada?.entrada?.semanal?.mayoresDefinitivos};
     const alcance:'ejercicio'|'mes'=input.alcanceMayor||(per===desde||(!actual?.entrada?.semanal&&!mismoEjercicio(anterior)&&!input.auxiliar)?'ejercicio':'mes');
     let base:Movimiento[]=[],origen:string,verificado:boolean|undefined,baseMayorVerificada:boolean|undefined;
-    let {movs,posteriores}=leerMayor(wb,per,alcance==='ejercicio'?desde:per,true);
+    const dosArchivos=!!str(input.mayorAmort);
+    const inicioLectura=definitivo?desde:alcance==='ejercicio'?desde:per;
+    let {movs,posteriores}=leerMayor(wb,per,inicioLectura,true,false,definitivo||dosArchivos);
+    let duplicadas=0;
+    if(dosArchivos){
+      const otro=leerMayor(await libro(str(input.mayorAmort)),per,inicioLectura,true,false,true);
+      const union=unirMayores(movs,otro.movs);movs=union.movs;duplicadas=union.duplicadas;posteriores+=otro.posteriores;
+    }
+    if(definitivo){
+      if(posteriores||movs.some(v=>v.periodo!==per))throw new Error('Los mayores definitivos deben contener solamente movimientos del mes seleccionado.');
+      if(![PREP,AMORT].every(c=>movs.some(v=>v.cuenta===c)))throw new Error('Para cerrar con el mayor definitivo, incluya movimientos de ambas cuentas (.1.006 y .2.006) en uno o dos archivos. Si alguna cuenta no tiene movimientos, mantenga la carga semanal normal.');
+    }
+    if(!definitivo&&cortes[per])throw new Error('Este mes tiene un mayor definitivo guardado. Para incorporar o sustituir líneas, importe nuevamente ambos mayores en modo definitivo.');
+
     if(alcance==='ejercicio'||per===desde){
       origen='Ejercicio '+desde+' a '+per+' · apertura cero en julio';
       // Si solo se carga PREP, conservar únicamente datos del mayor real
       // reconstruido previamente (jamás movimientos de un auxiliar de apertura).
       const incluyeAmort=movs.some(v=>v.cuenta===AMORT);
       const [previoMayor]=await q("SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo BETWEEN $2 AND $3 AND datos->'entrada'->'semanal'->>'baseMayorVerificada'='true' ORDER BY periodo DESC LIMIT 1",[id,desde,per]);
-      if(!incluyeAmort&&previoMayor){
+      if(!definitivo&&!incluyeAmort&&previoMayor){
         movs.push(...(previoMayor.datos.entrada.movs as Movimiento[]).filter(v=>v.cuenta===AMORT&&v.fecha<=date&&v.periodo>=desde));
       }
       // La presencia de movimientos AMORT en el archivo completo constituye
@@ -1212,25 +1253,39 @@ export async function procesarAmortizacion(q:Q,id:number,a:Acceso,input:any){
         base=apertura.movs.filter(v=>v.periodo>=desde);origen='Auxiliar '+prev+' · '+apertura.propuestas+' líneas propuestas '+(input.propuestasRegistradas===true?'confirmadas por usuario':'excluidas');
       }
       // En modo mensual el archivo debe preservar los movimientos ya cargados.
-      if(actual?.entrada?.semanal&&mismoEjercicio(actual)&&!movs.some(v=>v.cuenta===AMORT))movs.push(...actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per&&v.cuenta===AMORT));
-      if(actual?.entrada?.semanal&&mismoEjercicio(actual)){
+      if(!definitivo&&actual?.entrada?.semanal&&mismoEjercicio(actual)&&!movs.some(v=>v.cuenta===AMORT))movs.push(...actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per&&v.cuenta===AMORT));
+      if(!definitivo&&actual?.entrada?.semanal&&mismoEjercicio(actual)){
         const firma=(v:Movimiento)=>JSON.stringify([v.asiento,v.fecha,v.cuenta,v.fuente,v.nit,v.ref,v.debBs,v.creBs,v.debUsd,v.creUsd]);
         const cuentaMovs=new Map<string,number>();for(const v of movs){const k=firma(v);cuentaMovs.set(k,(cuentaMovs.get(k)||0)+1);}
-        for(const v of actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per)){const k=firma(v),n=cuentaMovs.get(k)||0;if(!n)throw new Error('Faltan movimientos de la última carga acumulada: '+v.asiento+' / '+v.fuente+'. Cargue el mayor completo acumulado del mes (no solo líneas adicionales). Si importó líneas de otra casa por error, use Corregir líneas importadas en la revisión guardada.');cuentaMovs.set(k,n-1);}
+        for(const v of actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per)){const k=firma(v),n=cuentaMovs.get(k)||0;if(!n)throw new Error('Faltan movimientos de la última carga acumulada: '+v.asiento+' / '+v.fuente+'. Cargue el mayor completo acumulado del mes (no solo líneas adicionales). Si Softland cambió los importes, al cierre seleccione Mayor definitivo del mes. Si importó otra casa por error, use Corregir líneas importadas.');cuentaMovs.set(k,n-1);}
       }
       // Una carga mensual no puede certificar un histórico preliminar incompleto.
       // Para resolverlo, reconstruir el ejercicio o confirmarlo explícitamente.
       if(verificado===false&&input.historialConfirmado===true)verificado=true;
     }
+    // No reconstruir un mes ya conciliado a partir de un mayor parcial.
+    if(alcance==='ejercicio'&&!definitivo){
+      for(const p of Object.keys(cortes)){
+        if(faltanMayor(baseGuardada.entrada.movs.filter((v:Movimiento)=>v.periodo===p),movs).length||faltanMayor(movs.filter(v=>v.periodo===p),baseGuardada.entrada.movs.filter((v:Movimiento)=>v.periodo===p)).length)
+          throw new Error('El ejercicio no coincide con el mayor definitivo de '+p+'. Use la carga mensual para preservar ese cierre.');
+      }
+    }
+    if(definitivo){
+      const prevMovs:Movimiento[]=mismoEjercicio(actual)?actual.entrada.movs.filter((v:Movimiento)=>v.periodo===per):[];
+      const registros=await registrosSemana(q,id,per,desde,date);
+      cortes[per]={fecha:date,envios:[...new Set(registros.filter(v=>v.periodo===per&&v.envioId).map(v=>v.envioId!))],filas:movs.length,duplicadas,nuevas:faltanMayor(movs,prevMovs).length,retiradas:faltanMayor(prevMovs,movs).length,cuentas:totalesMayorMes(movs)};
+    }
     if(movs.some(v=>!v.asiento))throw new Error('Hay movimientos sin número de asiento en el mayor semanal.');
     if(movs.some(v=>v.fecha>date))throw new Error('El mayor contiene movimientos posteriores a la fecha del asiento semanal.');
-    entrada={movs:[...base,...movs],periodo:per,desde,asiento,fecha:date,posteriores,semanal:{semana,origen,alcance:per===desde?'ejercicio':alcance,historialVerificado:verificado,baseMayorVerificada}};
+    entrada={movs:[...base,...movs],periodo:per,desde,asiento,fecha:date,posteriores,semanal:{...(Object.keys(cortes).length?{mayoresDefinitivos:cortes}:{}),semana,origen,alcance:per===desde?'ejercicio':alcance,historialVerificado:verificado,baseMayorVerificada}};
   }else{
     const [h]=await q('SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 LIMIT 1',[id]);if(h)throw new Error('Use el modo semanal, incluido el cierre al 100%, para conservar el historial.');
     const {movs,posteriores}=leerMayor(wb,per,desde);
     entrada={movs,periodo:per,desde,asiento,fecha:date,posteriores};
   }
-  await asegurarCuentasFebeca(q,id);const result=await calcularGuardado(q,id,entrada,ds,await maestros(q,id));await guardarProceso(q,id,a,entrada,result);return {...result,envios:await estadoEnvios(q,id,per)};
+  await asegurarCuentasFebeca(q,id);const result=await calcularGuardado(q,id,entrada,ds,await maestros(q,id));await guardarProceso(q,id,a,entrada,result);
+  if(input.mayorDefinitivo===true)await bitacora(q,id,a.email,'MAYOR DEFINITIVO AMORTIZACION',JSON.stringify({periodo:per,...entrada.semanal?.mayoresDefinitivos?.[per],saldoBs:result.totals.saldoContableBs,saldoUsd:result.totals.saldoContableUsd}));
+  return {...result,envios:await estadoEnvios(q,id,per)};
 }
 async function proceso(q:Q,id:number,per:string){const [r]=await q('SELECT datos FROM amortizaciones_procesos WHERE empresa_id=$1 AND periodo=$2',[id,per]);return r?.datos;}
 // Corrección de una importación equivocada (no es reverso contable ni asiento SFL).
@@ -1256,7 +1311,7 @@ async function datosCorreccionMayor(q:Q,id:number,a:Acceso,per:string){
   for(const g of gruposCalculo(entrada.movs,ds,m,registros)){
     if(clavesConfirmadas.has(g.clave.replace(/\|CTA:[^|]+$/,''))||g.cruces.some(c=>clavesConfirmadas.has(c.desde.replace(/\|CTA:[^|]+$/,''))||clavesConfirmadas.has(c.hacia.replace(/\|CTA:[^|]+$/,''))))for(const v of g.movs)protegidos.add(v);
   }
-  const bloqueos=entrada.movs.map(v=>!v.asiento?'Movimiento agregado de auxiliar: corrija su archivo de apertura.':protegidos.has(v)||asientosConfirmados.has(v.periodo+'|'+norm(v.asiento))?'Documento o asiento asociado a amortización confirmada.':'');
+  const bloqueos=entrada.movs.map(v=>entrada.semanal?.mayoresDefinitivos?.[v.periodo]?'Mayor definitivo: actualice ambos reportes de Softland.':!v.asiento?'Movimiento agregado de auxiliar: corrija su archivo de apertura.':protegidos.has(v)||asientosConfirmados.has(v.periodo+'|'+norm(v.asiento))?'Documento o asiento asociado a amortización confirmada.':'');
   const huella=createHash('sha256').update(JSON.stringify([id,per,entrada.fecha,entrada.asiento,entrada.movs,registros,bloqueos])).digest('hex');
   const calculado=await calcularGuardado(q,id,entrada,ds,m);
   if(calculado.cuadre.diferenciaBs||calculado.cuadre.diferenciaUsd)throw new Error('La base ya presenta diferencias de cuadre: revise el mayor antes de corregir líneas.');
@@ -1329,6 +1384,7 @@ async function prepararEntradaGuardada(q:Q,id:number,per:string,d:any,f:any):Pro
   const anterior:Entrada=d.entrada,fechaNueva=str(f?.fecha),asiento=str(f?.asiento).toUpperCase();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(fechaNueva)||fechaNueva.slice(0,7)!==per)throw new Error('La fecha del asiento debe pertenecer al período.');
   const semana=semanaAmortizacion(fechaNueva);
+  if(anterior.semanal?.mayoresDefinitivos?.[per]&&fechaNueva<anterior.semanal.mayoresDefinitivos[per].fecha)throw new Error('El corte no puede ser anterior al mayor definitivo guardado.');
   if(asiento&&!/^CG[0-9]+$/.test(asiento))throw new Error('Indique un número de asiento CG válido.');
   if(anterior.movs.some(v=>v.fecha>fechaNueva))throw new Error('El mayor guardado contiene movimientos posteriores a la fecha elegida. Seleccione un corte compatible.');
   const [posterior]=await q("SELECT id FROM amortizaciones_envios WHERE empresa_id=$1 AND estado='CONFIRMADO' AND fecha>$2::date LIMIT 1",[id,fechaNueva]);
@@ -1593,6 +1649,18 @@ export async function exportarCargadorAmortizacion(q:Q,id:number,a:Acceso,per:st
   cj.addRow(['PRECISIÓN','Se conservan cuatro decimales en detalle; el total se redondea una vez a dos decimales.']);
   for(let i=2;i<=11;i++)cj.getColumn(i).numFmt='#,##0.0000';
   for(let i=2;i<=11;i++)cj.getRow(4).getCell(i).numFmt='#,##0.00';
+  const corte=result.semanal?.mayoresDefinitivos?.[per];
+  if(corte){
+    const sh=wb.addWorksheet('Mayor definitivo');
+    sh.addRow(['CUENTA','DÉBITOS BS','CRÉDITOS BS','DÉBITOS USD','CRÉDITOS USD']);
+    for(const c of corte.cuentas)sh.addRow([c.cuenta,c.debBs,c.creBs,c.debUsd,c.creUsd]);
+    sh.addRow(['CORTE',corte.fecha]);sh.addRow(['FILAS',corte.filas]);sh.addRow(['SOLAPADAS ENTRE ARCHIVOS',corte.duplicadas]);
+    sh.addRow(['FILAS NUEVAS O MODIFICADAS',corte.nuevas]);sh.addRow(['FILAS ANTERIORES SUSTITUIDAS',corte.retiradas]);
+    sh.addRow(['ENVÍOS SUSTITUIDOS POR MAYOR',corte.envios.join(', ')]);
+    sh.addRow(['CRITERIO','El mayor definitivo sustituye los registros del mes; no modifica los cargadores históricos.']);
+    sh.getRow(1).font={bold:true};sh.columns.forEach((c,i)=>{c.width=i===0?38:24;});
+    for(let i=2;i<=5;i++)sh.getColumn(i).numFmt='#,##0.0000';
+  }
   if(result.cruces.length){const sh=wb.addWorksheet('Cruces');sh.addRow(['ORIGEN','DESTINO','REGLA','NETO BS','NETO USD','ASIENTOS']);result.cruces.forEach(c=>sh.addRow([c.desde,c.hacia,c.regla,c.bs,c.usd,c.asientos.join(', ')]));sh.getColumn(4).numFmt='#,##0.00';sh.getColumn(5).numFmt='#,##0.00';}
   const residuales=result.partidas.filter(p=>p.ajusteResidual&&p.ajusteResidual.moneda!=='USD');
   if(residuales.length){
